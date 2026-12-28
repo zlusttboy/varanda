@@ -333,7 +333,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("somar as reações", |home| {
         first(home).reactions.iter().map(|reaction| (reaction.count, reaction.mine)).eq([(1, false), (2, true)])
     });
-    assert_eq!(first(&screen.home()).reactions.row_data(1).unwrap().who, "Ana Clara e dona");
+    assert_eq!(first(&screen.home()).reactions.row_data(1).unwrap().who, "dona e Ana Clara");
 
     // Foto e arquivo: anexar, enviar, abrir e baixar.
     let folder = std::env::temp_dir().join(format!("varanda-{}", std::process::id()));
