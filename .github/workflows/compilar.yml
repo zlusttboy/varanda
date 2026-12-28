@@ -31,6 +31,9 @@ jobs:
           key: servidor-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: servidor-
       - run: cargo test --locked -p varanda-servidor
+      # O Cargo.lock é editado à mão, sem cargo no computador: aqui aparece o que falta nele.
+      - run: cargo metadata --format-version 1 > /dev/null; git diff Cargo.lock
+        if: failure()
 
   app:
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
