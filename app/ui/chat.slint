@@ -182,13 +182,19 @@ component Composer inherits VerticalLayout {
     property <int> channel: Home.channel;
     property <bool> covered: Home.covered;
 
-    init => { input.focus(); }
-    changed channel => { input.focus(); }
-    changed editing => { input.focus(); }
+    init => { root.resume(); }
+    changed channel => { root.resume(); }
+    changed editing => { root.resume(); }
     changed covered => {
         if (!root.covered) {
             input.focus();
         }
+    }
+
+    /// Continua do fim do que já estava escrito.
+    function resume() {
+        input.focus();
+        input.set-selection-offsets(1000000, 1000000);
     }
 
     function submit() {

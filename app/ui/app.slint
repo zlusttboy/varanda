@@ -31,7 +31,7 @@ component Floor inherits Rectangle {
 
 component Entrance inherits VerticalLayout {
     in property <bool> busy;
-    in property <string> error;
+    in-out property <string> error;
     in-out property <bool> creating;
     callback enter(username: string, password: string);
     callback create(username: string, name: string, password: string, invite: string);
@@ -50,6 +50,7 @@ component Entrance inherits VerticalLayout {
         }
     }
 
+    changed creating => { root.error = ""; }
     forward-focus: username;
     alignment: center;
     spacing: 12px;
@@ -158,7 +159,7 @@ component Inside inherits Rectangle {
 
 export component AppWindow inherits Window {
     in property <bool> busy;
-    in property <string> error;
+    in-out property <string> error;
     /// Nome de quem entrou; vazio na tela de entrada.
     in property <string> person;
     in-out property <bool> creating;
@@ -190,7 +191,7 @@ export component AppWindow inherits Window {
             Entrance {
                 width: min(368px, root.side - 48px);
                 busy: root.busy;
-                error: root.error;
+                error <=> root.error;
                 creating <=> root.creating;
                 enter(username, password) => { root.enter(username, password); }
                 create(username, name, password, invite) => { root.create(username, name, password, invite); }

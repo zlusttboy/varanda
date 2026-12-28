@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use reqwest::Method;
 use serde_json::{Value, json};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{EventLoopProxy, Key, Platform, WindowAdapter, WindowEvent, set_platform};
-use slint::{ComponentHandle, EventLoopError, Global, Model, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
+use slint::platform::{EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent, set_platform};
+use slint::{ComponentHandle, EventLoopError, Global, LogicalPosition, Model, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
 use tokio::runtime::Runtime;
 
 use crate::api::Api;
@@ -89,6 +89,19 @@ impl Screen {
         text.chars().for_each(|letter| self.press(letter));
     }
 
+    fn point(&self, x: f32, y: f32) {
+        self.app.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+        self.turn();
+    }
+
+    fn click(&self, x: f32, y: f32) {
+        self.point(x, y);
+        let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+        self.app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.turn();
+    }
+
     /// Salva a tela em `target/telas`, que o GitHub guarda para conferência.
     fn photo(&self, name: &str, width: u32, height: u32) {
         self.window.set_size(PhysicalSize::new(width, height));
@@ -159,7 +172,7 @@ fn channel(home: &Home, name: &str) -> Option<crate::ChannelItem> {
 #[test]
 fn two_friends_use_the_app_from_sign_up_to_roles() {
     let tasks = Runtime::new().unwrap();
-    let server = Server::start();
+    let mut server = Server::start();
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let queue = Queue::default();
     set_platform(Box::new(Headless(window.clone(), Instant::now(), queue.clone()))).unwrap();
@@ -185,6 +198,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("recusar quem não tem conta", |_| app.get_error() != "");
     screen.photo("entrar-erro", 1100, 720);
     app.set_creating(true);
+    screen.turn();
+    assert_eq!(app.get_error(), "");
     screen.photo("criar-conta", 1100, 720);
     screen.photo("criar-conta-estreita", 420, 720);
     app.global::<Theme>().set_light(true);
@@ -215,6 +230,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_edit_last();
     screen.turn();
     assert_eq!(screen.home().get_draft(), "Chegou quem faltva?");
+    screen.write("!");
+    assert_eq!(screen.home().get_draft(), "Chegou quem faltva?!");
     screen.press(Key::Escape);
     assert_eq!(screen.home().get_draft(), "rascunho");
     screen.home().set_draft("".into());
@@ -248,7 +265,16 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert_eq!(grouped, [false, false, true]);
     screen.home().set_draft("Eu levo o gelo".into());
     screen.photo("conversa", 1100, 720);
+    // Ferramentas da mensagem com o mouse em cima, e a lista de servidores aberta.
+    screen.point(500.0, 340.0);
+    screen.photo("mensagem-mouse", 1100, 720);
+    screen.click(128.0, 30.0);
+    screen.photo("lista-servidores", 1100, 720);
+    screen.click(128.0, 30.0);
     screen.photo("conversa-estreita", 720, 660);
+    screen.click(690.0, 30.0);
+    screen.photo("membros-estreita", 720, 660);
+    screen.click(690.0, 30.0);
     app.global::<Theme>().set_light(true);
     screen.photo("conversa-clara", 1100, 720);
     app.global::<Theme>().set_light(false);
@@ -298,6 +324,9 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_close_panel();
 
     // Canal privado: some para a amiga.
+    screen.home().invoke_open_panel(Panel::NewChannel, 0);
+    screen.photo("criar-canal", 1100, 720);
+    screen.home().invoke_close_panel();
     screen.home().invoke_open_panel(Panel::Channel, cartas);
     screen.turn();
     assert_eq!(screen.home().get_rule_targets().row_data(screen.home().get_rule_target() as usize).unwrap(), "Todos");
@@ -325,6 +354,18 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     other.ask(Method::POST, "/api/me/password", json!({ "current": "senha longa", "password": "outra senha" }));
     screen.until("voltar para a entrada", |_| app.get_person() == "");
     assert_eq!(app.get_error(), "Sua sessão terminou. Entre de novo.");
+
+    // O servidor cai: o que foi escrito fica na tela, com como tentar de novo.
+    app.invoke_enter("dona".into(), "outra senha".into());
+    screen.until("entrar com a senha nova", |home| app.get_person() == "dona" && home.get_loaded());
+    screen.home().invoke_create_space("Casa".into());
+    screen.until("abrir o outro servidor", |home| home.get_channel_name() == "geral" && home.get_loaded());
+    server.0.kill().unwrap();
+    screen.until("perceber a queda", |home| !home.get_connected());
+    screen.write("Alguém aí?");
+    screen.press(Key::Return);
+    screen.until("mostrar que não foi", |home| home.get_messages().row_data(0).is_some_and(|message| message.state == 2));
+    screen.photo("sem-conexao", 1100, 720);
 }
 
 #[test]

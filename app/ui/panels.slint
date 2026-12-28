@@ -189,6 +189,7 @@ component Invite inherits Frame {
 
         VerticalLayout {
             alignment: end;
+            horizontal-stretch: 0;
 
             Button {
                 plain: true;
@@ -262,13 +263,13 @@ component EditChannel inherits Frame {
     if Home.may-channels: VerticalLayout {
         spacing: 16px;
 
-        Move { }
+        if !(Home.first && Home.last): Move { }
 
         name := Field {
             label: "Nome do canal";
             init => {
                 self.text = Home.target-name;
-                self.focus();
+                self.select();
             }
             accepted => { Home.save(self.text, root.category); }
         }
@@ -334,10 +335,10 @@ component EditCategory inherits Frame {
     title: "Configurar " + Home.target-name;
     init => {
         name.text = Home.target-name;
-        name.focus();
+        name.select();
     }
 
-    Move { }
+    if !(Home.first && Home.last): Move { }
 
     name := Field {
         label: "Nome da categoria";
@@ -373,7 +374,7 @@ component EditSpace inherits Frame {
             label: "Nome do servidor";
             init => {
                 self.text = Home.space-name;
-                self.focus();
+                self.select();
             }
             accepted => { Home.save(self.text, 0); }
         }
@@ -412,6 +413,7 @@ component EditSpace inherits Frame {
 
         VerticalLayout {
             alignment: end;
+            horizontal-stretch: 0;
 
             Button {
                 plain: true;
@@ -513,6 +515,7 @@ component Roles inherits Frame {
 
         VerticalLayout {
             alignment: end;
+            horizontal-stretch: 0;
 
             Button {
                 plain: true;
@@ -523,7 +526,7 @@ component Roles inherits Frame {
         }
     }
 
-    if !Home.role-everyone: Move { }
+    if !Home.role-everyone && !(Home.first && Home.last): Move { }
 
     name := Field {
         label: "Nome do cargo";

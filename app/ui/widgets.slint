@@ -11,6 +11,12 @@ export component Field inherits VerticalLayout {
     in-out property <string> text <=> input.text;
     callback accepted();
 
+    /// Foco com o texto selecionado: escrever troca tudo.
+    public function select() {
+        input.focus();
+        input.select-all();
+    }
+
     forward-focus: input;
     spacing: 6px;
 
