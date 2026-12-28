@@ -16,6 +16,7 @@ use tower::ServiceExt;
 use crate::app::{App, MAX_BODY, router};
 use crate::auth::Attempts;
 use crate::db::{Db, Place, args, int, one, run};
+use crate::files::MAX_FILE;
 use crate::permissions::{ADMIN, ALL, Access, MANAGE_MESSAGES, MANAGE_ROLES, SEND, VIEW};
 use crate::realtime::Hub;
 
@@ -495,6 +496,194 @@ async fn unread_counts_only_messages_from_others_until_read() {
     home.say(owner, "de novo").await;
     server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": 1 })).await;
     assert!(unread(ana.clone()).await);
+}
+
+impl Home {
+    async fn upload(&self, cookie: &str, name: &str, content: Vec<u8>) -> (u16, Value) {
+        let path = format!("/api/channels/1/files?name={name}");
+        let req = Call::post(path).header(header::COOKIE, cookie).body(Payload::from(content)).unwrap();
+        let reply = self.server.send(req).await;
+        (reply.status, reply.body["file"].clone())
+    }
+
+    async fn download(&self, cookie: &str, file: &Value) -> (u16, String, Vec<u8>) {
+        let req = Call::get(format!("/api/files/{}", file["id"].as_str().unwrap())).header(header::COOKIE, cookie);
+        let res = router(self.server.0.clone()).oneshot(req.body(Payload::empty()).unwrap()).await.unwrap();
+        let kind = res.headers()[header::CONTENT_TYPE].to_str().unwrap().to_owned();
+        let status = res.status().as_u16();
+        (status, kind, to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec())
+    }
+
+    async fn count(&self, table: &str) -> i64 {
+        let connection = self.server.0.db.lease().await.unwrap();
+        int(&one(&connection, &format!("SELECT COUNT(*) AS n FROM {table}"), args![]).await.unwrap().unwrap(), "n")
+    }
+
+    /// Texto das mensagens de uma lista ou busca, ou o erro.
+    async fn bodies(&self, path: &str, cookie: &str) -> Result<Vec<String>, u16> {
+        let reply = self.server.call("GET", path, cookie, json!({})).await;
+        let messages = reply.body["messages"].as_array().ok_or(reply.status)?;
+        Ok(messages.iter().map(|message| message["body"].as_str().unwrap().to_owned()).collect())
+    }
+}
+
+#[tokio::test]
+async fn a_file_opens_only_for_who_sees_the_channel_and_only_after_it_is_sent() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    // Mais de um pedaço, para conferir a ordem deles.
+    let photo: Vec<u8> = b"\x89PNG\r\n\x1a\n".iter().copied().chain((0..1_300_000u32).map(|i| (i % 251) as u8)).collect();
+    let (status, file) = home.upload(owner, "foto%2F..%E2%80%AE.png", photo.clone()).await;
+    assert_eq!((status, &file["name"], &file["type"]), (201, &json!("foto...png"), &json!("image/png")));
+    assert_eq!(home.download(owner, &file).await, (200, "image/png".into(), photo.clone()));
+    assert_eq!(home.download(ana, &file).await.0, 404);
+    assert_eq!(server.status("POST", GERAL, ana, json!({ "files": [file["id"]] })).await, 400);
+
+    let sent = server.must("POST", GERAL, owner, json!({ "body": "", "files": [file["id"]] })).await;
+    assert_eq!(sent["message"]["files"], json!([file]));
+    assert_eq!(server.status("POST", GERAL, owner, json!({ "files": [file["id"]] })).await, 400);
+    assert_eq!(home.count("messages").await, 1);
+    assert_eq!(home.download(ana, &file).await.2, photo);
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(home.download(ana, &file).await.0, 404);
+    assert_eq!(home.upload(ana, "x", b"x".to_vec()).await.0, 404);
+
+    server.must("DELETE", &format!("/api/messages/{}", sent["message"]["id"]), owner, json!({})).await;
+    assert_eq!((home.count("files").await, home.count("file_parts").await), (0, 0));
+}
+
+#[tokio::test]
+async fn refused_and_abandoned_files_leave_nothing_behind() {
+    let home = Home::start().await;
+    let (_, page) = home.upload(&home.owner, "a.png", b"<script>1</script>".to_vec()).await;
+    assert_eq!(page["type"], "application/octet-stream");
+    assert_eq!(home.upload(&home.owner, "vazio", Vec::new()).await.0, 400);
+    assert_eq!(home.upload(&home.owner, "", b"x".to_vec()).await.0, 400);
+    assert_eq!(home.upload(&home.owner, "grande", vec![1; MAX_FILE + 1]).await.0, 413);
+    assert_eq!(home.count("files").await, 1);
+    assert_eq!(home.upload(&home.owner, "limite", vec![1; MAX_FILE]).await.0, 201);
+
+    home.server.sql("UPDATE files SET created_at = 1, size = 5000000000 WHERE name = 'limite'").await;
+    // O envio esquecido some antes da conta do espaço.
+    assert_eq!(home.upload(&home.owner, "novo", b"x".to_vec()).await.0, 201);
+    assert_eq!(home.count("files").await, 2);
+    home.server.sql("UPDATE files SET size = 5000000000 WHERE name = 'novo'").await;
+    assert_eq!(home.upload(&home.owner, "outro", b"x".to_vec()).await.0, 507);
+}
+
+#[tokio::test]
+async fn replies_and_reactions_follow_the_message() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let first = home.say(owner, "primeira").await;
+    let reply = server.must("POST", GERAL, ana, json!({ "body": "resposta", "replyTo": first })).await;
+    assert_eq!(reply["message"]["reply"], json!({ "id": first, "author_name": "dona", "body": "primeira" }));
+    assert_eq!(server.status("POST", GERAL, ana, json!({ "body": "x", "replyTo": 9999 })).await, 400);
+
+    let path = format!("/api/messages/{first}/reactions");
+    for bad in [json!("a"), json!("👍👍"), json!(""), json!(5)] {
+        assert_eq!(server.status("PUT", &path, ana, json!({ "emoji": bad })).await, 400);
+    }
+    let thumb = json!({ "emoji": "👍" });
+    server.must("PUT", &path, ana, thumb.clone()).await;
+    server.must("PUT", &path, ana, thumb.clone()).await;
+    let both = server.must("PUT", &path, owner, thumb.clone()).await;
+    assert_eq!(both["message"]["reactions"], json!([{ "emoji": "👍", "users": [1, 2] }]));
+    let one = server.must("DELETE", &path, ana, thumb.clone()).await;
+    assert_eq!(one["message"]["reactions"], json!([{ "emoji": "👍", "users": [1] }]));
+
+    server.sql("UPDATE members SET muted_until = 9999999999999 WHERE user_id = 2").await;
+    assert_eq!(server.status("PUT", &path, ana, thumb.clone()).await, 403);
+    server.must("DELETE", &format!("/api/messages/{first}"), owner, json!({})).await;
+    let page = server.must("GET", GERAL, ana, json!({})).await;
+    assert_eq!((page["messages"].as_array().unwrap().len(), &page["messages"][0]["reply"]), (1, &Value::Null));
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(server.status("PUT", &format!("/api/messages/{}/reactions", reply["message"]["id"]), ana, thumb).await, 404);
+}
+
+#[tokio::test]
+async fn a_thread_stays_out_of_the_channel_and_goes_away_with_its_first_message() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let address = home.listen().await;
+    let mut watcher = Live::open(&address, owner, None).await.unwrap();
+    let (root, other) = (home.say(owner, "raiz").await, home.say(owner, "outra").await);
+    let inside = server.must("POST", GERAL, ana, json!({ "body": "dentro", "thread": root })).await["message"]["id"].clone();
+    watcher.until("message.updated", |event| event["message"]["id"] == root && event["message"]["thread"]["count"] == 1).await;
+
+    assert_eq!(home.bodies(GERAL, ana).await.unwrap(), ["raiz", "outra"]);
+    assert_eq!(home.bodies(&format!("{GERAL}?thread={root}"), ana).await.unwrap(), ["raiz", "dentro"]);
+    for bad in [
+        json!({ "body": "x", "thread": inside }),
+        json!({ "body": "x", "thread": root, "replyTo": other }),
+        json!({ "body": "x", "replyTo": inside }),
+    ] {
+        assert_eq!(server.status("POST", GERAL, ana, bad).await, 400);
+    }
+    server.must("POST", GERAL, ana, json!({ "body": "ok", "thread": root, "replyTo": root })).await;
+
+    server.must("DELETE", &format!("/api/messages/{inside}"), ana, json!({})).await;
+    watcher.until("message.updated", |event| event["message"]["thread"]["count"] == 1).await;
+    server.must("DELETE", &format!("/api/messages/{root}"), owner, json!({})).await;
+    assert_eq!(home.count("messages").await, 1);
+}
+
+#[tokio::test]
+async fn a_poll_checks_its_options_swaps_votes_and_cannot_be_edited() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let ask = |options: Value, multiple: bool| json!({ "body": "Que dia?", "poll": { "options": options, "multiple": multiple } });
+    for bad in [json!(["a"]), json!(vec!["a"; 11]), json!(["a", "a"]), json!(["a", " "]), json!("ab"), json!(null)] {
+        assert_eq!(server.status("POST", GERAL, owner, ask(bad, false)).await, 400);
+    }
+    assert_eq!(server.status("POST", GERAL, owner, json!({ "body": "", "poll": { "options": ["a", "b"] } })).await, 400);
+
+    let single = server.must("POST", GERAL, owner, ask(json!(["sábado", "domingo"]), false)).await["message"].clone();
+    let ids = |message: &Value| -> Vec<Value> { message["poll"]["options"].as_array().unwrap().iter().map(|option| option["id"].clone()).collect() };
+    let vote = async |message: &Value, options: Value| -> Result<Value, u16> {
+        let reply = server.call("PUT", &format!("/api/messages/{}/vote", message["id"]), ana, json!({ "options": options })).await;
+        let options = reply.body["message"]["poll"]["options"].as_array().ok_or(reply.status)?;
+        Ok(options.iter().map(|option| option["users"].clone()).collect())
+    };
+    let days = ids(&single);
+    assert_eq!(vote(&single, json!([days[0]])).await, Ok(json!([[2], []])));
+    assert_eq!(vote(&single, json!([days[1]])).await, Ok(json!([[], [2]])));
+    assert_eq!(vote(&single, json!(days)).await, Err(400));
+    assert_eq!(vote(&single, json!([9999])).await, Err(400));
+    assert_eq!(vote(&single, json!([])).await, Ok(json!([[], []])));
+    assert_eq!(server.status("PATCH", &format!("/api/messages/{}", single["id"]), owner, json!({ "body": "x" })).await, 400);
+
+    let many = server.must("POST", GERAL, owner, ask(json!(["x", "y"]), true)).await["message"].clone();
+    assert_eq!(vote(&many, json!(ids(&many))).await, Ok(json!([[2], [2]])));
+    let plain = json!({ "id": home.say(owner, "oi").await });
+    assert_eq!(vote(&plain, json!([])).await, Err(404));
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(vote(&many, json!([])).await, Err(404));
+}
+
+#[tokio::test]
+async fn search_ignores_accents_takes_filters_and_hides_private_channels() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    home.say(owner, "Tem PÃO de queijo").await;
+    let edited = home.say(ana, "pão francês").await;
+    let (_, file) = home.upload(ana, "x", b"x".to_vec()).await;
+    server.must("POST", GERAL, ana, json!({ "files": [file["id"]] })).await;
+    let search = |query: &str| format!("/api/spaces/1/search?{query}");
+
+    assert_eq!(home.bodies(&search("q=pao"), ana).await.unwrap(), ["pão francês", "Tem PÃO de queijo"]);
+    assert_eq!(home.bodies(&search("q=pa&from=1"), ana).await.unwrap(), ["Tem PÃO de queijo"]);
+    assert_eq!(home.bodies(&search("has=file"), ana).await.unwrap(), [""]);
+    assert_eq!(home.bodies(&search("q=pao&channel=2"), ana).await.unwrap(), Vec::<String>::new());
+    assert_eq!(home.bodies(&search("q=%22%20OR%20*%20NEAR("), ana).await.unwrap(), Vec::<String>::new());
+    assert_eq!(home.bodies(&search("q="), ana).await, Err(400));
+    server.must("PATCH", &format!("/api/messages/{edited}"), ana, json!({ "body": "bolo" })).await;
+    assert_eq!(home.bodies(&search("q=frances"), ana).await.unwrap(), Vec::<String>::new());
+    assert_eq!(home.bodies(&search("q=bolo"), ana).await.unwrap(), ["bolo"]);
+
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(home.bodies(&search("q=pao"), ana).await.unwrap(), Vec::<String>::new());
+    assert_eq!(home.bodies(&search("q=pao"), owner).await.unwrap(), ["Tem PÃO de queijo"]);
 }
 
 /// Conexão ao vivo de verdade, por uma porta local.

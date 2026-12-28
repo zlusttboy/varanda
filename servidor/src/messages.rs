@@ -1,17 +1,33 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::http::StatusCode;
-use libsql::Connection;
+use libsql::{Connection, Value};
 use serde_json::{Value as Json, json};
 
 use crate::auth::now;
-use crate::db::{Row, all, args, int, one, run, string};
-use crate::errors::{Result, fail, text};
+use crate::db::{Row, all, args, begin, int, number, one, run, string};
+use crate::errors::{HttpError, Result, fail, internal, text};
 use crate::manage::{audit, require_channel};
-use crate::permissions::{Access, MANAGE_MESSAGES, SEND};
+use crate::permissions::{Access, MANAGE_MESSAGES, SEND, VIEW};
 
 const PAGE: i64 = 50;
-const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, m.body, m.nonce, m.created_at, m.edited_at
+const MAX_FILES: usize = 10;
+const MAX_EMOJI: usize = 20;
+/// Os mesmos emojis que a janela oferece.
+const EMOJIS: &str = include_str!("../../emojis.txt");
+/// Traz a mensagem completa de uma vez, porque no Turso cada consulta é uma ida e volta.
+const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id,
+  (SELECT json_object('id', r.id, 'author_name', a.display_name, 'body', substr(r.body, 1, 200))
+     FROM messages r JOIN users a ON a.id = r.author_id WHERE r.id = m.reply_to) AS reply,
+  (SELECT json_group_array(json_object('emoji', emoji, 'users', json(users))) FROM
+     (SELECT emoji, json_group_array(user_id) AS users FROM reactions WHERE message_id = m.id GROUP BY emoji ORDER BY MIN(created_at), MIN(rowid))) AS reactions,
+  (SELECT json_group_array(json_object('id', id, 'name', name, 'type', type, 'size', size)) FROM
+     (SELECT * FROM files WHERE message_id = m.id ORDER BY rowid)) AS files,
+  (SELECT json_object('multiple', json(iif(p.multiple, 'true', 'false')), 'options', json(
+       (SELECT json_group_array(json_object('id', id, 'label', label, 'users', json((SELECT json_group_array(user_id) FROM poll_votes WHERE option_id = o.id))))
+          FROM (SELECT id, label FROM poll_options WHERE message_id = p.message_id ORDER BY id) o)))
+     FROM polls p WHERE p.message_id = m.id) AS poll,
+  (SELECT iif(COUNT(*), json_object('count', COUNT(*), 'last_at', MAX(created_at)), NULL) FROM messages WHERE thread_id = m.id) AS thread
   FROM messages m JOIN users u ON u.id = m.author_id";
 
 /// Mensagem e quem pode ver o canal dela.
@@ -30,13 +46,38 @@ impl Seen {
     }
 }
 
+/// `rest` completa a consulta: filtro, ordem e limite.
+async fn select(connection: &Connection, rest: &str, args: Vec<Value>) -> Result<Vec<Row>> {
+    let mut rows = all(connection, &format!("{SELECT} {rest}"), args).await?;
+    for row in &mut rows {
+        for column in ["reply", "reactions", "files", "poll", "thread"] {
+            if let Some(Json::String(text)) = row.get(column) {
+                let value = serde_json::from_str(text).map_err(internal)?;
+                row.insert(column.into(), value);
+            }
+        }
+    }
+    Ok(rows)
+}
+
+fn list<'a>(row: &'a Row, column: &str) -> &'a [Json] {
+    row.get(column).and_then(Json::as_array).map_or(&[], Vec::as_slice)
+}
+
 fn cursor(query: &HashMap<String, String>, name: &str) -> Result<Option<i64>> {
     let Some(value) = query.get(name) else { return Ok(None) };
     let number = value.parse().ok().filter(|number: &i64| *number >= 0);
     number.map(Some).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "A posição no histórico é inválida."))
 }
 
+fn page(mut messages: Vec<Row>) -> (Vec<Row>, bool) {
+    let more = messages.len() as i64 > PAGE;
+    messages.truncate(PAGE as usize);
+    (messages, more)
+}
+
 /// Sempre em ordem crescente. `more` diz se há outra página na direção pedida.
+/// Com `thread`, traz o tópico e a mensagem que o abriu.
 pub async fn list_messages(connection: &Connection, user: i64, channel: i64, query: &HashMap<String, String>) -> Result<Json> {
     Access::of_channel(connection, user, channel).await?;
     let before = cursor(query, "before")?.unwrap_or(i64::MAX);
@@ -45,14 +86,20 @@ pub async fn list_messages(connection: &Connection, user: i64, channel: i64, que
         Some(after) => (">", "", after),
         None => ("<", "DESC", before),
     };
-    let sql = format!("{SELECT} WHERE m.channel_id = ? AND m.thread_id IS NULL AND m.id {condition} ? ORDER BY m.id {order} LIMIT ?");
-    let mut messages = all(connection, &sql, args![channel, from, PAGE + 1]).await?;
-    let more = messages.len() as i64 > PAGE;
-    messages.truncate(PAGE as usize);
+    let thread = cursor(query, "thread")?;
+    let place = if thread.is_some() { "? IN (m.thread_id, m.id)" } else { "m.thread_id IS NULL AND ? IS NULL" };
+    let rest = format!("WHERE m.channel_id = ? AND {place} AND m.id {condition} ? ORDER BY m.id {order} LIMIT ?");
+    let (mut messages, more) = page(select(connection, &rest, args![channel, thread, from, PAGE + 1]).await?);
     if after.is_none() {
         messages.reverse();
     }
     Ok(json!({ "messages": messages, "more": more }))
+}
+
+fn require_voice(access: &Access, user: i64) -> Result<()> {
+    let Some(until) = access.muted_until(user) else { return Ok(()) };
+    let minutes = (until - now() + 59_999) / 60_000;
+    Err(fail(StatusCode::FORBIDDEN, format!("Você está em silêncio neste servidor por mais {minutes} min.")))
 }
 
 pub async fn require_send(connection: &Connection, user: i64, id: i64) -> Result<Access> {
@@ -61,10 +108,7 @@ pub async fn require_send(connection: &Connection, user: i64, id: i64) -> Result
     if kind == "voice" {
         return Err(fail(StatusCode::BAD_REQUEST, "Canais de voz não recebem mensagens de texto."));
     }
-    if let Some(until) = access.muted_until(user) {
-        let minutes = (until - now() + 59_999) / 60_000;
-        return Err(fail(StatusCode::FORBIDDEN, format!("Você está em silêncio neste servidor por mais {minutes} min.")));
-    }
+    require_voice(&access, user)?;
     if !access.can(user, id, if kind == "news" { MANAGE_MESSAGES } else { SEND }) {
         return Err(fail(StatusCode::FORBIDDEN, "Você não pode escrever neste canal."));
     }
@@ -73,29 +117,114 @@ pub async fn require_send(connection: &Connection, user: i64, id: i64) -> Result
 
 async fn by_id(connection: &Connection, id: i64) -> Result<Row> {
     let missing = || fail(StatusCode::NOT_FOUND, "Mensagem não encontrada.");
-    one(connection, &format!("{SELECT} WHERE m.id = ?"), args![id]).await?.ok_or_else(missing)
+    select(connection, "WHERE m.id = ?", args![id]).await?.pop().ok_or_else(missing)
+}
+
+fn bad(message: impl Into<String>) -> HttpError {
+    fail(StatusCode::BAD_REQUEST, message)
+}
+
+/// Texto da mensagem. Só pode faltar quando há arquivo.
+fn content(body: &Row, has_files: bool) -> Result<String> {
+    match body.get("body") {
+        None if has_files => Ok(String::new()),
+        Some(Json::String(value)) if has_files && value.trim().is_empty() => Ok(String::new()),
+        value => text(value, "mensagem", 4000),
+    }
+}
+
+fn file_ids(body: &Row) -> Result<Vec<&str>> {
+    let Some(files) = body.get("files") else { return Ok(Vec::new()) };
+    let ids: Option<Vec<&str>> = files.as_array().and_then(|files| files.iter().map(Json::as_str).collect());
+    ids.filter(|ids| ids.len() <= MAX_FILES).ok_or_else(|| bad(format!("Uma mensagem aceita até {MAX_FILES} arquivos.")))
+}
+
+/// Opções e se a pessoa pode marcar várias.
+fn poll_from(body: &Row) -> Result<Option<(Vec<String>, bool)>> {
+    let Some(poll) = body.get("poll") else { return Ok(None) };
+    let options = poll["options"].as_array().filter(|options| (2..=10).contains(&options.len()));
+    let options = options.ok_or_else(|| bad("Uma enquete precisa ter de 2 a 10 opções."))?;
+    let labels = options.iter().map(|option| text(Some(option), "opção", 100)).collect::<Result<Vec<_>>>()?;
+    if labels.iter().collect::<HashSet<_>>().len() != labels.len() {
+        return Err(bad("A enquete tem opções repetidas."));
+    }
+    Ok(Some((labels, poll["multiple"] == true)))
+}
+
+/// Mensagem citada pelo pedido, que precisa estar no mesmo canal. Devolve também o tópico dela.
+async fn target(connection: &Connection, channel: i64, body: &Row, field: &str, gone: &str) -> Result<Option<(i64, Option<i64>)>> {
+    let id = match body.get(field) {
+        None | Some(Json::Null) => return Ok(None),
+        Some(id) => id.as_i64().unwrap_or(0),
+    };
+    let sql = "SELECT thread_id FROM messages WHERE id = ? AND channel_id = ?";
+    let row = one(connection, sql, args![id, channel]).await?.ok_or_else(|| bad(gone))?;
+    Ok(Some((id, row.get("thread_id").and_then(Json::as_i64))))
 }
 
 /// `true` se a mensagem é nova; um envio repetido devolve a que já existia.
 pub async fn send_message(connection: &Connection, user: i64, channel: i64, body: &Row) -> Result<(Seen, bool)> {
     let access = require_send(connection, user, channel).await?;
-    let content = text(body.get("body"), "mensagem", 4000)?;
+    let files = file_ids(body)?;
+    let content = content(body, !files.is_empty())?;
     let nonce = match body.get("nonce") {
         None | Some(Json::Null) => None,
         nonce => Some(text(nonce, "nonce", 64)?),
     };
-    let sql = "INSERT INTO messages (channel_id, author_id, body, nonce, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id";
-    let inserted = one(connection, sql, args![channel, user, content, nonce.clone(), now()]).await?;
+    let poll = poll_from(body)?;
+    if poll.is_some() && content.is_empty() {
+        return Err(bad("Escreva a pergunta da enquete."));
+    }
+    let gone = "Esse tópico não existe mais.";
+    let thread = match target(connection, channel, body, "thread", gone).await? {
+        Some((_, Some(_))) => return Err(bad(gone)),
+        root => root.map(|(id, _)| id),
+    };
+    let gone = "A mensagem respondida não existe mais.";
+    let reply = match target(connection, channel, body, "replyTo", gone).await? {
+        Some((id, inside)) if inside != thread && Some(id) != thread => return Err(bad(gone)),
+        reply => reply.map(|(id, _)| id),
+    };
+
+    let tx = begin(connection).await?;
+    let sql = "INSERT INTO messages (channel_id, author_id, body, nonce, reply_to, thread_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING RETURNING id";
+    let inserted = one(&tx, sql, args![channel, user, content, nonce.clone(), reply, thread, now()]).await?;
     let created = inserted.is_some();
-    let row = match inserted {
-        Some(row) => row,
+    let id = match inserted {
+        Some(row) => {
+            let id = int(&row, "id");
+            for file in files {
+                // Só arquivos que a própria pessoa enviou neste canal, inteiros e ainda sem uso.
+                let sql = "UPDATE files SET message_id = ? WHERE id = ? AND uploader_id = ? AND channel_id = ? AND message_id IS NULL AND size > 0";
+                if run(&tx, sql, args![id, file, user, channel]).await? != 1 {
+                    return Err(bad("Um dos arquivos não está mais disponível. Envie de novo."));
+                }
+            }
+            if let Some((labels, multiple)) = poll {
+                run(&tx, "INSERT INTO polls VALUES (?, ?)", args![id, i64::from(multiple)]).await?;
+                for label in labels {
+                    run(&tx, "INSERT INTO poll_options (message_id, label) VALUES (?, ?)", args![id, label]).await?;
+                }
+            }
+            id
+        }
         None => {
             let sql = "SELECT id FROM messages WHERE channel_id = ? AND author_id = ? AND nonce = ?";
-            one(connection, sql, args![channel, user, nonce]).await?.unwrap_or_default()
+            number(&one(&tx, sql, args![channel, user, nonce]).await?, "id")
         }
     };
-    let message = by_id(connection, int(&row, "id")).await?;
+    tx.commit().await?;
+    let message = by_id(connection, id).await?;
     Ok((Seen { message, access }, created))
+}
+
+/// Mensagem que abriu o tópico, para avisar a conversa principal de que a contagem mudou.
+pub async fn thread_root(connection: &Connection, message: &Row) -> Result<Option<Row>> {
+    match message.get("thread_id").and_then(Json::as_i64) {
+        Some(root) => Ok(select(connection, "WHERE m.id = ?", args![root]).await?.pop()),
+        None => Ok(None),
+    }
 }
 
 /// Sem acesso ao canal, a resposta é igual à de mensagem inexistente.
@@ -113,8 +242,11 @@ pub async fn edit_message(connection: &Connection, user: i64, id: i64, body: &Ro
     if int(&seen.message, "author_id") != user {
         return Err(fail(StatusCode::FORBIDDEN, "Só quem escreveu pode editar a mensagem."));
     }
+    if seen.message["poll"].is_object() {
+        return Err(bad("Enquetes não podem ser editadas, porque os votos já valem para a pergunta original."));
+    }
     require_send(connection, user, seen.channel()).await?;
-    let content = text(body.get("body"), "mensagem", 4000)?;
+    let content = content(body, !list(&seen.message, "files").is_empty())?;
     run(connection, "UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", args![content, now(), id]).await?;
     seen.message = by_id(connection, id).await?;
     Ok(seen)
@@ -144,4 +276,87 @@ pub async fn mark_read(connection: &Connection, user: i64, channel: i64, body: &
        ON CONFLICT DO UPDATE SET message_id = MAX(message_id, excluded.message_id)";
     run(connection, sql, args![user, channel, message]).await?;
     Ok(())
+}
+
+/// Reagir e votar valem também em canal de avisos, mas não em silêncio.
+async fn require_interact(connection: &Connection, user: i64, id: i64) -> Result<Seen> {
+    let seen = require_message(connection, user, id).await?;
+    require_voice(&seen.access, user)?;
+    Ok(seen)
+}
+
+pub async fn set_reaction(connection: &Connection, user: i64, id: i64, body: &Row, on: bool) -> Result<Seen> {
+    let mut seen = require_interact(connection, user, id).await?;
+    let emoji = body.get("emoji").and_then(Json::as_str).unwrap_or_default();
+    if on {
+        if !EMOJIS.split_whitespace().any(|known| known == emoji) {
+            return Err(bad("Escolha um emoji válido."));
+        }
+        let used = list(&seen.message, "reactions");
+        if used.len() >= MAX_EMOJI && !used.iter().any(|reaction| reaction["emoji"] == emoji) {
+            return Err(bad(format!("Uma mensagem aceita até {MAX_EMOJI} emojis diferentes.")));
+        }
+        run(connection, "INSERT OR IGNORE INTO reactions VALUES (?, ?, ?, ?)", args![id, emoji, user, now()]).await?;
+    } else {
+        run(connection, "DELETE FROM reactions WHERE message_id = ? AND emoji = ? AND user_id = ?", args![id, emoji, user]).await?;
+    }
+    seen.message = by_id(connection, id).await?;
+    Ok(seen)
+}
+
+/// Troca o voto inteiro da pessoa; lista vazia retira o voto.
+pub async fn vote(connection: &Connection, user: i64, id: i64, body: &Row) -> Result<Seen> {
+    let mut seen = require_interact(connection, user, id).await?;
+    let poll = &seen.message["poll"];
+    if !poll.is_object() {
+        return Err(fail(StatusCode::NOT_FOUND, "Enquete não encontrada."));
+    }
+    let known: HashSet<i64> = poll["options"].as_array().into_iter().flatten().filter_map(|option| option["id"].as_i64()).collect();
+    let chosen: Option<HashSet<i64>> = body.get("options").and_then(Json::as_array).and_then(|ids| ids.iter().map(Json::as_i64).collect());
+    let chosen = chosen.filter(|chosen| chosen.is_subset(&known) && (poll["multiple"] == true || chosen.len() <= 1));
+    let chosen = chosen.ok_or_else(|| bad("Escolha uma opção válida da enquete."))?;
+    let tx = begin(connection).await?;
+    let sql = "DELETE FROM poll_votes WHERE user_id = ? AND option_id IN (SELECT id FROM poll_options WHERE message_id = ?)";
+    run(&tx, sql, args![user, id]).await?;
+    for option in chosen {
+        run(&tx, "INSERT INTO poll_votes VALUES (?, ?)", args![option, user]).await?;
+    }
+    tx.commit().await?;
+    seen.message = by_id(connection, id).await?;
+    Ok(seen)
+}
+
+/// Busca por começo de palavra, sem diferenciar acentos nem maiúsculas. Filtros: `from`, `channel` e `has=file`.
+/// Da mais nova para a mais antiga, só nos canais que a pessoa vê.
+pub async fn search(connection: &Connection, user: i64, space: i64, query: &HashMap<String, String>) -> Result<Json> {
+    let access = Access::of_space(connection, user, space).await?;
+    let typed: String = query.get("q").map_or("", String::as_str).chars().take(200).collect();
+    // Entre aspas, nada do que a pessoa digitou vira comando da busca.
+    let words: Vec<String> =
+        typed.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(|word| format!("\"{word}\"*")).collect();
+    let (from, channel) = (cursor(query, "from")?, cursor(query, "channel")?);
+    let only_files = query.get("has").is_some_and(|has| has == "file");
+    if words.is_empty() && from.is_none() && !only_files {
+        return Err(bad("Escreva o que você quer buscar."));
+    }
+    let channels = all(connection, "SELECT id FROM channels WHERE space_id = ?", args![space]).await?;
+    let channels = channels.iter().map(|row| int(row, "id"));
+    let visible: Vec<i64> = channels.filter(|id| channel.is_none_or(|only| only == *id) && access.can(user, *id, VIEW)).collect();
+
+    let mut rest = "WHERE m.id < ? AND m.channel_id IN (SELECT value FROM json_each(?))".to_owned();
+    let mut values = args![cursor(query, "before")?.unwrap_or(i64::MAX), json!(visible).to_string()];
+    if !words.is_empty() {
+        rest += " AND m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)";
+        values.push(words.join(" ").into());
+    }
+    if let Some(from) = from {
+        rest += " AND m.author_id = ?";
+        values.push(from.into());
+    }
+    if only_files {
+        rest += " AND EXISTS (SELECT 1 FROM files f WHERE f.message_id = m.id)";
+    }
+    rest += &format!(" ORDER BY m.id DESC LIMIT {}", PAGE + 1);
+    let (messages, more) = page(select(connection, &rest, values).await?);
+    Ok(json!({ "messages": messages, "more": more }))
 }

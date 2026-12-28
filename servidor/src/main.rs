@@ -2,6 +2,7 @@ mod app;
 mod auth;
 mod db;
 mod errors;
+mod files;
 mod manage;
 mod messages;
 mod permissions;

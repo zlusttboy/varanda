@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::body::Bytes;
+use axum::body::{Body as Payload, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use crate::auth::{self, Attempts};
 use crate::db::{Db, Row, all, args, int};
 use crate::errors::{HttpError, Result, fail};
-use crate::messages;
+use crate::files;
+use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
 use crate::{manage, spaces};
 
@@ -287,11 +288,26 @@ async fn list_messages(State(app): Shared, user: User, Path(id): Path<i64>, Quer
     Ok(Json(messages::list_messages(&*app.db.lease().await?, user.id(), id, &query).await?))
 }
 
+/// Quem está na conversa principal vê a contagem do tópico mudar.
+async fn thread_changed(app: &App, connection: &Connection, seen: &Seen) -> Result<()> {
+    if let Some(root) = messages::thread_root(connection, &seen.message).await? {
+        app.hub.publish(&seen.viewers(), json!({ "type": "message.updated", "message": root }));
+    }
+    Ok(())
+}
+
+/// Avisa que a mensagem mudou e a devolve a quem pediu.
+fn updated(app: &App, seen: Seen) -> Json<Value> {
+    app.hub.publish(&seen.viewers(), json!({ "type": "message.updated", "message": seen.message }));
+    Json(json!({ "message": seen.message }))
+}
+
 async fn send_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
     let connection = app.db.lease().await?;
     let (seen, new) = messages::send_message(&connection, user.id(), id, &body).await?;
     if new {
         app.hub.publish(&seen.viewers(), json!({ "type": "message.created", "message": seen.message }));
+        thread_changed(&app, &connection, &seen).await?;
     }
     let status = if new { StatusCode::CREATED } else { StatusCode::OK };
     Ok((status, Json(json!({ "message": seen.message }))).into_response())
@@ -299,16 +315,44 @@ async fn send_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(
 
 async fn edit_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
-    let seen = messages::edit_message(&connection, user.id(), id, &body).await?;
-    app.hub.publish(&seen.viewers(), json!({ "type": "message.updated", "message": seen.message }));
-    Ok(Json(json!({ "message": seen.message })))
+    Ok(updated(&app, messages::edit_message(&connection, user.id(), id, &body).await?))
 }
 
 async fn delete_message(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     let seen = messages::delete_message(&connection, user.id(), id).await?;
     app.hub.publish(&seen.viewers(), json!({ "type": "message.deleted", "id": id, "channelId": seen.channel() }));
+    thread_changed(&app, &connection, &seen).await?;
     Ok(done())
+}
+
+async fn react(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    Ok(updated(&app, messages::set_reaction(&connection, user.id(), id, &body, true).await?))
+}
+
+async fn unreact(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    Ok(updated(&app, messages::set_reaction(&connection, user.id(), id, &body, false).await?))
+}
+
+async fn vote(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    Ok(updated(&app, messages::vote(&connection, user.id(), id, &body).await?))
+}
+
+async fn search(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
+    Ok(Json(messages::search(&*app.db.lease().await?, user.id(), id, &query).await?))
+}
+
+async fn upload(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Payload) -> Result<Response> {
+    let name = query.get("name").map_or("", String::as_str);
+    let file = files::save_file(&app.db, user.id(), id, name, body).await?;
+    Ok(created(json!({ "file": file })))
+}
+
+async fn download(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Response> {
+    files::send_file(app, user.id(), id).await
 }
 
 async fn mark_read(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
@@ -371,6 +415,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/channels/{id}/read", post(mark_read))
         .route("/api/channels/{id}/typing", post(typing))
         .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
+        .route("/api/messages/{id}/reactions", put(react).delete(unreact))
+        .route("/api/messages/{id}/vote", put(vote))
+        .route("/api/spaces/{id}/search", get(search))
+        .route("/api/channels/{id}/files", post(upload))
+        .route("/api/files/{id}", get(download))
         .route("/ws", get(live))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)

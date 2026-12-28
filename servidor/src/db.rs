@@ -5,13 +5,14 @@ use serde_json::{Map, Value as Json};
 use tokio::sync::{Mutex, MutexGuard};
 
 /// Só acrescente no fim: a posição é a versão gravada em cada banco.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     include_str!("../migrations/1.sql"),
     include_str!("../migrations/2.sql"),
     include_str!("../migrations/3.sql"),
     include_str!("../migrations/4.sql"),
     include_str!("../migrations/5.sql"),
     include_str!("../migrations/6.sql"),
+    include_str!("../migrations/7.sql"),
 ];
 
 /// Linha do banco, já no formato que a API devolve.
@@ -111,6 +112,16 @@ pub async fn all(connection: &Connection, sql: &str, args: Vec<Value>) -> Result
 
 pub async fn one(connection: &Connection, sql: &str, args: Vec<Value>) -> Result<Option<Row>, libsql::Error> {
     Ok(all(connection, sql, args).await?.into_iter().next())
+}
+
+/// Bytes da primeira coluna da primeira linha. As outras leituras trocam bytes por nada.
+pub async fn blob(connection: &Connection, sql: &str, args: Vec<Value>) -> Result<Option<Vec<u8>>, libsql::Error> {
+    let mut rows = connection.query(sql, params_from_iter(args)).await?;
+    let Some(row) = rows.next().await? else { return Ok(None) };
+    match row.get_value(0)? {
+        Value::Blob(data) => Ok(Some(data)),
+        _ => Ok(None),
+    }
 }
 
 /// Devolve quantas linhas mudaram.
