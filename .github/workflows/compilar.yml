@@ -1,0 +1,75 @@
+name: Compilar
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um envio novo cancela a compilação do anterior, para poupar os minutos grátis.
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: servidor-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+      - run: cargo test -p varanda-servidor
+      # Versões exatas das bibliotecas, para guardar no projeto.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: versoes
+          path: Cargo.lock
+
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VARANDA_URL: ${{ vars.VARANDA_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable; rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: app-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+      - run: cargo test --release -p varanda
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: telas
+          path: target/telas
+      - run: cargo build --release -p varanda
+      - name: Abrir o programa e medir o peso
+        shell: pwsh
+        run: |
+          $file = Get-Item target/release/varanda.exe
+          $app = Start-Process $file -PassThru
+          Start-Sleep -Seconds 8
+          $app.Refresh()
+          if ($app.HasExited) { throw "O programa fechou sozinho, com o código $($app.ExitCode)." }
+          "Arquivo: {0:N1} MB. Memória: {1:N0} MB." -f ($file.Length / 1MB), ($app.WorkingSet64 / 1MB) | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: varanda-windows
+          path: target/release/varanda.exe

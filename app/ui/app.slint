@@ -1,0 +1,177 @@
+import { Theme } from "theme.slint";
+import { Button, Field } from "widgets.slint";
+
+export { Theme }
+
+/// Piso de ladrilho hidráulico: dois desenhos em xadrez.
+component Floor inherits Rectangle {
+    property <length> tile: 128px;
+    property <int> columns: ceil(root.width / root.tile);
+    property <int> count: root.columns * ceil(root.height / root.tile);
+
+    clip: true;
+
+    for index in root.count: Image {
+        property <int> across: mod(index, root.columns);
+        property <int> down: floor(index / root.columns);
+
+        x: self.across * root.tile;
+        y: self.down * root.tile;
+        width: root.tile;
+        height: root.tile;
+        source: mod(self.across + self.down, 2) == 0 ? @image-url("ladrilho-a.svg") : @image-url("ladrilho-b.svg");
+    }
+}
+
+component Entrance inherits VerticalLayout {
+    in property <bool> busy;
+    in property <string> error;
+    in-out property <bool> creating;
+    callback enter(username: string, password: string);
+    callback create(username: string, name: string, password: string, invite: string);
+
+    property <string> given-name;
+    property <string> invite-code;
+
+    function submit() {
+        if (root.busy) {
+            return;
+        }
+        if (root.creating) {
+            root.create(username.text, root.given-name, password.text, root.invite-code);
+        } else {
+            root.enter(username.text, password.text);
+        }
+    }
+
+    forward-focus: username;
+    alignment: center;
+    spacing: 12px;
+
+    Text {
+        text: "Varanda";
+        color: Theme.text;
+        font-size: root.creating ? 40px : 56px;
+        font-weight: 700;
+        letter-spacing: -1.5px;
+    }
+
+    username := Field {
+        label: "Usuário";
+        hint: root.creating ? "De 3 a 24 letras sem acento, números, ponto ou _." : "";
+        accepted => { root.submit(); }
+    }
+
+    if root.creating: Field {
+        label: "Como quer ser chamado";
+        text <=> root.given-name;
+        accepted => { root.submit(); }
+    }
+
+    password := Field {
+        label: "Senha";
+        hint: root.creating ? "Pelo menos 8 caracteres." : "";
+        secret: true;
+        accepted => { root.submit(); }
+    }
+
+    if root.creating: Field {
+        label: "Código do convite";
+        hint: "Só a primeira conta dispensa o convite.";
+        text <=> root.invite-code;
+        accepted => { root.submit(); }
+    }
+
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.error;
+        accessible-live-region: assertive;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    Button {
+        text: root.busy ? "Conectando" : root.creating ? "Criar conta" : "Entrar";
+        enabled: !root.busy;
+        clicked => { root.submit(); }
+    }
+
+    Button {
+        quiet: true;
+        text: root.creating ? "Já tenho conta" : "Criar uma conta";
+        enabled: !root.busy;
+        clicked => {
+            root.creating = !root.creating;
+            username.focus();
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <bool> busy;
+    in property <string> error;
+    /// Nome de quem entrou; vazio na tela de entrada.
+    in property <string> person;
+    in-out property <bool> creating;
+    callback enter(username: string, password: string);
+    callback create(username: string, name: string, password: string, invite: string);
+    callback leave();
+
+    property <bool> wide: root.width >= 760px;
+    property <length> side: root.wide ? root.width * 0.48 : root.width;
+
+    title: "Varanda";
+    icon: @image-url("icone.svg");
+    background: Theme.wall;
+    default-font-size: 16px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 420px;
+    min-height: 660px;
+
+    if root.person == "": HorizontalLayout {
+        if root.wide: Floor {
+            width: root.width - root.side;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            padding: 24px;
+
+            Entrance {
+                width: min(368px, root.side - 48px);
+                busy: root.busy;
+                error: root.error;
+                creating <=> root.creating;
+                enter(username, password) => { root.enter(username, password); }
+                create(username, name, password, invite) => { root.create(username, name, password, invite); }
+                init => { self.focus(); }
+            }
+        }
+    }
+
+    if root.person != "": VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+
+        Text {
+            text: root.person;
+            color: Theme.text;
+            font-size: 32px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+
+            Button {
+                width: 160px;
+                text: "Sair";
+                enabled: !root.busy;
+                clicked => { root.leave(); }
+            }
+        }
+    }
+}

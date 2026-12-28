@@ -1,0 +1,121 @@
+import { Theme } from "theme.slint";
+
+/// Rótulo, campo de uma linha e, quando preciso, a regra que a pessoa não adivinha.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+
+    forward-focus: input;
+    spacing: 6px;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    box := Rectangle {
+        height: 44px;
+        border-radius: 8px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.action : Theme.soft;
+        background: Theme.wall;
+
+        view := Rectangle {
+            x: 12px;
+            width: parent.width - 24px;
+            clip: true;
+
+            input := TextInput {
+                // Texto maior que o campo acompanha o cursor.
+                property <length> scroll;
+                x: min(0px, max(view.width - self.width, self.scroll));
+                width: max(view.width, self.preferred-width + 2px);
+                height: 100%;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.secret ? InputType.password : InputType.text;
+                font-size: 16px;
+                color: Theme.text;
+                selection-background-color: Theme.action;
+                selection-foreground-color: Theme.on-action;
+                accessible-label: root.label;
+                accessible-description: root.hint;
+                accepted => { root.accepted(); }
+                cursor-position-changed(position) => {
+                    if (position.x + self.scroll < 0px) {
+                        self.scroll = -position.x;
+                    } else if (position.x + self.scroll > view.width - 2px) {
+                        self.scroll = view.width - position.x - 2px;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.hint != "": Text {
+        text: root.hint;
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
+
+/// `quiet`: ação secundária, só o texto sublinhado.
+export component Button inherits FocusScope {
+    in property <string> text;
+    in property <bool> quiet;
+    callback clicked();
+
+    height: 44px;
+    opacity: self.enabled ? 1 : 0.55;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: self.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 8px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        background: root.quiet ? transparent : touch.pressed ? Theme.action.darker(12%) : touch.has-hover ? Theme.action.brighter(8%) : Theme.action;
+        animate background { duration: 120ms; easing: ease-out; }
+    }
+
+    label := Text {
+        x: root.quiet ? 0px : (parent.width - self.width) / 2;
+        text: root.text;
+        color: root.quiet ? Theme.action : Theme.on-action;
+        font-size: 16px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    if root.quiet: Rectangle {
+        x: label.x;
+        y: label.y + label.height;
+        width: label.width;
+        height: 1px;
+        background: Theme.action;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

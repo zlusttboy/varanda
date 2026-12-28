@@ -1,0 +1,56 @@
+mod app;
+mod auth;
+mod db;
+mod errors;
+
+use std::env;
+use std::sync::Arc;
+
+use app::App;
+use auth::Attempts;
+use db::{Db, Place};
+
+/// Variável de ambiente preenchida.
+fn setting(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Turso no servidor hospedado. Sem nada configurado, o banco fica na memória e some ao fechar.
+fn place() -> Result<Place, String> {
+    match (setting("TURSO_URL"), setting("TURSO_TOKEN")) {
+        (Some(url), Some(token)) => Ok(Place::Turso { url, token }),
+        (None, None) => Ok(Place::Memory),
+        _ => Err("Preencha TURSO_URL e TURSO_TOKEN juntos.".into()),
+    }
+}
+
+async fn stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let port = setting("PORT").unwrap_or_else(|| "4310".into());
+    let host = setting("HOST").unwrap_or_else(|| "127.0.0.1".into());
+    let origin = setting("ORIGIN").unwrap_or_else(|| format!("http://localhost:{port}"));
+    let place = place()?;
+    if matches!(place, Place::Memory) {
+        println!("Só para experimentar: contas e mensagens somem quando ele fecha.");
+    }
+    let app = Arc::new(App { db: Db::open(place).await?, origin, attempts: Attempts::default() });
+    let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
+    println!("Varanda aberto em {}", app.origin);
+    axum::serve(listener, app::router(app)).with_graceful_shutdown(stop()).await?;
+    Ok(())
+}

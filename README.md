@@ -1,0 +1,31 @@
+# Varanda
+
+App de conversa para um grupo de amigos. São dois programas em Rust: o app de Windows (`app`) e o servidor (`servidor`).
+
+O que cada parte faz e a ordem de construção estão em [docs/desenho-varanda.md](docs/desenho-varanda.md).
+
+## Compilar
+
+O GitHub compila e testa a cada envio, na aba Actions. No fim de cada compilação ficam para baixar:
+
+- `varanda-windows`: o programa pronto.
+- `telas`: imagens das telas.
+- `versoes`: o arquivo `Cargo.lock`.
+
+O programa usa o servidor do endereço em `VARANDA_URL`, uma variável do repositório (Settings, Secrets and variables, Actions, Variables). Sem ela, procura em `http://127.0.0.1:4310`.
+
+## Servidor
+
+Configurado por variáveis de ambiente:
+
+| Variável | Para que serve |
+|---|---|
+| `TURSO_URL` e `TURSO_TOKEN` | Banco. Sem as duas, tudo fica na memória e some ao fechar. |
+| `ORIGIN` | Endereço público, com `https://`. |
+| `HOST` e `PORT` | Onde escuta. O padrão é `127.0.0.1` e `4310`. |
+
+A primeira conta criada administra o Varanda. As outras precisam de um código de convite.
+
+## Primeira versão
+
+As pastas `server`, `web` e `test` são a versão anterior, em Node.js e React. Ficam como referência até o app em Rust fazer tudo o que ela faz.
