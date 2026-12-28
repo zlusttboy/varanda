@@ -437,7 +437,7 @@ component EditSpace inherits Frame {
 component Swatch inherits FocusScope {
     in property <color> color;
     in property <string> label;
-    in property <bool> none;
+    in property <bool> colorless;
     in property <bool> selected;
     callback clicked();
 
@@ -467,11 +467,11 @@ component Swatch inherits FocusScope {
         width: 24px;
         height: 24px;
         border-radius: 12px;
-        border-width: root.none ? 1px : 0px;
+        border-width: root.colorless ? 1px : 0px;
         border-color: Theme.soft;
-        background: root.none ? transparent : root.color;
+        background: root.colorless ? transparent : root.color;
 
-        if root.none: Image {
+        if root.colorless: Image {
             width: 14px;
             height: 14px;
             source: @image-url("icones/fechar.svg");
@@ -545,7 +545,7 @@ component Roles inherits Frame {
             spacing: 4px;
 
             Swatch {
-                none: true;
+                colorless: true;
                 label: "Sem cor";
                 selected: Home.role-color == 0;
                 clicked => { Home.pick-color(0); }
