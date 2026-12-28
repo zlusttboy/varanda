@@ -1,0 +1,134 @@
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm }
+
+export struct Tile { first: color, second: color, corners: string, center: string }
+
+export struct SpaceItem { id: int, name: string, unread: bool }
+
+/// Linha da coluna de canais. `kind`: category, text, news ou voice.
+export struct ChannelItem { id: int, name: string, kind: string, unread: bool }
+
+/// `state`: 0 enviada, 1 a caminho, 2 falhou. `day` só vem na primeira mensagem do dia.
+export struct MessageItem {
+    id: int,
+    nonce: string,
+    author-id: int,
+    author: string,
+    color: color,
+    colored: bool,
+    time: string,
+    day: string,
+    body: string,
+    grouped: bool,
+    edited: bool,
+    can-edit: bool,
+    can-delete: bool,
+    state: int,
+}
+
+/// `heading` só vem na primeira pessoa de cada grupo.
+export struct MemberItem { id: int, name: string, detail: string, color: color, colored: bool, online: bool, heading: string }
+
+export struct CheckItem { id: int, label: string, on: bool }
+
+/// Permissão em um canal. `value`: 0 igual ao servidor, 1 permitir, 2 negar.
+export struct RuleItem { label: string, value: int }
+
+/// O que o Rust mostra e o que a pessoa pede.
+export global Home {
+    in property <int> me;
+    in property <bool> connected: true;
+    in-out property <Panel> panel;
+    /// Com um painel aberto, a tela de trás não recebe o teclado.
+    out property <bool> covered: self.panel != Panel.none;
+
+    in property <[SpaceItem]> spaces;
+    in property <int> space;
+    in property <string> space-name;
+    in property <bool> space-ready;
+    in property <bool> owner;
+    in property <bool> may-invite;
+    in property <bool> may-channels;
+    in property <bool> may-roles;
+    in property <bool> may-admin;
+    in property <[ChannelItem]> channels;
+    in property <[MemberItem]> members;
+
+    in property <int> channel;
+    in property <string> channel-name;
+    in property <string> channel-kind;
+    in property <bool> may-send;
+    in property <string> silence;
+    in property <[MessageItem]> messages;
+    in property <bool> loaded;
+    in property <bool> more;
+    /// A conversa está rolada até o fim.
+    in-out property <bool> at-end: true;
+    in property <string> typing;
+    in-out property <string> draft;
+    /// Problema com o que foi escrito, no lugar de quem está digitando.
+    in property <string> notice;
+    /// Mensagem em edição, ou 0.
+    in property <int> editing;
+
+    // Painéis
+    in property <bool> busy;
+    in property <string> error;
+    in property <string> target-name;
+    in property <int> target-category;
+    in property <bool> first;
+    in property <bool> last;
+    in property <string> invite-code;
+    in property <[string]> categories;
+    in property <[string]> people;
+    in property <[string]> role-names;
+    in property <int> role;
+    in property <bool> role-everyone;
+    in property <int> role-color;
+    in property <[color]> role-colors;
+    in property <[CheckItem]> role-perms;
+    in property <[CheckItem]> role-members;
+    in property <[string]> rule-targets;
+    in property <int> rule-target;
+    in property <[RuleItem]> rules;
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-action;
+
+    pure callback tile(id: int) -> Tile;
+    pure callback initial(name: string) -> string;
+    pure callback glaze(id: int) -> color;
+
+    callback open-space(id: int);
+    callback open-channel(id: int);
+    callback open-panel(panel: Panel, id: int);
+    callback close-panel();
+    callback older();
+    callback read();
+    callback write();
+    /// Devolve se o campo pode ser limpo.
+    callback send(text: string) -> bool;
+    callback retry(nonce: string);
+    callback discard(nonce: string);
+    callback edit(id: int);
+    callback edit-last();
+    callback stop-editing();
+
+    callback create-space(name: string);
+    callback join(code: string);
+    callback create-invite(lasts: int, uses: int);
+    callback create-channel(name: string, kind: int, category: int);
+    callback save(name: string, category: int);
+    callback move(step: int);
+    callback pick-role(index: int);
+    callback create-role();
+    callback save-role(name: string);
+    callback pick-color(index: int);
+    callback toggle-perm(index: int);
+    callback toggle-member(index: int);
+    callback pick-rule-target(index: int);
+    callback set-rule(index: int, value: int);
+    /// O que apagar ou confirmar: message, channel, category, role, space, leave ou transfer.
+    callback ask(what: string, id: int);
+    callback confirm();
+    callback copied(text: string);
+}

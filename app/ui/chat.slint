@@ -1,0 +1,481 @@
+import { ScrollView } from "std-widgets.slint";
+import { Home, MessageItem, Panel } from "home.slint";
+import { Theme } from "theme.slint";
+import { Avatar, Button, IconButton } from "widgets.slint";
+
+component DayLine inherits HorizontalLayout {
+    in property <string> day;
+
+    padding: 20px;
+    padding-bottom: 8px;
+    spacing: 12px;
+
+    Text {
+        text: root.day;
+        color: Theme.soft;
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+    }
+}
+
+component Message inherits Rectangle {
+    in property <MessageItem> message;
+    property <bool> hovered: !Home.covered && (touch.has-hover || copy.hovered || change.hovered || remove.hovered);
+
+    background: root.message.id != 0 && root.message.id == Home.editing ? Theme.raised
+        : root.hovered ? Theme.raised.transparentize(50%) : transparent;
+
+    touch := TouchArea { }
+
+    VerticalLayout {
+        if root.message.day != "": DayLine {
+            day: root.message.day;
+        }
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: root.message.grouped ? 3px : 10px;
+            padding-bottom: 3px;
+            spacing: 12px;
+
+            VerticalLayout {
+                width: 36px;
+                alignment: start;
+
+                if !root.message.grouped: Avatar {
+                    person: root.message.author-id;
+                    name: root.message.author;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+
+                if !root.message.grouped: HorizontalLayout {
+                    spacing: 8px;
+
+                    if root.message.colored: VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: root.message.color;
+                        }
+                    }
+
+                    Text {
+                        text: root.message.author;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.message.time;
+                        color: Theme.soft;
+                        font-size: 14px;
+                        vertical-alignment: bottom;
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                Text {
+                    text: root.message.body;
+                    color: root.message.state == 0 ? Theme.text : Theme.soft;
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+
+                if root.message.edited: Text {
+                    text: "Editada";
+                    color: Theme.soft;
+                    font-size: 13px;
+                }
+
+                if root.message.state == 2: HorizontalLayout {
+                    alignment: start;
+                    spacing: 16px;
+
+                    Text {
+                        text: "Não foi enviada.";
+                        color: Theme.error;
+                        font-size: 16px;
+                        vertical-alignment: center;
+                    }
+
+                    Button {
+                        quiet: true;
+                        text: "Tentar de novo";
+                        enabled: !Home.covered;
+                        clicked => { Home.retry(root.message.nonce); }
+                    }
+
+                    Button {
+                        quiet: true;
+                        text: "Descartar";
+                        enabled: !Home.covered;
+                        clicked => { Home.discard(root.message.nonce); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Só com o mouse: pelo teclado, a seta para cima edita e apagar todo o texto exclui.
+    Rectangle {
+        visible: root.hovered && root.message.state == 0;
+        x: root.width - self.width - 20px;
+        y: root.height - 36px - (root.message.grouped ? 0px : 12px);
+        width: tools.preferred-width;
+        height: 36px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.wall;
+
+        tools := HorizontalLayout {
+            copy := IconButton {
+                focus-on-tab-navigation: false;
+                icon: @image-url("icones/copiar.svg");
+                label: "Copiar texto";
+                clicked => { Home.copied(root.message.body); }
+            }
+
+            change := IconButton {
+                visible: root.message.can-edit;
+                width: root.message.can-edit ? self.size : 0px;
+                focus-on-tab-navigation: false;
+                icon: @image-url("icones/editar.svg");
+                label: "Editar mensagem";
+                clicked => { Home.edit(root.message.id); }
+            }
+
+            remove := IconButton {
+                visible: root.message.can-delete;
+                width: root.message.can-delete ? self.size : 0px;
+                focus-on-tab-navigation: false;
+                icon: @image-url("icones/apagar.svg");
+                label: "Apagar mensagem";
+                clicked => { Home.ask("message", root.message.id); }
+            }
+        }
+    }
+}
+
+component Composer inherits VerticalLayout {
+    property <bool> editing: Home.editing != 0;
+    property <int> channel: Home.channel;
+    property <bool> covered: Home.covered;
+
+    init => { input.focus(); }
+    changed channel => { input.focus(); }
+    changed editing => { input.focus(); }
+    changed covered => {
+        if (!root.covered) {
+            input.focus();
+        }
+    }
+
+    function submit() {
+        if (root.editing && input.text == "") {
+            Home.ask("message", Home.editing);
+        } else if (Home.send(input.text)) {
+            input.text = "";
+        }
+    }
+
+    forward-focus: input;
+    padding: 20px;
+    padding-top: 0px;
+    spacing: 4px;
+
+    Text {
+        height: 20px;
+        text: Home.notice != "" ? Home.notice : root.editing ? "Editando a mensagem. Esc cancela." : Home.typing;
+        color: Home.notice != "" ? Theme.error : Theme.soft;
+        accessible-live-region: polite;
+        font-size: 14px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    box := Rectangle {
+        height: min(180px, max(48px, input.preferred-height + 24px));
+        border-radius: 8px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.action : Theme.soft;
+        background: Theme.wall;
+
+        view := Flickable {
+            x: 14px;
+            y: 12px;
+            width: parent.width - 70px;
+            height: parent.height - 24px;
+            mouse-drag-pan-enabled: false;
+            content-width: self.width;
+            content-height: max(self.height, input.preferred-height);
+
+            input := TextInput {
+                width: view.width;
+                height: view.content-height;
+                single-line: false;
+                wrap: word-wrap;
+                enabled: !Home.covered;
+                text <=> Home.draft;
+                font-size: 16px;
+                color: Theme.text;
+                selection-background-color: Theme.action;
+                selection-foreground-color: Theme.on-action;
+                accessible-label: "Escreva em " + Home.channel-name;
+                edited => { Home.write(); }
+                key-pressed(event) => {
+                    if (event.text == Key.Return && !event.modifiers.shift) {
+                        root.submit();
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow && self.text == "" && !root.editing) {
+                        Home.edit-last();
+                        return accept;
+                    }
+                    if (event.text == Key.Escape && root.editing) {
+                        Home.stop-editing();
+                        return accept;
+                    }
+                    reject
+                }
+                cursor-position-changed(position) => {
+                    if (position.y + view.content-y < 0px) {
+                        view.content-y = -position.y;
+                    } else if (position.y + view.content-y > view.height - 22px) {
+                        view.content-y = min(0px, view.height - 22px - position.y);
+                    }
+                }
+            }
+        }
+
+        if input.text == "": Text {
+            x: 14px;
+            y: 12px;
+            width: view.width;
+            text: "Escreva em " + Home.channel-name;
+            color: Theme.soft;
+            font-size: 16px;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        IconButton {
+            x: parent.width - self.width - 6px;
+            y: parent.height - self.height - 6px;
+            icon: root.editing ? @image-url("icones/certo.svg") : @image-url("icones/enviar.svg");
+            label: root.editing ? "Salvar mensagem" : "Enviar mensagem";
+            clicked => { root.submit(); }
+        }
+    }
+}
+
+component Notice inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+
+    alignment: center;
+    spacing: 8px;
+    padding: 32px;
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 24px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.soft;
+        font-size: 16px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+component History inherits ScrollView {
+    property <int> channel: Home.channel;
+    property <bool> prepending;
+    property <length> old-height;
+
+    vertical-stretch: 1;
+    content-width: self.visible-width;
+
+    function to-end() {
+        root.content-y = min(0px, root.visible-height - root.content-height);
+    }
+
+    changed channel => {
+        Home.at-end = true;
+        root.prepending = false;
+        root.to-end();
+    }
+    // Quem está no fim acompanha a conversa; quem lê o histórico não sai do lugar.
+    changed content-height => {
+        if (root.prepending) {
+            root.prepending = false;
+            root.content-y -= root.content-height - root.old-height;
+        } else if (Home.at-end) {
+            root.to-end();
+        }
+        root.old-height = root.content-height;
+    }
+    changed visible-height => {
+        if (Home.at-end) {
+            root.to-end();
+        }
+    }
+    changed content-y => {
+        Home.at-end = root.content-y <= root.visible-height - root.content-height + 24px;
+        if (Home.at-end) {
+            Home.read();
+        }
+    }
+
+    VerticalLayout {
+        alignment: end;
+        padding-bottom: 16px;
+
+        if Home.more: HorizontalLayout {
+            alignment: center;
+            padding: 12px;
+
+            Button {
+                plain: true;
+                text: "Ver mensagens anteriores";
+                enabled: !Home.covered;
+                clicked => {
+                    root.prepending = true;
+                    Home.older();
+                }
+            }
+        }
+
+        if Home.loaded && Home.messages.length == 0: Notice {
+            title: "Nada escrito ainda em " + Home.channel-name;
+            text: Home.may-send ? "Escreva a primeira mensagem." : "";
+        }
+
+        for item in Home.messages: Message {
+            message: item;
+        }
+    }
+}
+
+export component Chat inherits VerticalLayout {
+    in property <bool> members-open;
+    callback toggle-members();
+    property <bool> voice: Home.channel-kind == "voice";
+
+    HorizontalLayout {
+        height: 60px;
+        padding-left: 20px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Text {
+            text: Home.channel-name;
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        if !Home.connected: Text {
+            text: "Sem conexão. Tentando de novo…";
+            color: Theme.error;
+            font-size: 16px;
+            vertical-alignment: center;
+            accessible-live-region: polite;
+        }
+
+        if Home.space-ready: VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: @image-url("icones/membros.svg");
+                label: root.members-open ? "Esconder membros" : "Mostrar membros";
+                clicked => { root.toggle-members(); }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    if Home.spaces.length == 0 && Home.space-ready == false && Home.loaded: Notice {
+        title: "Você ainda não está em nenhum servidor";
+        text: "Crie o seu ou entre com o código que um amigo mandou.";
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            padding-top: 12px;
+
+            Button {
+                text: "Criar servidor";
+                enabled: !Home.covered;
+                clicked => { Home.open-panel(Panel.new-space, 0); }
+            }
+
+            Button {
+                plain: true;
+                text: "Entrar com convite";
+                enabled: !Home.covered;
+                clicked => { Home.open-panel(Panel.join, 0); }
+            }
+        }
+    }
+
+    if Home.space-ready && Home.channel == 0: Notice {
+        title: "Nenhum canal para mostrar";
+        text: Home.may-channels ? "Crie um canal na coluna da esquerda." : "Peça acesso a quem cuida do servidor.";
+    }
+
+    if Home.channel != 0 && root.voice: Notice {
+        title: Home.channel-name;
+        text: "As chamadas de voz ainda não funcionam nesta versão.";
+    }
+
+    if Home.channel != 0 && !root.voice: History { }
+
+    if Home.channel != 0 && !root.voice && Home.may-send: Composer { }
+
+    if Home.channel != 0 && !root.voice && !Home.may-send: Text {
+        height: 68px;
+        text: Home.silence != "" ? Home.silence : "Você pode ler este canal, mas não escrever nele.";
+        color: Theme.soft;
+        font-size: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

@@ -1,3 +1,5 @@
+import { ScrollView } from "std-widgets.slint";
+import { Home, Tile } from "home.slint";
 import { Theme } from "theme.slint";
 
 /// Rótulo, campo de uma linha e, quando preciso, a regra que a pessoa não adivinha.
@@ -5,6 +7,7 @@ export component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
     in property <bool> secret;
+    in property <bool> read-only;
     in-out property <string> text <=> input.text;
     callback accepted();
 
@@ -39,6 +42,7 @@ export component Field inherits VerticalLayout {
                 height: 100%;
                 vertical-alignment: center;
                 single-line: true;
+                read-only: root.read-only;
                 input-type: root.secret ? InputType.password : InputType.text;
                 font-size: 16px;
                 color: Theme.text;
@@ -67,13 +71,19 @@ export component Field inherits VerticalLayout {
     }
 }
 
-/// `quiet`: ação secundária, só o texto sublinhado.
+/// `plain`: ação ao lado da principal. `quiet`: só o texto sublinhado. `danger`: apaga ou sai.
 export component Button inherits FocusScope {
     in property <string> text;
+    in property <bool> plain;
     in property <bool> quiet;
+    in property <bool> danger;
     callback clicked();
 
+    property <color> ink: root.quiet ? Theme.action : root.danger ? Theme.error : root.plain ? Theme.text : Theme.on-action;
+    property <color> fill: root.quiet || root.danger ? transparent : root.plain ? Theme.raised : Theme.action;
+
     height: 44px;
+    min-width: label.preferred-width + (root.quiet ? 0px : 36px);
     opacity: self.enabled ? 1 : 0.55;
     accessible-role: button;
     accessible-label: root.text;
@@ -90,16 +100,18 @@ export component Button inherits FocusScope {
 
     Rectangle {
         border-radius: 8px;
-        border-width: root.has-focus ? 2px : 0px;
-        border-color: Theme.text;
-        background: root.quiet ? transparent : touch.pressed ? Theme.action.darker(12%) : touch.has-hover ? Theme.action.brighter(8%) : Theme.action;
+        border-width: root.has-focus ? 2px : root.danger || root.plain ? 1px : 0px;
+        border-color: root.has-focus ? Theme.text : root.danger ? Theme.error : Theme.line;
+        background: root.quiet ? transparent
+            : root.danger ? (touch.has-hover ? Theme.error.transparentize(85%) : transparent)
+            : touch.pressed ? root.fill.darker(12%) : touch.has-hover ? root.fill.brighter(8%) : root.fill;
         animate background { duration: 120ms; easing: ease-out; }
     }
 
     label := Text {
         x: root.quiet ? 0px : (parent.width - self.width) / 2;
         text: root.text;
-        color: root.quiet ? Theme.action : Theme.on-action;
+        color: root.ink;
         font-size: 16px;
         font-weight: 600;
         accessible-role: none;
@@ -117,5 +129,346 @@ export component Button inherits FocusScope {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+/// Botão só com desenho. `inside`: fica dentro de um painel.
+export component IconButton inherits FocusScope {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> inside;
+    in property <length> size: 36px;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    enabled: root.inside == Home.covered;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 6px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.action;
+        background: touch.pressed ? Theme.line : touch.has-hover ? Theme.raised : transparent;
+    }
+
+    Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: touch.has-hover ? Theme.text : Theme.soft;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.raised;
+
+            HorizontalLayout {
+                padding: 8px;
+
+                Text {
+                    text: root.label;
+                    color: Theme.text;
+                    font-size: 14px;
+                }
+            }
+        }
+    }
+}
+
+/// Linha clicável das colunas; o conteúdo vem de quem usa.
+export component RowButton inherits FocusScope {
+    in property <string> label;
+    in property <bool> selected;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    height: 40px;
+    enabled: !Home.covered;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 8px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.action;
+        background: root.selected ? Theme.raised : touch.has-hover ? Theme.raised.transparentize(50%) : transparent;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}
+
+/// Ladrilho hidráulico do servidor, sorteado pelo número dele.
+export component SpaceTile inherits Rectangle {
+    in property <int> space;
+    property <Tile> tile: Home.tile(root.space);
+
+    height: self.width;
+    border-radius: 6px;
+    clip: true;
+    background: #1c4a45;
+
+    for step in 2: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: step == 0 ? root.tile.first : root.tile.second;
+        commands: step == 0 ? root.tile.corners : root.tile.center;
+    }
+}
+
+export component Avatar inherits Rectangle {
+    in property <int> person;
+    in property <string> name;
+
+    width: 36px;
+    height: 36px;
+    border-radius: self.width / 2;
+    background: Home.glaze(root.person);
+
+    Text {
+        text: Home.initial(root.name);
+        color: #12312d;
+        font-size: 16px;
+        font-weight: 700;
+        accessible-role: none;
+    }
+}
+
+/// Lista de opções que abre embaixo do campo. As setas também trocam.
+export component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> index;
+    in property <bool> enabled: true;
+    callback picked(index: int);
+
+    function pick(index: int) {
+        if (root.enabled && index >= 0 && index < root.options.length && index != root.index) {
+            root.picked(index);
+        }
+    }
+
+    forward-focus: scope;
+    spacing: 6px;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    scope := FocusScope {
+        height: 44px;
+        enabled: root.enabled;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        accessible-value: root.options[root.index];
+        accessible-enabled: root.enabled;
+        accessible-action-default => { list.show(); }
+
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                root.pick(root.index + 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.pick(root.index - 1);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == " ") {
+                list.show();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            border-radius: 8px;
+            border-width: scope.has-focus ? 2px : 1px;
+            border-color: scope.has-focus ? Theme.action : Theme.soft;
+            background: Theme.wall;
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+
+            Text {
+                text: root.options[root.index];
+                color: Theme.text;
+                font-size: 16px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icones/abrir.svg");
+                    colorize: Theme.soft;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                scope.focus();
+                list.show();
+            }
+        }
+
+        list := PopupWindow {
+            y: scope.height + 4px;
+            width: scope.width;
+            height: min(248px, root.options.length * 40px + 8px);
+
+            Rectangle {
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.raised;
+
+                ScrollView {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    content-width: self.visible-width;
+
+                    VerticalLayout {
+                        for option[index] in root.options: Rectangle {
+                            height: 40px;
+                            border-radius: 6px;
+                            background: item.has-hover || index == root.index ? Theme.line : transparent;
+
+                            Text {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: 100%;
+                                text: option;
+                                color: Theme.text;
+                                font-size: 16px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            item := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick(index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Caixa de marcar. Quem usa guarda o valor.
+export component Check inherits FocusScope {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled();
+
+    height: 36px;
+    opacity: self.enabled ? 1 : 0.55;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: self.enabled;
+    accessible-action-default => { root.toggled(); }
+
+    key-pressed(event) => {
+        if (event.text == " ") {
+            root.toggled();
+            return accept;
+        }
+        reject
+    }
+
+    box := Rectangle {
+        x: 0px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        border-width: root.has-focus ? 2px : 1px;
+        border-color: root.has-focus ? Theme.text : root.checked ? Theme.action : Theme.soft;
+        background: root.checked ? Theme.action : Theme.wall;
+
+        if root.checked: Image {
+            width: 16px;
+            height: 16px;
+            source: @image-url("icones/certo.svg");
+            colorize: Theme.on-action;
+            accessible-role: none;
+        }
+    }
+
+    Text {
+        x: 32px;
+        width: root.width - 32px;
+        height: 100%;
+        text: root.text;
+        color: Theme.text;
+        font-size: 16px;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
     }
 }

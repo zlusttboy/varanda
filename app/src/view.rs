@@ -1,0 +1,252 @@
+//! Transforma o que veio do servidor no que a tela mostra.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Datelike, Local, TimeZone};
+use serde_json::Value;
+use slint::{Color, Model, VecModel};
+
+use crate::{ChannelItem, MemberItem, MessageItem, Tile};
+
+pub const VIEW: i64 = 1;
+pub const SEND: i64 = 2;
+pub const MANAGE_MESSAGES: i64 = 4;
+pub const MANAGE_CHANNELS: i64 = 8;
+pub const MANAGE_ROLES: i64 = 16;
+pub const INVITE: i64 = 32;
+pub const CONNECT: i64 = 512;
+pub const SPEAK: i64 = 1024;
+pub const ADMIN: i64 = 2048;
+
+pub const PERMS: [(i64, &str); 12] = [
+    (VIEW, "Ver canais"),
+    (SEND, "Escrever mensagens"),
+    (CONNECT, "Entrar em canais de voz"),
+    (SPEAK, "Falar em canais de voz"),
+    (INVITE, "Convidar pessoas"),
+    (MANAGE_MESSAGES, "Apagar mensagens dos outros e escrever em avisos"),
+    (MANAGE_CHANNELS, "Criar e mudar canais"),
+    (MANAGE_ROLES, "Criar e mudar cargos"),
+    (64, "Expulsar pessoas"),
+    (128, "Banir pessoas"),
+    (256, "Silenciar pessoas"),
+    (ADMIN, "Administrar tudo"),
+];
+
+pub const ROLE_COLORS: [&str; 8] = ["#ff8593", "#f5c04e", "#7cc4b0", "#6fa8c9", "#e08a4f", "#b79ae0", "#9ccc65", "#e57fc0"];
+const GLAZES: [u32; 6] = [0xff8593, 0xf5c04e, 0x7cc4b0, 0xeaf3ec, 0x6fa8c9, 0xe08a4f];
+const GROUP_MS: i64 = 5 * 60 * 1000;
+
+pub fn channel_perms(kind: &str) -> &'static [i64] {
+    match kind {
+        "voice" => &[VIEW, CONNECT, SPEAK],
+        "news" => &[VIEW, MANAGE_MESSAGES],
+        _ => &[VIEW, SEND, MANAGE_MESSAGES],
+    }
+}
+
+pub fn perm_label(perm: i64) -> &'static str {
+    PERMS.iter().find(|(bit, _)| *bit == perm).map_or("", |(_, label)| label)
+}
+
+pub fn id(row: &Value) -> i64 {
+    int(row, "id")
+}
+
+pub fn int(row: &Value, field: &str) -> i64 {
+    row[field].as_i64().unwrap_or(0)
+}
+
+pub fn text<'a>(row: &'a Value, field: &str) -> &'a str {
+    row[field].as_str().unwrap_or_default()
+}
+
+pub fn list<'a>(row: &'a Value, field: &str) -> &'a [Value] {
+    row[field].as_array().map_or(&[], Vec::as_slice)
+}
+
+pub fn find(rows: &[Value], wanted: i64) -> Option<&Value> {
+    rows.iter().find(|row| id(row) == wanted)
+}
+
+pub fn color(hex: &str) -> Color {
+    rgb(u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0))
+}
+
+fn rgb(value: u32) -> Color {
+    Color::from_argb_encoded(0xff00_0000 | value)
+}
+
+pub fn glaze(person: i32) -> Color {
+    rgb(GLAZES[person.unsigned_abs() as usize % GLAZES.len()])
+}
+
+pub fn initial(name: &str) -> String {
+    name.chars().next().map(|letter| letter.to_uppercase().collect()).unwrap_or_default()
+}
+
+/// Gira um desenho de 64×64 em quartos de volta. Os comandos só têm coordenadas absolutas.
+fn turn(commands: &str, quarters: usize) -> String {
+    let mut out = String::new();
+    let mut words = commands.split_whitespace();
+    while let Some(word) = words.next() {
+        if let Ok(x) = word.parse::<f32>() {
+            let y = words.next().and_then(|word| word.parse::<f32>().ok()).unwrap_or(0.0);
+            let (x, y) = (0..quarters).fold((x, y), |(x, y), _| (64.0 - y, x));
+            out += &format!("{x} {y} ");
+        } else {
+            out += &format!("{word} ");
+            // Raios e sinais do arco não mudam ao girar.
+            if word == "A" {
+                words.by_ref().take(5).for_each(|word| out += &format!("{word} "));
+            }
+        }
+    }
+    out
+}
+
+/// Ladrilho hidráulico do servidor: um canto sorteado pelo número e girado quatro vezes.
+pub fn tile(space: i32) -> Tile {
+    const CORNERS: [&str; 3] = ["M 0 0 L 32 0 A 32 32 0 0 1 0 32 Z", "M 0 0 L 32 0 L 0 32 Z", "M 0 0 L 20 0 A 20 20 0 0 1 0 20 Z"];
+    const CENTERS: [&str; 4] = [
+        "M 32 14 A 18 18 0 0 0 14 32 L 32 32 Z",
+        "M 32 16 L 16 32 L 32 32 Z",
+        "M 32 22 L 22 22 L 22 32 L 32 32 Z",
+        "M 32 12 Q 30 30 12 32 L 32 32 Z",
+    ];
+    const EDGES: [&str; 3] = ["M 32 0 L 26 8 L 32 14 Z", "M 32 0 A 8 8 0 0 0 32 14 Z", ""];
+    let mut seed = (space as u32).wrapping_add(7).wrapping_mul(2_654_435_761);
+    let mut pick = |options: usize| {
+        seed = (seed ^ (seed >> 15)).wrapping_mul(2_246_822_519).wrapping_add(0x9e37_79b9);
+        (seed >> 8) as usize % options
+    };
+    let first = pick(GLAZES.len());
+    let second = (first + 1 + pick(GLAZES.len() - 1)) % GLAZES.len();
+    let corner = CORNERS[pick(CORNERS.len())];
+    let center = CENTERS[pick(CENTERS.len())];
+    let corner = format!("{corner} {}", EDGES[pick(EDGES.len())]);
+    let around = |shape: &str| (0..4).map(|quarters| turn(shape, quarters)).collect::<String>();
+    Tile { first: rgb(GLAZES[first]), second: rgb(GLAZES[second]), corners: around(&corner).into(), center: around(center).into() }
+}
+
+pub fn when(ms: i64) -> DateTime<Local> {
+    Local.timestamp_millis_opt(ms).single().unwrap_or_default()
+}
+
+fn day_label(day: DateTime<Local>, today: DateTime<Local>) -> String {
+    const DAYS: [&str; 7] = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"];
+    const MONTHS: [&str; 12] =
+        ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+    match (today.date_naive() - day.date_naive()).num_days() {
+        0 => return "Hoje".into(),
+        1 => return "Ontem".into(),
+        _ => {}
+    }
+    let label = format!("{}, {} de {}", DAYS[day.weekday().num_days_from_monday() as usize], day.day(), MONTHS[day.month0() as usize]);
+    if day.year() == today.year() { label } else { format!("{label} de {}", day.year()) }
+}
+
+/// Cor do cargo mais alto que tem cor. Os cargos já vêm do maior para o menor.
+fn name_color(detail: &Value, person: i64) -> Option<Color> {
+    let held = list(detail, "memberRoles");
+    let has = |role: i64| held.iter().any(|row| int(row, "role_id") == role && int(row, "user_id") == person);
+    list(detail, "roles").iter().find(|role| role["color"].is_string() && has(id(role))).map(|role| color(text(role, "color")))
+}
+
+/// Canais soltos primeiro, depois cada categoria com os seus.
+pub fn channels(detail: &Value) -> Vec<ChannelItem> {
+    let item = |row: &Value, kind: &str| ChannelItem {
+        id: id(row) as i32,
+        name: text(row, "name").into(),
+        kind: kind.into(),
+        unread: row["unread"] == true,
+    };
+    let inside = |category: Option<i64>| {
+        let rows = list(detail, "channels").iter().filter(move |row| row["category_id"].as_i64() == category);
+        rows.map(|row| item(row, text(row, "kind"))).collect::<Vec<_>>()
+    };
+    let mut items = inside(None);
+    for category in list(detail, "categories") {
+        items.push(item(category, "category"));
+        items.extend(inside(Some(id(category))));
+    }
+    items
+}
+
+pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
+    let owner = int(&detail["space"], "owner_id");
+    let mut items = Vec::new();
+    for (here, title) in [(true, "Na varanda"), (false, "Fora agora")] {
+        let group: Vec<_> = list(detail, "members").iter().filter(|member| online.contains(&id(member)) == here).collect();
+        for (index, member) in group.iter().enumerate() {
+            let shade = name_color(detail, id(member));
+            items.push(MemberItem {
+                id: id(member) as i32,
+                name: text(member, "display_name").into(),
+                detail: if id(member) == owner { "Dono do servidor" } else { text(member, "username") }.into(),
+                color: shade.unwrap_or_default(),
+                colored: shade.is_some(),
+                online: here,
+                heading: if index == 0 { format!("{title} ({})", group.len()) } else { String::new() }.into(),
+            });
+        }
+    }
+    items
+}
+
+/// Mensagens na ordem em que aparecem. `state` só existe nas que ainda não chegaram ao servidor.
+pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, detail: &Value, me: i64, (perms, may_send): (i64, bool), today: DateTime<Local>) -> Vec<MessageItem> {
+    let mut items = Vec::new();
+    let mut last: Option<(i64, i64)> = None;
+    for row in rows {
+        let (author, at) = (int(row, "author_id"), int(row, "created_at"));
+        let new_day = last.is_none_or(|(_, before)| when(before).date_naive() != when(at).date_naive());
+        let shade = name_color(detail, author);
+        let mine = author == me;
+        items.push(MessageItem {
+            id: id(row) as i32,
+            nonce: text(row, "nonce").into(),
+            author_id: author as i32,
+            author: text(row, "author_name").into(),
+            color: shade.unwrap_or_default(),
+            colored: shade.is_some(),
+            time: when(at).format("%H:%M").to_string().into(),
+            day: if new_day { day_label(when(at), today) } else { String::new() }.into(),
+            body: text(row, "body").into(),
+            grouped: !new_day && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
+            edited: row["edited_at"].is_i64(),
+            can_edit: mine && may_send,
+            can_delete: mine || perms & MANAGE_MESSAGES != 0,
+            state: int(row, "state") as i32,
+        });
+        last = Some((author, at));
+    }
+    items
+}
+
+pub fn typing_line(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => format!("{one} está digitando…"),
+        [one, two] => format!("{one} e {two} estão digitando…"),
+        _ => "Várias pessoas estão digitando…".into(),
+    }
+}
+
+/// Troca só as linhas que mudaram, para a tela não redesenhar nem perder o foco no resto.
+pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    let old: Vec<T> = model.iter().collect();
+    let start = old.iter().zip(&items).take_while(|(a, b)| a == b).count();
+    let same_end = old[start..].iter().rev().zip(items[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (old_end, new_end) = (old.len() - same_end, items.len() - same_end);
+    for (index, item) in items.into_iter().enumerate().take(new_end).skip(start) {
+        if index < old_end {
+            model.set_row_data(index, item);
+        } else {
+            model.insert(index, item);
+        }
+    }
+    for index in (new_end..old_end).rev() {
+        model.remove(index);
+    }
+}

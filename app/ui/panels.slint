@@ -1,0 +1,646 @@
+import { ScrollView } from "std-widgets.slint";
+import { Home, Panel } from "home.slint";
+import { Theme } from "theme.slint";
+import { Button, Check, Choice, Field, IconButton } from "widgets.slint";
+
+/// Painel no centro, sobre a tela escurecida.
+component Frame inherits Rectangle {
+    in property <string> title;
+    in property <length> wide: 440px;
+
+    background: #00000099;
+
+    // Segura os cliques fora do painel: fechar assim perderia o que já foi digitado.
+    TouchArea { }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                Home.close-panel();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(root.wide, root.width - 48px);
+            height: min(body.preferred-height, root.height - 48px);
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.wall;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: root.title;
+
+            ScrollView {
+                content-width: self.visible-width;
+
+                body := VerticalLayout {
+                    alignment: start;
+                    padding: 24px;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        Text {
+                            text: root.title;
+                            color: Theme.text;
+                            font-size: 24px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            IconButton {
+                                inside: true;
+                                icon: @image-url("icones/fechar.svg");
+                                label: "Fechar";
+                                clicked => { Home.close-panel(); }
+                            }
+                        }
+                    }
+
+                    @children
+
+                    if Home.error != "": Text {
+                        text: Home.error;
+                        color: Theme.error;
+                        font-size: 16px;
+                        wrap: word-wrap;
+                        accessible-live-region: assertive;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+/// Botões à direita, o principal por último.
+component Actions inherits HorizontalLayout {
+    alignment: end;
+    spacing: 12px;
+}
+
+component Move inherits HorizontalLayout {
+    alignment: start;
+    spacing: 12px;
+
+    Button {
+        plain: true;
+        text: "Subir";
+        enabled: !Home.busy && !Home.first;
+        clicked => { Home.move(-1); }
+    }
+
+    Button {
+        plain: true;
+        text: "Descer";
+        enabled: !Home.busy && !Home.last;
+        clicked => { Home.move(1); }
+    }
+}
+
+component NewSpace inherits Frame {
+    title: "Criar servidor";
+    init => { name.focus(); }
+
+    name := Field {
+        label: "Nome do servidor";
+        accepted => { Home.create-space(self.text); }
+    }
+
+    Actions {
+        Button {
+            text: "Criar servidor";
+            enabled: !Home.busy;
+            clicked => { Home.create-space(name.text); }
+        }
+    }
+}
+
+component Join inherits Frame {
+    title: "Entrar com convite";
+    init => { code.focus(); }
+
+    code := Field {
+        label: "Código do convite";
+        accepted => { Home.join(self.text); }
+    }
+
+    Actions {
+        Button {
+            text: "Entrar no servidor";
+            enabled: !Home.busy;
+            clicked => { Home.join(code.text); }
+        }
+    }
+}
+
+component Invite inherits Frame {
+    property <int> lasts: 2;
+    property <int> uses: 0;
+    property <bool> copied;
+
+    title: "Convidar pessoas";
+    init => { until.focus(); }
+
+    until := Choice {
+        label: "Vale por";
+        options: ["1 hora", "1 dia", "7 dias", "Sem prazo"];
+        index: root.lasts;
+        picked(index) => { root.lasts = index; }
+    }
+
+    Choice {
+        label: "Pode ser usado por";
+        options: ["1 pessoa", "5 pessoas", "25 pessoas", "Quantas quiserem"];
+        index: root.uses;
+        picked(index) => { root.uses = index; }
+    }
+
+    if Home.invite-code != "": HorizontalLayout {
+        spacing: 12px;
+
+        Field {
+            horizontal-stretch: 1;
+            label: "Código do convite";
+            read-only: true;
+            text: Home.invite-code;
+        }
+
+        VerticalLayout {
+            alignment: end;
+
+            Button {
+                plain: true;
+                text: root.copied ? "Copiado" : "Copiar";
+                clicked => {
+                    root.copied = true;
+                    Home.copied(Home.invite-code);
+                }
+            }
+        }
+    }
+
+    Actions {
+        Button {
+            text: Home.invite-code == "" ? "Criar código" : "Criar outro código";
+            enabled: !Home.busy;
+            clicked => {
+                root.copied = false;
+                Home.create-invite(root.lasts, root.uses);
+            }
+        }
+    }
+}
+
+component NewChannel inherits Frame {
+    property <int> kind;
+    property <int> category;
+
+    title: "Criar canal";
+    init => { name.focus(); }
+
+    function submit() {
+        Home.create-channel(name.text, root.kind, root.category);
+    }
+
+    name := Field {
+        label: "Nome";
+        accepted => { root.submit(); }
+    }
+
+    Choice {
+        label: "Tipo";
+        options: ["Texto", "Avisos, só a moderação escreve", "Voz", "Categoria, para agrupar canais"];
+        index: root.kind;
+        picked(index) => { root.kind = index; }
+    }
+
+    if Home.categories.length > 1 && root.kind != 3: Choice {
+        label: "Categoria";
+        options: Home.categories;
+        index: root.category;
+        picked(index) => { root.category = index; }
+    }
+
+    Actions {
+        Button {
+            text: root.kind == 3 ? "Criar categoria" : "Criar canal";
+            enabled: !Home.busy;
+            clicked => { root.submit(); }
+        }
+    }
+}
+
+component EditChannel inherits Frame {
+    property <int> category;
+
+    title: "Configurar " + Home.target-name;
+    wide: 520px;
+    init => { root.category = Home.target-category; }
+
+    if Home.may-channels: VerticalLayout {
+        spacing: 16px;
+
+        Move { }
+
+        name := Field {
+            label: "Nome do canal";
+            init => {
+                self.text = Home.target-name;
+                self.focus();
+            }
+            accepted => { Home.save(self.text, root.category); }
+        }
+
+        if Home.categories.length > 1: Choice {
+            label: "Categoria";
+            options: Home.categories;
+            index: root.category;
+            picked(index) => { root.category = index; }
+        }
+
+        Actions {
+            Button {
+                danger: true;
+                text: "Apagar canal";
+                enabled: !Home.busy;
+                clicked => { Home.ask("channel", 0); }
+            }
+
+            Button {
+                text: "Salvar canal";
+                enabled: !Home.busy;
+                clicked => { Home.save(name.text, root.category); }
+            }
+        }
+    }
+
+    if Home.may-channels && Home.may-roles: Line { }
+
+    if Home.may-roles: VerticalLayout {
+        spacing: 16px;
+
+        Heading {
+            text: "Quem pode o quê neste canal";
+        }
+
+        Text {
+            text: "Para deixar o canal privado, negue \"Ver canais\" para Todos e permita para um cargo.";
+            color: Theme.soft;
+            font-size: 16px;
+            wrap: word-wrap;
+        }
+
+        Choice {
+            label: "Cargo ou pessoa";
+            options: Home.rule-targets;
+            index: Home.rule-target;
+            enabled: !Home.busy;
+            picked(index) => { Home.pick-rule-target(index); }
+        }
+
+        for rule[index] in Home.rules: Choice {
+            label: rule.label;
+            options: ["Igual ao servidor", "Permitir", "Negar"];
+            index: rule.value;
+            enabled: !Home.busy;
+            picked(value) => { Home.set-rule(index, value); }
+        }
+    }
+}
+
+component EditCategory inherits Frame {
+    title: "Configurar " + Home.target-name;
+    init => {
+        name.text = Home.target-name;
+        name.focus();
+    }
+
+    Move { }
+
+    name := Field {
+        label: "Nome da categoria";
+        accepted => { Home.save(self.text, 0); }
+    }
+
+    Actions {
+        Button {
+            danger: true;
+            text: "Apagar categoria";
+            enabled: !Home.busy;
+            clicked => { Home.ask("category", 0); }
+        }
+
+        Button {
+            text: "Salvar categoria";
+            enabled: !Home.busy;
+            clicked => { Home.save(name.text, 0); }
+        }
+    }
+}
+
+component EditSpace inherits Frame {
+    property <int> heir;
+
+    title: Home.space-name;
+    wide: 520px;
+
+    if Home.may-admin: VerticalLayout {
+        spacing: 16px;
+
+        name := Field {
+            label: "Nome do servidor";
+            init => {
+                self.text = Home.space-name;
+                self.focus();
+            }
+            accepted => { Home.save(self.text, 0); }
+        }
+
+        Actions {
+            Button {
+                text: "Salvar nome";
+                enabled: !Home.busy;
+                clicked => { Home.save(name.text, 0); }
+            }
+        }
+
+        Line { }
+    }
+
+    if Home.may-roles: HorizontalLayout {
+        alignment: start;
+
+        Button {
+            plain: true;
+            text: "Cargos e permissões";
+            clicked => { Home.open-panel(Panel.roles, 0); }
+        }
+    }
+
+    if Home.owner && Home.people.length > 1: HorizontalLayout {
+        spacing: 12px;
+
+        Choice {
+            horizontal-stretch: 1;
+            label: "Transferir o servidor para";
+            options: Home.people;
+            index: root.heir;
+            picked(index) => { root.heir = index; }
+        }
+
+        VerticalLayout {
+            alignment: end;
+
+            Button {
+                plain: true;
+                text: "Transferir";
+                enabled: !Home.busy && root.heir > 0;
+                clicked => { Home.ask("transfer", root.heir); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Button {
+            danger: true;
+            text: Home.owner ? "Apagar servidor" : "Sair do servidor";
+            enabled: !Home.busy;
+            clicked => { Home.ask(Home.owner ? "space" : "leave", 0); }
+        }
+    }
+}
+
+component Swatch inherits FocusScope {
+    in property <color> color;
+    in property <string> label;
+    in property <bool> none;
+    in property <bool> selected;
+    callback clicked();
+
+    width: 36px;
+    height: 36px;
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 18px;
+        border-width: root.selected || root.has-focus ? 2px : 0px;
+        border-color: root.has-focus ? Theme.action : Theme.text;
+    }
+
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        border-width: root.none ? 1px : 0px;
+        border-color: Theme.soft;
+        background: root.none ? transparent : root.color;
+
+        if root.none: Image {
+            width: 14px;
+            height: 14px;
+            source: @image-url("icones/fechar.svg");
+            colorize: Theme.soft;
+            accessible-role: none;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Roles inherits Frame {
+    property <int> role: Home.role;
+    property <string> role-name: Home.role-names[Home.role];
+
+    title: "Cargos";
+    wide: 560px;
+    init => {
+        name.text = root.role-name;
+        picker.focus();
+    }
+    changed role => { name.text = root.role-name; }
+    changed role-name => { name.text = root.role-name; }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        picker := Choice {
+            horizontal-stretch: 1;
+            label: "Cargo";
+            options: Home.role-names;
+            index: Home.role;
+            enabled: !Home.busy;
+            picked(index) => { Home.pick-role(index); }
+        }
+
+        VerticalLayout {
+            alignment: end;
+
+            Button {
+                plain: true;
+                text: "Criar cargo";
+                enabled: !Home.busy;
+                clicked => { Home.create-role(); }
+            }
+        }
+    }
+
+    if !Home.role-everyone: Move { }
+
+    name := Field {
+        label: "Nome do cargo";
+        accepted => { Home.save-role(self.text); }
+    }
+
+    if !Home.role-everyone: VerticalLayout {
+        spacing: 6px;
+
+        Text {
+            text: "Cor ao lado do nome";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: 4px;
+
+            Swatch {
+                none: true;
+                label: "Sem cor";
+                selected: Home.role-color == 0;
+                clicked => { Home.pick-color(0); }
+            }
+
+            for shade[index] in Home.role-colors: Swatch {
+                color: shade;
+                label: "Cor " + (index + 1);
+                selected: Home.role-color == index + 1;
+                clicked => { Home.pick-color(index + 1); }
+            }
+        }
+    }
+
+    VerticalLayout {
+        Heading {
+            text: "Permissões";
+        }
+
+        for perm[index] in Home.role-perms: Check {
+            text: perm.label;
+            checked: perm.on;
+            enabled: !Home.busy;
+            toggled => { Home.toggle-perm(index); }
+        }
+    }
+
+    Actions {
+        if !Home.role-everyone: Button {
+            danger: true;
+            text: "Apagar cargo";
+            enabled: !Home.busy;
+            clicked => { Home.ask("role", 0); }
+        }
+
+        Button {
+            text: "Salvar cargo";
+            enabled: !Home.busy;
+            clicked => { Home.save-role(name.text); }
+        }
+    }
+
+    if !Home.role-everyone: VerticalLayout {
+        Line { }
+
+        Heading {
+            height: 48px;
+            text: "Quem tem este cargo";
+            vertical-alignment: bottom;
+        }
+
+        for person[index] in Home.role-members: Check {
+            text: person.label;
+            checked: person.on;
+            enabled: !Home.busy;
+            toggled => { Home.toggle-member(index); }
+        }
+    }
+}
+
+component Confirm inherits Frame {
+    title: Home.confirm-title;
+    init => { cancel.focus(); }
+
+    Text {
+        text: Home.confirm-text;
+        color: Theme.text;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    Actions {
+        cancel := Button {
+            plain: true;
+            text: "Cancelar";
+            clicked => { Home.close-panel(); }
+        }
+
+        Button {
+            danger: true;
+            text: Home.confirm-action;
+            enabled: !Home.busy;
+            clicked => { Home.confirm(); }
+        }
+    }
+}
+
+export component Panels inherits Rectangle {
+    if Home.panel == Panel.new-space: NewSpace { }
+    if Home.panel == Panel.join: Join { }
+    if Home.panel == Panel.invite: Invite { }
+    if Home.panel == Panel.new-channel: NewChannel { }
+    if Home.panel == Panel.channel: EditChannel { }
+    if Home.panel == Panel.category: EditCategory { }
+    if Home.panel == Panel.space: EditSpace { }
+    if Home.panel == Panel.roles: Roles { }
+    if Home.panel == Panel.confirm: Confirm { }
+}

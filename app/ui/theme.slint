@@ -4,10 +4,13 @@ export global Theme {
     in-out property <bool> light: Palette.color-scheme == ColorScheme.light;
 
     out property <color> wall: light ? #f6faf7 : #173633;
+    out property <color> shutter: light ? #dfece5 : #102927;
     out property <color> raised: light ? #ffffff : #21453f;
+    out property <color> line: light ? #bcd1c7 : #31584f;
     out property <color> text: light ? #12312d : #eaf3ec;
     out property <color> soft: light ? #466159 : #a9c4b9;
     out property <color> action: light ? #b32c48 : #ff8593;
     out property <color> on-action: light ? #ffffff : #3a0a14;
+    out property <color> unread: light ? #7a5200 : #f5c04e;
     out property <color> error: light ? #a62b17 : #ffa08f;
 }

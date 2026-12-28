@@ -42,7 +42,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable; rustup default stable
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: guardado
         with:
           path: |
             ~/.cargo/registry
@@ -50,7 +51,18 @@ jobs:
             target
           key: app-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: app-
+      # O teste da janela conversa com o servidor de verdade.
+      - run: cargo build --locked --release -p varanda-servidor
       - run: cargo test --locked --release -p varanda
+      # Guarda mesmo quando um teste falha, para a próxima compilação não começar do zero.
+      - uses: actions/cache/save@v6
+        if: always() && steps.guardado.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: app-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

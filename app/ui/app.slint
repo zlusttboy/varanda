@@ -1,7 +1,13 @@
 import { Theme } from "theme.slint";
+import { Chat } from "chat.slint";
+import {
+    ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, RuleItem, SpaceItem, Tile
+} from "home.slint";
+import { Panels } from "panels.slint";
+import { Members, Sidebar } from "sidebar.slint";
 import { Button, Field } from "widgets.slint";
 
-export { Theme }
+export { ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, RuleItem, SpaceItem, Theme, Tile }
 
 /// Piso de ladrilho hidráulico: dois desenhos em xadrez.
 component Floor inherits Rectangle {
@@ -107,6 +113,49 @@ component Entrance inherits VerticalLayout {
     }
 }
 
+component Inside inherits Rectangle {
+    in property <string> person;
+    callback leave();
+
+    /// Em janela estreita, os membros abrem por cima da conversa.
+    property <bool> roomy: root.width >= 960px;
+    property <bool> members-beside: true;
+    property <bool> members-over;
+    property <bool> members-open: Home.space-ready && (root.roomy ? root.members-beside : root.members-over);
+
+    Sidebar {
+        x: 0px;
+        width: 256px;
+        person: root.person;
+        leave => { root.leave(); }
+    }
+
+    Chat {
+        x: 256px;
+        width: root.width - 256px - (root.members-open && root.roomy ? 232px : 0px);
+        members-open: root.members-open;
+        toggle-members => {
+            if (root.roomy) {
+                root.members-beside = !root.members-beside;
+            } else {
+                root.members-over = !root.members-over;
+            }
+        }
+    }
+
+    if root.members-open: Members {
+        x: root.width - self.width;
+        y: root.roomy ? 0px : 61px;
+        width: 232px;
+        height: root.height - self.y;
+    }
+
+    Panels {
+        width: 100%;
+        height: 100%;
+    }
+}
+
 export component AppWindow inherits Window {
     in property <bool> busy;
     in property <string> error;
@@ -126,7 +175,7 @@ export component AppWindow inherits Window {
     default-font-size: 16px;
     preferred-width: 1100px;
     preferred-height: 720px;
-    min-width: 420px;
+    min-width: root.person == "" ? 420px : 720px;
     min-height: 660px;
 
     if root.person == "": HorizontalLayout {
@@ -150,28 +199,20 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.person != "": VerticalLayout {
-        alignment: center;
-        spacing: 16px;
+    if root.person != "": Inside {
+        person: root.person;
+        leave => { root.leave(); }
+    }
 
-        Text {
-            text: root.person;
-            color: Theme.text;
-            font-size: 32px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
+    // Só para copiar textos: a área de transferência passa por um campo.
+    clipboard := TextInput {
+        visible: false;
+        enabled: false;
+    }
 
-        HorizontalLayout {
-            alignment: center;
-
-            Button {
-                width: 160px;
-                text: "Sair";
-                enabled: !root.busy;
-                clicked => { root.leave(); }
-            }
-        }
+    public function copy(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
     }
 }
