@@ -15,7 +15,7 @@ use tokio::runtime::Runtime;
 
 use crate::api::Api;
 use crate::home::Varanda;
-use crate::{AppWindow, Home, Panel, Theme, view};
+use crate::{AppWindow, Home, MessageItem, Panel, Theme, files, view};
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -69,8 +69,8 @@ impl Screen {
     fn until(&self, what: &str, done: impl Fn(&Home) -> bool) {
         let start = Instant::now();
         while !done(&self.home()) {
-            let (entrance, panel) = (self.app.get_error(), self.home().get_error());
-            assert!(start.elapsed() < Duration::from_secs(15), "não aconteceu: {what} ({entrance}{panel})");
+            let shown = [self.app.get_error(), self.home().get_error(), self.home().get_notice(), self.home().get_told()];
+            assert!(start.elapsed() < Duration::from_secs(15), "não aconteceu: {what} {shown:?}");
             self.turn();
             sleep(Duration::from_millis(5));
         }
@@ -164,6 +164,11 @@ fn last_message(home: &Home) -> String {
     messages.row_count().checked_sub(1).and_then(|last| messages.row_data(last)).map(|message| message.body.into()).unwrap_or_default()
 }
 
+/// Última mensagem, se já chegou ao servidor.
+fn last(home: &Home) -> Option<MessageItem> {
+    home.get_messages().iter().last().filter(|message| message.id > 0)
+}
+
 fn channel(home: &Home, name: &str) -> Option<crate::ChannelItem> {
     home.get_channels().iter().find(|item| item.name == name)
 }
@@ -180,7 +185,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     app.show().unwrap();
     app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
     app.global::<Theme>().set_light(false);
-    Varanda::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
+    let varanda = Varanda::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
     let screen = Screen { app, window, queue };
     let app = &screen.app;
     // O servidor leva um instante para abrir.
@@ -227,7 +232,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("enviar", |home| home.get_messages().iter().any(|message| message.id > 0 && message.state == 0));
     assert_eq!(screen.home().get_draft(), "");
     screen.write("rascunho");
-    screen.home().invoke_edit_last();
+    screen.home().invoke_edit_last(false);
     screen.turn();
     assert_eq!(screen.home().get_draft(), "Chegou quem faltva?");
     screen.write("!");
@@ -303,8 +308,136 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("abrir a última página", |home| home.get_messages().row_count() == 50 && home.get_more());
     screen.photo("historico", 1100, 720);
     assert!(screen.home().get_at_end());
-    screen.home().invoke_older();
+    screen.home().invoke_older(false);
     screen.until("carregar as anteriores", |home| home.get_messages().row_count() == 64 && !home.get_more());
+
+    // Resposta citada e reações, no canal novo.
+    screen.home().invoke_open_channel(cartas);
+    screen.until("abrir o canal vazio", |home| home.get_channel() == cartas && home.get_loaded());
+    ana.say(cartas, "Quem topa truco no sábado?");
+    screen.until("receber a pergunta", |home| last(home).is_some());
+    let question = last(&screen.home()).unwrap().id;
+    screen.home().invoke_reply(false, question);
+    screen.turn();
+    assert_eq!(screen.home().get_reply_name(), "Ana Clara");
+    screen.write("Eu topo, levo o baralho");
+    screen.press(Key::Return);
+    screen.until("responder", |home| last(home).is_some_and(|message| message.reply_id == question));
+    assert_eq!(last(&screen.home()).unwrap().reply_body, "Quem topa truco no sábado?");
+    assert_eq!(screen.home().get_reply_name(), "");
+    let reactions = format!("/api/messages/{question}/reactions");
+    ana.ask(Method::PUT, &reactions, json!({ "emoji": "❤️" }));
+    ana.ask(Method::PUT, &reactions, json!({ "emoji": "👍" }));
+    screen.home().invoke_react(question, "👍".into());
+    let first = |home: &Home| home.get_messages().row_data(0).unwrap();
+    screen.until("somar as reações", |home| {
+        first(home).reactions.iter().map(|reaction| (reaction.count, reaction.mine)).eq([(1, false), (2, true)])
+    });
+    assert_eq!(first(&screen.home()).reactions.row_data(1).unwrap().who, "Ana Clara e dona");
+
+    // Foto e arquivo: anexar, enviar, abrir e baixar.
+    let folder = std::env::temp_dir().join(format!("varanda-{}", std::process::id()));
+    create_dir_all(&folder).unwrap();
+    let (photo, score) = (folder.join("quintal.png"), folder.join(format!("placar-{}.txt", std::process::id())));
+    let sky = |x: u32, y: u32| image::Rgb([(x / 6) as u8, (120 + y / 8) as u8, (200 - y / 6) as u8]);
+    image::RgbImage::from_fn(1200, 900, sky).save(&photo).unwrap();
+    std::fs::write(&score, "nós 12, eles 9").unwrap();
+    varanda.add_paths(false, &[&photo, &score]);
+    varanda.add_paths(false, &[&folder]);
+    assert!(screen.home().get_notice().contains("é uma pasta"));
+    assert_eq!(screen.home().get_files().row_count(), 2);
+    screen.photo("anexos", 1100, 720);
+    screen.write("A mesa já está pronta");
+    screen.press(Key::Return);
+    assert_eq!(screen.home().get_files().row_count(), 0);
+    let shown = |home: &Home| last(home).and_then(|message| message.files.row_data(0)).is_some_and(|file| file.picture.size().width == 480);
+    screen.until("enviar a foto e o arquivo", shown);
+    let sent: Vec<_> = last(&screen.home()).unwrap().files.iter().collect();
+    assert_eq!((sent[0].photo, sent[1].photo, sent[1].size.as_str()), (true, false, "15 B"));
+    screen.home().invoke_open_picture(sent[0].id.clone(), sent[0].name.clone());
+    screen.until("abrir a foto inteira", |home| home.get_picture().size().width == 1200);
+    screen.photo("foto", 1100, 720);
+    screen.press(Key::Escape);
+    assert_eq!(screen.home().get_panel(), Panel::None);
+    screen.home().invoke_save_file(sent[1].id.clone(), sent[1].name.clone());
+    screen.until("baixar", |home| home.get_told().contains("foi salvo em Downloads"));
+    let saved = std::env::home_dir().unwrap().join("Downloads").join(sent[1].name.as_str());
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "nós 12, eles 9");
+    std::fs::remove_file(saved).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+
+    // Enquete, escrita só com o teclado.
+    screen.home().invoke_open_panel(Panel::Poll, 0);
+    screen.turn();
+    for line in ["Que horas começa?", "Às 15h", "Às 18h"] {
+        screen.write(line);
+        screen.press(Key::Tab);
+    }
+    screen.photo("criar-enquete", 1100, 720);
+    screen.home().invoke_create_poll("Que horas começa?".into(), false);
+    screen.until("publicar a enquete", |home| last(home).is_some_and(|message| message.options.row_count() == 2));
+    let poll = last(&screen.home()).unwrap();
+    let option = |index: usize| poll.options.row_data(index).unwrap().id;
+    assert_eq!((poll.can_edit, poll.options.row_data(1).unwrap().label.as_str()), (false, "Às 18h"));
+    ana.ask(Method::PUT, &format!("/api/messages/{}/vote", poll.id), json!({ "options": [option(0)] }));
+    screen.home().invoke_vote(poll.id, option(1));
+    let votes = |home: &Home, id: i32| {
+        let message = home.get_messages().iter().find(|message| message.id == id).unwrap();
+        message.options.iter().map(|option| (option.votes, option.mine)).collect::<Vec<_>>()
+    };
+    screen.until("contar os votos", |home| votes(home, poll.id) == [(1, false), (1, true)]);
+    screen.home().invoke_vote(poll.id, option(0));
+    screen.until("trocar o voto", |home| votes(home, poll.id) == [(2, true), (0, false)]);
+    ana.say(cartas, "Combinado!");
+    screen.until("receber o combinado", |home| last_message(home) == "Combinado!");
+    screen.photo("mensagens-completas", 1100, 1000);
+    screen.photo("mensagens-completas-estreita", 720, 660);
+    screen.photo("mensagens-completas", 1100, 1000);
+    // Ferramentas da última mensagem e a lista de reações.
+    screen.point(500.0, 860.0);
+    screen.photo("ferramentas", 1100, 1000);
+    screen.click(720.0, 856.0);
+    screen.photo("reagir", 1100, 1000);
+    screen.click(400.0, 30.0);
+
+    // Tópico: abre ao lado, não entra na conversa do canal e conta as mensagens.
+    screen.home().invoke_open_thread(question);
+    screen.until("abrir o tópico", |home| home.get_thread_loaded());
+    screen.photo("topico-novo", 1100, 720);
+    screen.write("Levo as fichas");
+    screen.press(Key::Return);
+    ana.ask(Method::POST, &format!("/api/channels/{cartas}/messages"), json!({ "body": "E eu o café", "thread": question }));
+    screen.until("conversar no tópico", |home| {
+        home.get_thread_messages().iter().filter(|message| message.id > 0).count() == 3 && first(home).replies == 2
+    });
+    assert_eq!(last_message(&screen.home()), "Combinado!");
+    assert_eq!((screen.home().get_thread_draft(), screen.home().get_draft()), ("".into(), "".into()));
+    screen.photo("topico", 1100, 720);
+    screen.photo("topico-estreita", 720, 660);
+    app.global::<Theme>().set_light(true);
+    screen.photo("topico-clara", 1100, 720);
+    app.global::<Theme>().set_light(false);
+    screen.press(Key::Escape);
+    assert_eq!(screen.home().get_thread(), 0);
+
+    // Busca: o resultado antigo abre no lugar dele, e dá para voltar ao fim.
+    screen.home().invoke_open_panel(Panel::Search, 0);
+    screen.turn();
+    screen.write("baralho");
+    screen.press(Key::Return);
+    screen.until("achar nos dois canais", |home| home.get_results().row_count() == 2);
+    screen.photo("busca", 1100, 720);
+    screen.home().invoke_open_result(1);
+    let old = "Alguém viu o baralho?";
+    screen.until("ir até a mensagem", |home| {
+        let marked = home.get_messages().iter().find(|message| message.id == home.get_marked());
+        home.get_channel() == geral && marked.is_some_and(|message| message.id > 0 && message.body == old)
+    });
+    assert!(screen.home().get_newer());
+    screen.photo("busca-na-conversa", 1100, 720);
+    assert!(!screen.home().get_at_end());
+    screen.home().invoke_latest(false);
+    screen.until("voltar ao fim", |home| !home.get_newer() && last_message(home) == "Rodada 60");
 
     // Cargos: criar, dar cor e permissão, entregar à amiga.
     screen.home().invoke_open_panel(Panel::Roles, 0);
@@ -383,4 +516,28 @@ fn tiles_repeat_for_the_same_space_and_turn_inside_the_square() {
     assert_ne!(view::tile(1), view::tile(2));
     let numbers = view::tile(3).center.split_whitespace().filter_map(|word| word.parse::<f32>().ok()).collect::<Vec<_>>();
     assert!(numbers.iter().all(|number| (0.0..=64.0).contains(number)));
+}
+
+#[test]
+fn files_get_safe_names_and_never_replace_another() {
+    for (name, safe) in [("foto.png", "foto.png"), ("a/b\\c:d.txt", "a_b_c_d.txt"), ("con.txt", "_con.txt"), ("COM1", "_COM1"), (" .. ", "arquivo"), ("nota. ", "nota")] {
+        assert_eq!(files::clean(name), safe);
+    }
+    let folder = std::env::temp_dir().join(format!("varanda-nomes-{}", std::process::id()));
+    let names: Vec<_> = (0..3).map(|copy| files::save_in(&folder, "foto.png", &[copy]).unwrap()).collect();
+    assert_eq!(names, ["foto.png", "foto (2).png", "foto (3).png"]);
+    assert_eq!(std::fs::read(folder.join("foto.png")).unwrap(), [0]);
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!([12, 2048, 26_738_688].map(files::size_label), ["12 B", "2 KB", "25,5 MB"]);
+}
+
+#[test]
+fn photos_shrink_to_fit_and_other_files_have_no_preview() {
+    let pixels = [200, 40, 90, 255].repeat(1000 * 500);
+    let photo = files::from_pixels(1000, 500, pixels).unwrap();
+    let small = files::picture(&files::preview(&photo).unwrap(), files::LARGE).unwrap();
+    assert_eq!((small.width(), small.height()), (480, 240));
+    let icon = files::from_pixels(2, 1, vec![9; 8]).unwrap();
+    assert_eq!(files::picture(&icon, files::SMALL).unwrap().width(), 2);
+    assert!(files::preview(b"texto").is_none());
 }

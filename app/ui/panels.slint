@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
-import { Home, Panel } from "home.slint";
+import { Home, Panel, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Button, Check, Choice, Field, IconButton } from "widgets.slint";
+import { Button, Check, Choice, Field, IconButton, RowButton } from "widgets.slint";
 
 /// Painel no centro, sobre a tela escurecida.
 component Frame inherits Rectangle {
@@ -609,6 +609,256 @@ component Roles inherits Frame {
     }
 }
 
+component NewPoll inherits Frame {
+    property <bool> multiple;
+
+    title: "Criar enquete";
+    init => { question.focus(); }
+
+    question := Field {
+        label: "Pergunta";
+    }
+
+    for option[index] in Home.poll-options: Field {
+        label: "Opção " + (index + 1);
+        text: option;
+        edited => { Home.write-option(index, self.text); }
+    }
+
+    if Home.poll-options.length < 10: HorizontalLayout {
+        alignment: start;
+
+        Button {
+            plain: true;
+            text: "Acrescentar opção";
+            clicked => { Home.add-option(); }
+        }
+    }
+
+    Check {
+        text: "Permitir mais de uma resposta";
+        checked: root.multiple;
+        toggled => { root.multiple = !root.multiple; }
+    }
+
+    Actions {
+        Button {
+            text: "Publicar enquete";
+            enabled: !Home.busy;
+            clicked => { Home.create-poll(question.text, root.multiple); }
+        }
+    }
+}
+
+component Result inherits RowButton {
+    in property <ResultItem> result;
+
+    inside: true;
+    height: lines.preferred-height;
+    label: "Ver na conversa a mensagem de " + root.result.author + ": " + root.result.body;
+    selected: true;
+
+    lines := VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                text: root.result.author;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+                accessible-role: none;
+            }
+
+            Text {
+                text: root.result.place + ", " + root.result.time;
+                color: Theme.soft;
+                font-size: 14px;
+                vertical-alignment: bottom;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+
+        if root.result.body != "": Text {
+            text: root.result.body;
+            color: Theme.text;
+            font-size: 16px;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+
+        if root.result.files != "": Text {
+            text: root.result.files;
+            color: Theme.soft;
+            font-size: 14px;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+component Search inherits Frame {
+    property <int> person;
+    property <int> channel;
+    property <bool> only-files;
+
+    title: "Buscar mensagens";
+    wide: 640px;
+    init => { words.focus(); }
+
+    function submit() {
+        if (!Home.busy) {
+            Home.search(words.text, root.person, root.channel, root.only-files);
+        }
+    }
+
+    words := Field {
+        label: "Palavras";
+        accepted => { root.submit(); }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Choice {
+            horizontal-stretch: 1;
+            label: "Escritas por";
+            options: Home.search-people;
+            index: root.person;
+            picked(index) => { root.person = index; }
+        }
+
+        Choice {
+            horizontal-stretch: 1;
+            label: "No canal";
+            options: Home.search-channels;
+            index: root.channel;
+            picked(index) => { root.channel = index; }
+        }
+    }
+
+    Check {
+        text: "Só com arquivo";
+        checked: root.only-files;
+        toggled => { root.only-files = !root.only-files; }
+    }
+
+    Actions {
+        Button {
+            text: "Buscar";
+            enabled: !Home.busy;
+            clicked => { root.submit(); }
+        }
+    }
+
+    if Home.search-note != "": Text {
+        text: Home.search-note;
+        color: Theme.soft;
+        font-size: 16px;
+        accessible-live-region: polite;
+    }
+
+    for result[index] in Home.results: Result {
+        result: result;
+        clicked => { Home.open-result(index); }
+    }
+
+    if Home.results-more: HorizontalLayout {
+        alignment: center;
+
+        Button {
+            plain: true;
+            text: "Ver mais resultados";
+            enabled: !Home.busy;
+            clicked => { Home.more-results(); }
+        }
+    }
+}
+
+component Picture inherits Rectangle {
+    background: #000000d9;
+    init => { save.focus(); }
+
+    TouchArea {
+        clicked => { Home.close-panel(); }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                Home.close-panel();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            y: 60px;
+            height: parent.height - 60px;
+
+            Image {
+                width: min(parent.width - 48px, self.source.width * 1px);
+                height: min(parent.height - 48px, self.source.height * 1px);
+                source: Home.picture;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: Home.picture-name;
+            }
+        }
+
+        Rectangle {
+            y: 0px;
+            height: 60px;
+            background: Theme.wall;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 12px;
+                spacing: 4px;
+
+                Text {
+                    text: Home.picture-name;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    save := IconButton {
+                        inside: true;
+                        icon: @image-url("icones/baixar.svg");
+                        label: "Baixar foto";
+                        clicked => { Home.save-picture(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        inside: true;
+                        icon: @image-url("icones/fechar.svg");
+                        label: "Fechar";
+                        clicked => { Home.close-panel(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component Confirm inherits Frame {
     title: Home.confirm-title;
     init => { cancel.focus(); }
@@ -646,4 +896,7 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.space: EditSpace { }
     if Home.panel == Panel.roles: Roles { }
     if Home.panel == Panel.confirm: Confirm { }
+    if Home.panel == Panel.poll: NewPoll { }
+    if Home.panel == Panel.search: Search { }
+    if Home.panel == Panel.picture: Picture { }
 }

@@ -10,6 +10,7 @@ export component Field inherits VerticalLayout {
     in property <bool> read-only;
     in-out property <string> text <=> input.text;
     callback accepted();
+    callback edited();
 
     /// Foco com o texto selecionado: escrever troca tudo.
     public function select() {
@@ -57,6 +58,7 @@ export component Field inherits VerticalLayout {
                 accessible-label: root.label;
                 accessible-description: root.hint;
                 accepted => { root.accepted(); }
+                edited => { root.edited(); }
                 cursor-position-changed(position) => {
                     if (position.x + self.scroll < 0px) {
                         self.scroll = -position.x;
@@ -138,6 +140,43 @@ export component Button inherits FocusScope {
     }
 }
 
+/// Desenho no meio da altura de uma linha.
+export component Glyph inherits VerticalLayout {
+    in property <image> source;
+    in property <color> ink: Theme.soft;
+    in property <length> size: 20px;
+
+    alignment: center;
+
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.source;
+        colorize: root.ink;
+        accessible-role: none;
+    }
+}
+
+/// Balão com o nome do que está sob o mouse. Vai dentro de um `Tooltip`.
+export component Hint inherits Rectangle {
+    in property <string> text;
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.raised;
+
+    HorizontalLayout {
+        padding: 8px;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+        }
+    }
+}
+
 /// Botão só com desenho. `inside`: fica dentro de um painel.
 export component IconButton inherits FocusScope {
     in property <image> icon;
@@ -184,34 +223,22 @@ export component IconButton inherits FocusScope {
     }
 
     Tooltip {
-        Rectangle {
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: Theme.line;
-            background: Theme.raised;
-
-            HorizontalLayout {
-                padding: 8px;
-
-                Text {
-                    text: root.label;
-                    color: Theme.text;
-                    font-size: 14px;
-                }
-            }
+        Hint {
+            text: root.label;
         }
     }
 }
 
-/// Linha clicável das colunas; o conteúdo vem de quem usa.
+/// Linha clicável; o conteúdo vem de quem usa. `inside`: fica dentro de um painel.
 export component RowButton inherits FocusScope {
     in property <string> label;
+    in property <bool> inside;
     in property <bool> selected;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
 
     height: 40px;
-    enabled: !Home.covered;
+    enabled: root.inside == Home.covered;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }

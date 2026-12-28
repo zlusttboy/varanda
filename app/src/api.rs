@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::cookie::{CookieStore, Jar};
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, RequestBuilder, Response, Url};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{sleep, timeout};
@@ -13,6 +13,8 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 
 /// O servidor grátis dorme sem uso e leva cerca de 1 minuto para acordar.
 const WAKE: Duration = Duration::from_secs(90);
+/// Um arquivo de 25 MB em uma internet lenta.
+const TRANSFER: Duration = Duration::from_secs(15 * 60);
 /// O servidor dá sinal a cada 30 s; sem nada nesse tempo, a conexão morreu.
 const SILENCE: Duration = Duration::from_secs(75);
 const SESSION_ENDED: u16 = 4001;
@@ -24,6 +26,16 @@ pub enum Signal {
     Down,
     /// A sessão acabou: é preciso entrar de novo.
     Ended,
+}
+
+fn offline(_: reqwest::Error) -> String {
+    "Não foi possível falar com o servidor. Confira sua internet e tente de novo.".into()
+}
+
+/// Parâmetros de um endereço, com acentos e sinais protegidos.
+pub fn query(pairs: &[(&str, String)]) -> String {
+    let address = Url::parse_with_params("http://varanda", pairs);
+    address.ok().and_then(|address| address.query().map(str::to_owned)).unwrap_or_default()
 }
 
 /// Conversa com o servidor do Varanda. A sessão fica na memória deste cliente.
@@ -45,20 +57,33 @@ impl Api {
         format!("{}{path}", self.base.as_str().trim_end_matches('/'))
     }
 
-    /// `Value::Null` vai sem corpo. O erro já vem pronto para mostrar.
+    /// O erro já vem pronto para mostrar.
+    async fn send(request: RequestBuilder) -> Result<Response, String> {
+        let response = request.send().await.map_err(offline)?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        let reply: Value = response.json().await.map_err(offline)?;
+        Err(reply["error"].as_str().unwrap_or("O servidor não aceitou o pedido. Tente de novo.").to_owned())
+    }
+
+    /// `Value::Null` vai sem corpo.
     pub async fn call(&self, method: Method, path: &str, body: Value) -> Result<Value, String> {
-        let offline = |_| "Não foi possível falar com o servidor. Confira sua internet e tente de novo.".to_owned();
         let mut request = self.http.request(method, self.url(path));
         if !body.is_null() {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(offline)?;
-        let ok = response.status().is_success();
-        let reply: Value = response.json().await.map_err(offline)?;
-        if ok {
-            return Ok(reply);
-        }
-        Err(reply["error"].as_str().unwrap_or("O servidor não aceitou o pedido. Tente de novo.").to_owned())
+        Self::send(request).await?.json().await.map_err(offline)
+    }
+
+    pub async fn upload(&self, method: Method, path: &str, data: Vec<u8>) -> Result<Value, String> {
+        let request = self.http.request(method, self.url(path)).timeout(TRANSFER).body(data);
+        Self::send(request).await?.json().await.map_err(offline)
+    }
+
+    pub async fn download(&self, path: &str) -> Result<Vec<u8>, String> {
+        let request = self.http.get(self.url(path)).timeout(TRANSFER);
+        Ok(Self::send(request).await?.bytes().await.map_err(offline)?.into())
     }
 
     /// Mantém a conexão ao vivo e tenta de novo quando cai, até a sessão acabar ou ninguém mais ouvir.

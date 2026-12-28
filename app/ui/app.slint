@@ -1,13 +1,17 @@
 import { Theme } from "theme.slint";
-import { Chat } from "chat.slint";
+import { Chat, Thread } from "chat.slint";
 import {
-    ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, RuleItem, SpaceItem, Tile
+    AttachItem, ChannelItem, CheckItem, FileItem, Home, MemberItem, MessageItem, OptionItem, Panel, ReactionItem,
+    ResultItem, RuleItem, SpaceItem, Tile
 } from "home.slint";
 import { Panels } from "panels.slint";
 import { Members, Sidebar } from "sidebar.slint";
 import { Button, Field } from "widgets.slint";
 
-export { ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, RuleItem, SpaceItem, Theme, Tile }
+export {
+    AttachItem, ChannelItem, CheckItem, FileItem, Home, MemberItem, MessageItem, OptionItem, Panel, ReactionItem,
+    ResultItem, RuleItem, SpaceItem, Theme, Tile
+}
 
 /// Piso de ladrilho hidráulico: dois desenhos em xadrez.
 component Floor inherits Rectangle {
@@ -122,7 +126,10 @@ component Inside inherits Rectangle {
     property <bool> roomy: root.width >= 960px;
     property <bool> members-beside: true;
     property <bool> members-over;
-    property <bool> members-open: Home.space-ready && (root.roomy ? root.members-beside : root.members-over);
+    /// O tópico toma o lugar dos membros.
+    property <bool> thread-open: Home.space-ready && Home.thread != 0;
+    property <length> thread-width: root.roomy ? 380px : min(420px, root.width - 256px);
+    property <bool> members-open: Home.space-ready && !root.thread-open && (root.roomy ? root.members-beside : root.members-over);
 
     Sidebar {
         x: 0px;
@@ -133,10 +140,14 @@ component Inside inherits Rectangle {
 
     Chat {
         x: 256px;
-        width: root.width - 256px - (root.members-open && root.roomy ? 232px : 0px);
+        width: root.width - 256px - (!root.roomy ? 0px : root.thread-open ? root.thread-width : root.members-open ? 232px : 0px);
         members-open: root.members-open;
         toggle-members => {
-            if (root.roomy) {
+            if (root.thread-open) {
+                Home.close-thread();
+                root.members-beside = true;
+                root.members-over = true;
+            } else if (root.roomy) {
                 root.members-beside = !root.members-beside;
             } else {
                 root.members-over = !root.members-over;
@@ -151,9 +162,54 @@ component Inside inherits Rectangle {
         height: root.height - self.y;
     }
 
+    if root.thread-open: Thread {
+        x: root.width - self.width;
+        width: root.thread-width;
+    }
+
+    if Home.dropping && Home.may-send && !Home.covered: Rectangle {
+        x: 256px;
+        width: root.width - 256px;
+        background: Theme.wall.transparentize(15%);
+
+        Text {
+            width: parent.width - 48px;
+            text: "Solte para anexar à mensagem";
+            color: Theme.text;
+            font-size: 24px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
     Panels {
         width: 100%;
         height: 100%;
+    }
+
+    // Por cima dos painéis, para aparecer também com a foto aberta.
+    if Home.told != "": Rectangle {
+        x: 256px + (root.width - 256px - self.width) / 2;
+        y: 76px;
+        width: min(root.width - 304px, told.preferred-width + 32px);
+        height: 44px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.raised;
+
+        told := Text {
+            x: 16px;
+            width: parent.width - 32px;
+            height: 100%;
+            text: Home.told;
+            color: Theme.text;
+            font-size: 16px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-live-region: polite;
+        }
     }
 }
 

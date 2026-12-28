@@ -3,23 +3,105 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::mem::take;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::Local;
 use reqwest::Method;
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel, Weak};
+use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel, Weak};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::unbounded_channel;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, spawn_blocking};
 
-use crate::api::{Api, Signal};
-use crate::view::{self, ADMIN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, find, id, int, list, text};
-use crate::{AppWindow, ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, RuleItem, SpaceItem};
+use crate::api::{Api, Signal, query};
+use crate::files::{self, Attachment, MAX_FILES};
+use crate::view::{self, ADMIN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
+use crate::{AppWindow, AttachItem, ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, ResultItem, RuleItem, SpaceItem};
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
+const MAX_OPTIONS: usize = 10;
+const INTERRUPTED: &str = "O pedido foi interrompido. Tente de novo.";
+/// O mesmo arquivo do servidor, que só aceita estas reações.
+const EMOJIS: &str = include_str!("../../emojis.txt");
+
+/// Conversa aberta: a do canal ou a do tópico ao lado.
+#[derive(Default)]
+struct Talk {
+    messages: Vec<Value>,
+    loaded: bool,
+    more: bool,
+    /// Faltam as mensagens mais novas.
+    newer: bool,
+    /// Última que chegou enquanto faltavam mensagens antes dela.
+    missed: i64,
+    /// Só a resposta do último pedido vale.
+    asked: u64,
+}
+
+impl Talk {
+    fn first(&self) -> i64 {
+        self.messages.first().map_or(0, id)
+    }
+
+    fn last(&self) -> i64 {
+        self.messages.last().map_or(0, id)
+    }
+
+    fn place(&self, message: i64) -> Result<usize, usize> {
+        self.messages.binary_search_by_key(&message, id)
+    }
+
+    /// Troca a mensagem, se ela está nesta conversa.
+    fn swap(&mut self, message: &Value) {
+        if let Ok(at) = self.place(id(message)) {
+            self.messages[at] = message.clone();
+        }
+    }
+
+    fn put(&mut self, message: &Value) {
+        match self.place(id(message)) {
+            Ok(at) => self.messages[at] = message.clone(),
+            Err(_) if self.newer => self.missed = self.missed.max(id(message)),
+            Err(at) => self.messages.insert(at, message.clone()),
+        }
+    }
+
+    /// Junta uma página do histórico sem desfazer o que já chegou ao vivo.
+    fn merge(&mut self, page: &Value, gone: &HashSet<i64>) {
+        for message in list(page, "messages") {
+            if let Err(at) = self.place(id(message))
+                && !gone.contains(&id(message))
+            {
+                self.messages.insert(at, message.clone());
+            }
+        }
+        self.loaded = true;
+    }
+
+    fn remove(&mut self, gone: i64) {
+        self.messages.retain(|message| id(message) != gone);
+        for message in &mut self.messages {
+            if id(&message["reply"]) == gone {
+                message["reply"] = Value::Null;
+            }
+        }
+    }
+}
+
+/// O que ainda não foi enviado em um canal ou tópico.
+#[derive(Default)]
+struct Draft {
+    text: String,
+    files: Vec<Attachment>,
+    /// Mensagem que será respondida.
+    reply: Value,
+}
 
 #[derive(Default)]
 struct State {
@@ -34,19 +116,31 @@ struct State {
     channel: i64,
     /// Canal que estava aberto em cada servidor.
     visited: HashMap<i64, i64>,
-    messages: Vec<Value>,
-    messages_loaded: bool,
-    more: bool,
+    main: Talk,
+    aside: Talk,
+    /// Mensagem que abriu o tópico ao lado, ou 0.
+    thread: i64,
+    /// Mensagem destacada por um instante.
+    marked: i64,
+    asks: u64,
     /// Apagadas enquanto o histórico ainda vinha a caminho.
     gone: HashSet<i64>,
     /// Escritas aqui que o servidor ainda não confirmou.
     pending: Vec<Value>,
+    /// Arquivos das que estão em `pending`.
+    outbox: HashMap<String, Vec<Attachment>>,
+    /// Fotos reduzidas do canal aberto; vazias enquanto não chegam.
+    pictures: HashMap<String, Option<Image>>,
+    /// Foto aberta na tela inteira: arquivo e nome.
+    shown: (String, String),
     read: i64,
     online: HashSet<i64>,
     typing: HashMap<i64, (String, Instant)>,
     typed: Option<Instant>,
-    drafts: HashMap<i64, String>,
+    /// Por canal e tópico.
+    drafts: HashMap<(i64, i64), Draft>,
     editing: i64,
+    editing_side: bool,
     /// Canal ou categoria do painel aberto.
     target: i64,
     role: i64,
@@ -55,9 +149,45 @@ struct State {
     overrides: Vec<Value>,
     rule_target: usize,
     ask: (String, i64),
+    poll: Vec<String>,
+    query: String,
+    results: Vec<Value>,
+    results_more: bool,
 }
 
 impl State {
+    fn talk(&self, side: bool) -> &Talk {
+        if side { &self.aside } else { &self.main }
+    }
+
+    fn talk_mut(&mut self, side: bool) -> &mut Talk {
+        if side { &mut self.aside } else { &mut self.main }
+    }
+
+    /// Canal e tópico da conversa.
+    fn key(&self, side: bool) -> (i64, i64) {
+        (self.channel, if side { self.thread } else { 0 })
+    }
+
+    fn draft(&mut self, side: bool) -> &mut Draft {
+        let key = self.key(side);
+        self.drafts.entry(key).or_default()
+    }
+
+    fn message(&self, message: i64) -> Option<&Value> {
+        find(&self.main.messages, message).or_else(|| find(&self.aside.messages, message))
+    }
+
+    fn swap(&mut self, message: &Value) {
+        self.main.swap(message);
+        self.aside.swap(message);
+    }
+
+    /// Canais em que dá para buscar.
+    fn written(&self) -> impl Iterator<Item = &Value> {
+        list(&self.detail, "channels").iter().filter(|channel| text(channel, "kind") != "voice")
+    }
+
     fn space_perm(&self, perm: i64) -> bool {
         int(&self.detail, "perms") & perm != 0
     }
@@ -112,30 +242,33 @@ impl State {
         row.map(|row| row["unread"] = unread.into()).is_some()
     }
 
-    fn upsert(&mut self, message: Value) {
-        let nonce = text(&message, "nonce");
-        if !nonce.is_empty() && int(&message, "author_id") == self.me {
+    /// Tira das que esperam a que o servidor confirmou.
+    fn settle(&mut self, message: &Value) {
+        let nonce = text(message, "nonce");
+        if !nonce.is_empty() && int(message, "author_id") == self.me {
             self.pending.retain(|waiting| text(waiting, "nonce") != nonce);
-        }
-        if int(&message, "channel_id") != self.channel {
-            return;
-        }
-        match self.messages.binary_search_by_key(&id(&message), id) {
-            Ok(at) => self.messages[at] = message,
-            Err(at) => self.messages.insert(at, message),
+            self.outbox.remove(nonce);
         }
     }
 
-    /// Junta uma página do histórico sem desfazer o que já chegou ao vivo.
-    fn merge(&mut self, page: &Value) {
-        for message in list(page, "messages") {
-            let known = self.messages.binary_search_by_key(&id(message), id).is_ok();
-            if !known && !self.gone.contains(&id(message)) {
-                self.upsert(message.clone());
-            }
+    fn upsert(&mut self, message: &Value) {
+        self.settle(message);
+        if int(message, "channel_id") != self.channel {
+            return;
         }
-        self.more = page["more"] == true;
-        self.messages_loaded = true;
+        let root = int(message, "thread_id");
+        if root == 0 {
+            self.main.put(message);
+        }
+        if self.thread != 0 && [id(message), root].contains(&self.thread) {
+            self.aside.put(message);
+        }
+    }
+
+    fn merge(&mut self, side: bool, page: &Value) {
+        list(page, "messages").iter().for_each(|message| self.settle(message));
+        let talk = if side { &mut self.aside } else { &mut self.main };
+        talk.merge(page, &self.gone);
     }
 
     /// Cargo ou pessoa escolhida em "Quem pode o quê neste canal".
@@ -162,6 +295,11 @@ struct Lists {
     channels: Rc<VecModel<ChannelItem>>,
     members: Rc<VecModel<MemberItem>>,
     messages: Rc<VecModel<MessageItem>>,
+    aside: Rc<VecModel<MessageItem>>,
+    files: Rc<VecModel<AttachItem>>,
+    aside_files: Rc<VecModel<AttachItem>>,
+    poll: Rc<VecModel<SharedString>>,
+    results: Rc<VecModel<ResultItem>>,
     perms: Rc<VecModel<CheckItem>>,
     holders: Rc<VecModel<CheckItem>>,
     rules: Rc<VecModel<RuleItem>>,
@@ -181,6 +319,33 @@ fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
     ModelRc::new(rows.iter().map(|row| text(row, field).into()).collect::<VecModel<SharedString>>())
 }
 
+/// Lista de escolha com uma primeira opção que vale para tudo.
+fn names_after<'a>(first: &str, rest: impl Iterator<Item = &'a str>) -> ModelRc<SharedString> {
+    ModelRc::new(std::iter::once(first).chain(rest).map(SharedString::from).collect::<VecModel<_>>())
+}
+
+fn new_nonce() -> String {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string()
+}
+
+/// Trabalho pesado, fora da janela e dos pedidos.
+async fn heavy<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    spawn_blocking(work).await.map_err(|_| INTERRUPTED.into())
+}
+
+/// Envia o arquivo e, se for foto, a versão reduzida. Devolve o número dele.
+async fn upload(api: Api, path: String, file: Attachment) -> Result<String, String> {
+    let read = heavy(move || file.read().map(|data| (files::preview(&data), data))).await?;
+    let (preview, data) = read?;
+    let reply = api.upload(Method::POST, &path, data).await?;
+    let file = text(&reply["file"], "id").to_owned();
+    if let Some(preview) = preview {
+        // Sem a foto reduzida, o arquivo ainda aparece, só com o nome.
+        let _ = api.upload(Method::PUT, &format!("/api/files/{file}/preview"), preview).await;
+    }
+    Ok(file)
+}
+
 impl Varanda {
     pub fn connect(app: &AppWindow, api: Api, tasks: Handle) -> Self {
         let this = Self { window: app.as_weak(), api, tasks, state: Rc::default(), lists: Rc::default(), live: Rc::default() };
@@ -194,6 +359,12 @@ impl Varanda {
         home.set_channels(self.lists.channels.clone().into());
         home.set_members(self.lists.members.clone().into());
         home.set_messages(self.lists.messages.clone().into());
+        home.set_thread_messages(self.lists.aside.clone().into());
+        home.set_files(self.lists.files.clone().into());
+        home.set_thread_files(self.lists.aside_files.clone().into());
+        home.set_poll_options(self.lists.poll.clone().into());
+        home.set_results(self.lists.results.clone().into());
+        home.set_emojis(ModelRc::new(EMOJIS.split_whitespace().map(SharedString::from).collect::<VecModel<_>>()));
         home.set_role_perms(self.lists.perms.clone().into());
         home.set_role_members(self.lists.holders.clone().into());
         home.set_rules(self.lists.rules.clone().into());
@@ -224,18 +395,68 @@ impl Varanda {
         on!(home.on_open_channel, |this, channel| this.open_channel(channel.into()));
         on!(home.on_open_panel, |this, panel, target| this.open_panel(panel, target.into()));
         on!(home.on_close_panel, |this| this.close_panel());
-        on!(home.on_older, |this| this.older());
+        on!(home.on_older, |this, side| this.turn_page(side, false));
+        on!(home.on_newer_ones, |this, side| this.turn_page(side, true));
+        on!(home.on_latest, |this, side| this.load(side));
+        on!(home.on_show, |this, side, message| this.show(side, message.into()));
         on!(home.on_read, |this| this.read());
-        on!(home.on_write, |this| this.write());
-        on!(home.on_send, |this, body| this.send(&body));
+        on!(home.on_write, |this, side| this.write(side));
+        on!(home.on_send, |this, side, body| this.send(side, &body));
         on!(home.on_retry, |this, nonce| this.retry(&nonce));
         on!(home.on_discard, |this, nonce| {
-            this.state.borrow_mut().pending.retain(|message| text(message, "nonce") != nonce.as_str());
+            let mut state = this.state.borrow_mut();
+            state.pending.retain(|message| text(message, "nonce") != nonce.as_str());
+            state.outbox.remove(nonce.as_str());
+            drop(state);
             this.paint();
         });
-        on!(home.on_edit, |this, message| this.edit(message.into()));
-        on!(home.on_edit_last, |this| this.edit_last());
+        on!(home.on_edit, |this, side, message| this.edit(side, message.into()));
+        on!(home.on_edit_last, |this, side| this.edit_last(side));
         on!(home.on_stop_editing, |this| this.stop_editing());
+        on!(home.on_reply, |this, side, message| {
+            let mut state = this.state.borrow_mut();
+            let reply = state.message(message.into()).cloned().unwrap_or_default();
+            state.draft(side).reply = reply;
+            drop(state);
+            this.paint();
+        });
+        on!(home.on_react, |this, message, emoji| this.react(message.into(), &emoji));
+        on!(home.on_vote, |this, message, option| this.vote(message.into(), option.into()));
+        on!(home.on_open_thread, |this, message| this.open_thread(message.into()));
+        on!(home.on_close_thread, |this| this.close_thread());
+        on!(home.on_attach, |this, side| this.attach(side));
+        on!(home.on_paste, |this, side| this.paste(side));
+        on!(home.on_detach, |this, side, index| {
+            let mut state = this.state.borrow_mut();
+            let files = &mut state.draft(side).files;
+            if (index as usize) < files.len() {
+                files.remove(index as usize);
+            }
+            drop(state);
+            this.paint();
+        });
+        on!(home.on_open_picture, |this, file, name| this.open_picture(&file, &name));
+        on!(home.on_save_file, |this, file, name| this.save_file(&file, &name));
+        on!(home.on_save_picture, |this| {
+            let (file, name) = this.state.borrow().shown.clone();
+            this.save_file(&file, &name);
+        });
+        on!(home.on_write_option, |this, index, option| {
+            if let Some(old) = this.state.borrow_mut().poll.get_mut(index as usize) {
+                *old = option.into();
+            }
+        });
+        on!(home.on_add_option, |this| {
+            let mut state = this.state.borrow_mut();
+            if state.poll.len() < MAX_OPTIONS {
+                state.poll.push(String::new());
+                this.lists.poll.push(Default::default());
+            }
+        });
+        on!(home.on_create_poll, |this, question, multiple| this.create_poll(&question, multiple));
+        on!(home.on_search, |this, words, person, channel, only_files| this.search(&words, person, channel, only_files));
+        on!(home.on_more_results, |this| this.more_results());
+        on!(home.on_open_result, |this, index| this.open_result(index as usize));
         on!(home.on_create_space, |this, name| {
             this.act(Method::POST, "/api/spaces".into(), json!({ "name": name.as_str() }), |this, reply| {
                 this.close_panel();
@@ -298,6 +519,17 @@ impl Varanda {
                 app.invoke_copy(text);
             }
         });
+        // Arquivos arrastados para a janela.
+        let this = self.clone();
+        app.window().on_winit_window_event(move |_, event| {
+            match event {
+                WindowEvent::HoveredFile(_) => this.home(|home| home.set_dropping(true)),
+                WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
+                WindowEvent::DroppedFile(path) => this.dropped(path),
+                _ => {}
+            }
+            EventResult::Propagate
+        });
     }
 
     fn home(&self, change: impl FnOnce(&Home)) {
@@ -311,11 +543,39 @@ impl Varanda {
         let _ = slint::spawn_local(work);
     }
 
-    /// O pedido corre fora da janela; a resposta volta para ela.
+    /// O trabalho corre fora da janela; a resposta volta para ela.
+    async fn run<T: Send + 'static>(&self, work: impl Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
+        self.tasks.spawn(work).await.unwrap_or_else(|_| Err(INTERRUPTED.into()))
+    }
+
     async fn call(&self, method: Method, path: String, body: Value) -> Result<Value, String> {
         let api = self.api.clone();
-        let reply = self.tasks.spawn(async move { api.call(method, &path, body).await }).await;
-        reply.unwrap_or_else(|_| Err("O pedido foi interrompido. Tente de novo.".into()))
+        self.run(async move { api.call(method, &path, body).await }).await
+    }
+
+    /// Problema com o que foi escrito, perto do campo. Vazio limpa.
+    fn warn(&self, side: bool, message: &str) {
+        self.home(|home| {
+            home.set_notice(message.into());
+            home.set_notice_side(side);
+        });
+    }
+
+    /// Recado que some sozinho.
+    fn tell(&self, message: &str) {
+        self.home(|home| home.set_told(message.into()));
+        let (this, message) = (self.clone(), message.to_owned());
+        Timer::single_shot(Duration::from_secs(5), move || {
+            this.home(|home| {
+                if home.get_told() == message.as_str() {
+                    home.set_told(Default::default());
+                }
+            });
+        });
+    }
+
+    fn show_text(&self, side: bool, text: &str) {
+        self.home(|home| if side { home.set_thread_draft(text.into()) } else { home.set_draft(text.into()) });
     }
 
     // Entrada e saída
@@ -358,7 +618,9 @@ impl Varanda {
         }
         *self.state.borrow_mut() = State::default();
         self.close_panel();
-        self.home(|home| home.set_draft(Default::default()));
+        self.show_text(false, "");
+        self.show_text(true, "");
+        self.paint();
         if let Some(app) = self.window.upgrade() {
             app.set_person(Default::default());
             app.set_error(message.into());
@@ -412,27 +674,30 @@ impl Varanda {
                 let (channel, author) = (int(&message, "channel_id"), int(&message, "author_id"));
                 if here(&state, channel) {
                     state.typing.remove(&author);
-                    state.upsert(message);
-                } else if author != state.me && !state.set_unread(channel, true) {
+                    state.upsert(&message);
+                } else if author != state.me && int(&message, "thread_id") == 0 && !state.set_unread(channel, true) {
                     drop(state);
                     self.refresh_spaces();
                     return;
                 }
             }
-            "message.updated" => {
-                if here(&state, int(&event["message"], "channel_id")) && find(&state.messages, id(&event["message"])).is_some() {
-                    state.upsert(event["message"].clone());
-                }
-            }
+            "message.updated" => state.swap(&event["message"]),
             "message.deleted" => {
                 let gone = id(&event);
                 state.gone.insert(gone);
-                state.messages.retain(|message| id(message) != gone);
-                if state.editing == gone {
-                    drop(state);
+                state.main.remove(gone);
+                state.aside.remove(gone);
+                state.drafts.values_mut().filter(|draft| id(&draft.reply) == gone).for_each(|draft| draft.reply = Value::Null);
+                let (edited, root) = (state.editing == gone, state.thread == gone);
+                drop(state);
+                if edited {
                     self.stop_editing();
-                    return;
                 }
+                if root {
+                    self.close_thread();
+                }
+                self.paint();
+                return;
             }
             "typing" => {
                 let person = int(&event, "userId");
@@ -455,9 +720,12 @@ impl Varanda {
     fn reload(&self) {
         self.refresh_spaces();
         self.refresh_space();
-        let channel = self.state.borrow().channel;
+        let (channel, thread) = self.state.borrow().key(true);
         if channel != 0 {
-            self.load_messages(channel);
+            self.load(false);
+        }
+        if thread != 0 {
+            self.load(true);
         }
     }
 
@@ -483,7 +751,8 @@ impl Varanda {
 
     /// 0 quando não sobrou nenhum servidor.
     fn open_space(&self, space: i64) {
-        self.keep_draft();
+        self.close_thread();
+        self.keep_draft(false);
         {
             let mut state = self.state.borrow_mut();
             if state.space == space && !state.detail.is_null() {
@@ -492,10 +761,10 @@ impl Varanda {
             state.space = space;
             state.detail = Value::Null;
             state.channel = 0;
-            state.messages.clear();
+            state.main = Talk::default();
             state.typing.clear();
         }
-        self.home(|home| home.set_draft(Default::default()));
+        self.show_text(false, "");
         self.paint();
         self.refresh_space();
         self.refresh_spaces_once(space);
@@ -549,50 +818,106 @@ impl Varanda {
     // Conversa
 
     fn open_channel(&self, channel: i64) {
-        self.keep_draft();
+        if self.state.borrow().channel == channel {
+            return;
+        }
+        self.close_thread();
+        self.keep_draft(false);
         let draft = {
             let mut state = self.state.borrow_mut();
-            if state.channel == channel {
-                return;
-            }
             let space = state.space;
             state.visited.insert(space, channel);
             state.channel = channel;
-            state.messages.clear();
+            state.main = Talk::default();
+            state.marked = 0;
             state.gone.clear();
+            state.pictures.clear();
             state.typing.clear();
-            state.messages_loaded = false;
-            state.more = false;
             state.read = 0;
             state.typed = None;
-            state.drafts.get(&channel).cloned().unwrap_or_default()
+            state.draft(false).text.clone()
         };
-        self.home(|home| {
-            home.set_draft(draft.into());
-            home.set_notice(Default::default());
-        });
+        self.show_text(false, &draft);
+        self.warn(false, "");
         self.paint();
         let voice = self.state.borrow().channel_row(channel).is_none_or(|row| text(row, "kind") == "voice");
         if !voice {
-            self.load_messages(channel);
+            self.load(false);
         }
     }
 
-    /// Guarda o que estava escrito no canal que vai fechar.
-    fn keep_draft(&self) {
-        self.stop_editing();
+    /// Guarda o que estava escrito na conversa que vai fechar.
+    fn keep_draft(&self, side: bool) {
+        let editing = {
+            let state = self.state.borrow();
+            state.editing != 0 && state.editing_side == side
+        };
+        if editing {
+            self.stop_editing();
+        }
         self.home(|home| {
-            let mut state = self.state.borrow_mut();
-            let channel = state.channel;
-            state.drafts.insert(channel, home.get_draft().into());
+            let text = if side { home.get_thread_draft() } else { home.get_draft() };
+            self.state.borrow_mut().draft(side).text = text.into();
         });
     }
 
-    fn load_messages(&self, channel: i64) {
-        let this = self.clone();
+    fn open_thread(&self, root: i64) {
+        if self.state.borrow().thread == root {
+            return;
+        }
+        self.close_thread();
+        let draft = {
+            let mut state = self.state.borrow_mut();
+            state.aside.messages = find(&state.main.messages, root).cloned().into_iter().collect();
+            state.thread = root;
+            state.draft(true).text.clone()
+        };
+        self.show_text(true, &draft);
+        self.paint();
+        self.load(true);
+    }
+
+    fn close_thread(&self) {
+        if self.state.borrow().thread == 0 {
+            return;
+        }
+        self.keep_draft(true);
+        {
+            let mut state = self.state.borrow_mut();
+            state.thread = 0;
+            state.aside = Talk::default();
+        }
+        self.home(|home| home.set_side(false));
+        self.paint();
+    }
+
+    fn page_path(&self, side: bool, rest: &str) -> String {
+        let (channel, thread) = self.state.borrow().key(side);
+        let thread = if side { format!("thread={thread}&") } else { String::new() };
+        format!("/api/channels/{channel}/messages?{thread}{rest}")
+    }
+
+    /// Marca o começo de um pedido que troca a conversa. Serve para saber, na volta, se ele ainda vale.
+    fn asking(&self, side: bool) -> ((i64, i64), u64) {
+        let mut state = self.state.borrow_mut();
+        state.asks += 1;
+        let (key, asked) = (state.key(side), state.asks);
+        state.talk_mut(side).asked = asked;
+        (key, asked)
+    }
+
+    fn still(&self, side: bool, asked: ((i64, i64), u64)) -> bool {
+        let state = self.state.borrow();
+        (state.key(side), state.talk(side).asked) == asked
+    }
+
+    /// Fim da conversa.
+    fn load(&self, side: bool) {
+        let (this, asked, path) = (self.clone(), self.asking(side), self.page_path(side, ""));
+        self.state.borrow_mut().talk_mut(side).missed = 0;
         self.spawn(async move {
-            let reply = this.call(Method::GET, format!("/api/channels/{channel}/messages"), Value::Null).await;
-            if this.state.borrow().channel != channel {
+            let reply = this.call(Method::GET, path, Value::Null).await;
+            if !this.still(side, asked) {
                 return;
             }
             match reply {
@@ -600,32 +925,99 @@ impl Varanda {
                     let mut state = this.state.borrow_mut();
                     // shortcut: ao reconectar, o histórico recomeça da última página; rever se incomodar quem lê mensagens antigas.
                     let newest = list(&page, "messages").last().map_or(0, id);
-                    state.messages.retain(|message| id(message) > newest);
-                    state.merge(&page);
+                    state.talk_mut(side).messages.retain(|message| id(message) > newest);
+                    state.merge(side, &page);
+                    let talk = state.talk_mut(side);
+                    talk.more = page["more"] == true;
+                    talk.newer = talk.missed > talk.last();
                 }
-                Err(message) => this.home(|home| home.set_notice(message.into())),
+                Err(message) => this.warn(side, &message),
             }
             this.paint();
             this.read_if_at_end();
         });
     }
 
-    fn older(&self) {
-        let (channel, first) = {
+    fn turn_page(&self, side: bool, newer: bool) {
+        let (key, asked, rest) = {
             let state = self.state.borrow();
-            (state.channel, state.messages.first().map_or(0, id))
+            let talk = state.talk(side);
+            let rest = if newer { format!("after={}", talk.last()) } else { format!("before={}", talk.first()) };
+            (state.key(side), talk.asked, rest)
         };
-        let this = self.clone();
+        let (this, path) = (self.clone(), self.page_path(side, &rest));
         self.spawn(async move {
-            let reply = this.call(Method::GET, format!("/api/channels/{channel}/messages?before={first}"), Value::Null).await;
-            if this.state.borrow().channel != channel {
+            let reply = this.call(Method::GET, path, Value::Null).await;
+            if !this.still(side, (key, asked)) {
                 return;
             }
             match reply {
-                Ok(page) => this.state.borrow_mut().merge(&page),
-                Err(message) => this.home(|home| home.set_notice(message.into())),
+                Ok(page) => {
+                    let mut state = this.state.borrow_mut();
+                    state.merge(side, &page);
+                    let talk = state.talk_mut(side);
+                    if newer {
+                        talk.newer = page["more"] == true || talk.missed > talk.last();
+                    } else {
+                        talk.more = page["more"] == true;
+                    }
+                }
+                Err(message) => this.warn(side, &message),
             }
             this.paint();
+            this.read_if_at_end();
+        });
+    }
+
+    /// Vai até uma mensagem, que pode estar longe do que já foi carregado.
+    fn show(&self, side: bool, message: i64) {
+        if find(&self.state.borrow().talk(side).messages, message).is_some() {
+            self.mark(message);
+            return;
+        }
+        let (this, asked) = (self.clone(), self.asking(side));
+        let before = self.page_path(side, &format!("before={}", message + 1));
+        let after = self.page_path(side, &format!("after={message}"));
+        self.spawn(async move {
+            let older = this.call(Method::GET, before, Value::Null).await;
+            let newer = this.call(Method::GET, after, Value::Null).await;
+            if !this.still(side, asked) {
+                return;
+            }
+            let (older, newer) = match (older, newer) {
+                (Ok(older), Ok(newer)) => (older, newer),
+                (Err(problem), _) | (_, Err(problem)) => return this.tell(&problem),
+            };
+            if list(&older, "messages").last().map_or(0, id) != message {
+                this.tell("Essa mensagem foi apagada.");
+                // Quem acabou de abrir o canal ainda não tem nada na tela.
+                if !this.state.borrow().talk(side).loaded {
+                    this.load(side);
+                }
+                return;
+            }
+            {
+                let mut state = this.state.borrow_mut();
+                state.talk_mut(side).messages.clear();
+                state.merge(side, &older);
+                state.merge(side, &newer);
+                let talk = state.talk_mut(side);
+                talk.more = older["more"] == true;
+                talk.newer = newer["more"] == true || talk.missed > talk.last();
+            }
+            this.mark(message);
+        });
+    }
+
+    fn mark(&self, message: i64) {
+        self.state.borrow_mut().marked = message;
+        self.paint();
+        let this = self.clone();
+        Timer::single_shot(Duration::from_secs(3), move || {
+            if this.state.borrow().marked == message {
+                this.state.borrow_mut().marked = 0;
+                this.paint();
+            }
         });
     }
 
@@ -644,8 +1036,8 @@ impl Varanda {
         }
         let (channel, last) = {
             let mut state = self.state.borrow_mut();
-            let last = state.messages.last().map_or(0, id);
-            if !state.messages_loaded || last <= state.read {
+            let last = state.main.last();
+            if !state.main.loaded || state.main.newer || last <= state.read {
                 return;
             }
             state.read = last;
@@ -661,16 +1053,15 @@ impl Varanda {
         });
     }
 
-    fn write(&self) {
+    fn write(&self, side: bool) {
+        self.warn(side, "");
         let mut empty = true;
-        self.home(|home| {
-            home.set_notice(Default::default());
-            empty = home.get_draft().trim().is_empty();
-        });
+        self.home(|home| empty = home.get_draft().trim().is_empty());
         let channel = {
             let mut state = self.state.borrow_mut();
             let recent = state.typed.is_some_and(|at| at.elapsed() < TYPING - Duration::from_secs(2));
-            if empty || recent || state.editing != 0 {
+            // Quem está no canal não vê o tópico; avisar ali confundiria.
+            if side || empty || recent || state.editing != 0 {
                 return;
             }
             state.typed = Some(Instant::now());
@@ -682,111 +1073,422 @@ impl Varanda {
         });
     }
 
-    fn send(&self, body: &str) -> bool {
+    fn send(&self, side: bool, body: &str) -> bool {
         let body = body.trim();
-        if body.is_empty() {
-            return false;
-        }
         let length = body.chars().count();
         if length > MAX_MESSAGE {
-            self.home(|home| home.set_notice(format!("A mensagem tem {length} caracteres e o limite é {MAX_MESSAGE}. Divida em duas.").into()));
+            self.warn(side, &format!("A mensagem tem {length} caracteres e o limite é {MAX_MESSAGE}. Divida em duas."));
             return false;
         }
-        let editing = self.state.borrow().editing;
+        let (editing, has_files) = {
+            let state = self.state.borrow();
+            let editing = if state.editing_side == side { state.editing } else { 0 };
+            (editing, state.message(editing).is_some_and(|message| !list(message, "files").is_empty()))
+        };
         if editing != 0 {
+            if body.is_empty() && !has_files {
+                self.ask("message", editing);
+                return false;
+            }
             let (this, body) = (self.clone(), json!({ "body": body }));
             self.spawn(async move {
                 match this.call(Method::PATCH, format!("/api/messages/{editing}"), body).await {
                     Ok(reply) => {
-                        this.state.borrow_mut().upsert(reply["message"].clone());
+                        this.state.borrow_mut().swap(&reply["message"]);
                         this.stop_editing();
                     }
-                    Err(message) => this.home(|home| home.set_notice(message.into())),
+                    Err(message) => this.warn(side, &message),
                 }
             });
             return false;
         }
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
-        let mut state = self.state.borrow_mut();
-        let author = find(list(&state.detail, "members"), state.me).map(|me| text(me, "display_name").to_owned()).unwrap_or_default();
-        let message = json!({
-            "id": 0, "nonce": nonce, "channel_id": state.channel, "author_id": state.me, "author_name": author,
-            "body": body, "created_at": Local::now().timestamp_millis(), "state": 1,
-        });
-        state.pending.push(message);
-        state.typed = None;
-        drop(state);
+        let nonce = new_nonce();
+        let behind = {
+            let mut state = self.state.borrow_mut();
+            let (channel, thread) = state.key(side);
+            let author = find(list(&state.detail, "members"), state.me).map(|me| text(me, "display_name").to_owned()).unwrap_or_default();
+            let me = state.me;
+            let draft = state.draft(side);
+            if body.is_empty() && draft.files.is_empty() {
+                return false;
+            }
+            let (files, reply) = (take(&mut draft.files), take(&mut draft.reply));
+            let rows: Vec<Value> = files.iter().map(|file| json!({ "id": "", "name": file.name, "size": file.size })).collect();
+            state.pending.push(json!({
+                "id": 0, "nonce": nonce, "channel_id": channel, "thread_id": thread, "author_id": me, "author_name": author,
+                "body": body, "created_at": Local::now().timestamp_millis(), "state": 1, "files": rows, "reply": reply,
+            }));
+            state.outbox.insert(nonce.clone(), files);
+            state.typed = None;
+            state.talk(side).newer
+        };
         self.paint();
         self.deliver(nonce);
+        if behind {
+            self.load(side);
+        }
         true
     }
 
     fn deliver(&self, nonce: String) {
-        let waiting = self.state.borrow().pending.iter().find(|message| text(message, "nonce") == nonce).cloned();
-        let Some(message) = waiting else { return };
         let this = self.clone();
         self.spawn(async move {
-            let channel = int(&message, "channel_id");
-            let body = json!({ "body": message["body"], "nonce": nonce });
-            let reply = this.call(Method::POST, format!("/api/channels/{channel}/messages"), body).await;
-            match reply {
-                Ok(reply) => this.state.borrow_mut().upsert(reply["message"].clone()),
-                Err(message) => {
-                    if let Some(waiting) = this.state.borrow_mut().pending.iter_mut().find(|waiting| text(waiting, "nonce") == nonce) {
-                        waiting["state"] = 2.into();
+            let waiting = |state: &State| state.pending.iter().position(|message| text(message, "nonce") == nonce);
+            let message = {
+                let state = this.state.borrow();
+                let Some(at) = waiting(&state) else { return };
+                state.pending[at].clone()
+            };
+            match this.post(&message, &nonce).await {
+                Ok(reply) => this.state.borrow_mut().upsert(&reply["message"]),
+                Err(problem) => {
+                    let mut state = this.state.borrow_mut();
+                    if let Some(at) = waiting(&state) {
+                        state.pending[at]["state"] = 2.into();
                     }
-                    this.home(|home| home.set_notice(message.into()));
+                    drop(state);
+                    this.warn(int(&message, "thread_id") != 0, &problem);
                 }
             }
             this.paint();
         });
     }
 
+    /// Envia os arquivos um a um e depois a mensagem. Numa nova tentativa, os que já subiram não vão de novo.
+    async fn post(&self, message: &Value, nonce: &str) -> Result<Value, String> {
+        let channel = int(message, "channel_id");
+        let files = self.state.borrow().outbox.get(nonce).cloned().unwrap_or_default();
+        let mut sent = Vec::new();
+        for (index, file) in files.into_iter().enumerate() {
+            let mut uploaded = text(&message["files"][index], "id").to_owned();
+            if uploaded.is_empty() {
+                let path = format!("/api/channels/{channel}/files?{}", query(&[("name", file.name.clone())]));
+                uploaded = self.run(upload(self.api.clone(), path, file)).await?;
+                let mut state = self.state.borrow_mut();
+                if let Some(waiting) = state.pending.iter_mut().find(|waiting| text(waiting, "nonce") == nonce) {
+                    waiting["files"][index]["id"] = uploaded.as_str().into();
+                }
+            }
+            sent.push(uploaded);
+        }
+        let thread = Some(int(message, "thread_id")).filter(|thread| *thread != 0);
+        let body = json!({ "body": message["body"], "nonce": nonce, "files": sent, "replyTo": message["reply"]["id"], "thread": thread });
+        self.call(Method::POST, format!("/api/channels/{channel}/messages"), body).await
+    }
+
     fn retry(&self, nonce: &str) {
+        let mut side = false;
         if let Some(message) = self.state.borrow_mut().pending.iter_mut().find(|message| text(message, "nonce") == nonce) {
             message["state"] = 1.into();
+            side = int(message, "thread_id") != 0;
         }
-        self.home(|home| home.set_notice(Default::default()));
+        self.warn(side, "");
         self.paint();
         self.deliver(nonce.to_owned());
     }
 
-    fn edit(&self, message: i64) {
-        self.keep_draft();
+    fn edit(&self, side: bool, message: i64) {
+        self.stop_editing();
+        self.keep_draft(side);
         let body = {
             let mut state = self.state.borrow_mut();
-            let Some(body) = find(&state.messages, message).map(|message| text(message, "body").to_owned()) else { return };
+            let Some(body) = state.message(message).map(|message| text(message, "body").to_owned()) else { return };
             state.editing = message;
+            state.editing_side = side;
             body
         };
-        self.home(|home| home.set_draft(body.into()));
+        self.show_text(side, &body);
         self.paint();
     }
 
-    fn edit_last(&self) {
+    fn edit_last(&self, side: bool) {
         let last = {
             let state = self.state.borrow();
-            state.messages.iter().rev().find(|message| int(message, "author_id") == state.me).map_or(0, id)
+            let mine = |message: &&Value| int(message, "author_id") == state.me && message["poll"].is_null();
+            state.talk(side).messages.iter().rev().find(mine).map_or(0, id)
         };
         if last != 0 {
-            self.edit(last);
+            self.edit(side, last);
         }
     }
 
     fn stop_editing(&self) {
-        let draft = {
+        let (side, draft) = {
             let mut state = self.state.borrow_mut();
             if state.editing == 0 {
                 return;
             }
             state.editing = 0;
-            state.drafts.get(&state.channel).cloned().unwrap_or_default()
+            let side = state.editing_side;
+            (side, state.draft(side).text.clone())
+        };
+        self.show_text(side, &draft);
+        self.warn(side, "");
+        self.paint();
+    }
+
+    /// Reação ou voto: a resposta traz a mensagem como ficou.
+    fn change(&self, method: Method, path: String, body: Value) {
+        let this = self.clone();
+        self.spawn(async move {
+            match this.call(method, path, body).await {
+                Ok(reply) => this.state.borrow_mut().swap(&reply["message"]),
+                Err(message) => this.tell(&message),
+            }
+            this.paint();
+        });
+    }
+
+    fn react(&self, message: i64, emoji: &str) {
+        let mine = {
+            let state = self.state.borrow();
+            let Some(row) = state.message(message) else { return };
+            list(row, "reactions").iter().any(|reaction| text(reaction, "emoji") == emoji && holds(&reaction["users"], state.me))
+        };
+        let method = if mine { Method::DELETE } else { Method::PUT };
+        self.change(method, format!("/api/messages/{message}/reactions"), json!({ "emoji": emoji }));
+    }
+
+    fn vote(&self, message: i64, option: i64) {
+        let votes = {
+            let state = self.state.borrow();
+            let Some(row) = state.message(message) else { return };
+            let options = list(&row["poll"], "options").iter();
+            let mut votes: Vec<i64> = options.filter(|option| holds(&option["users"], state.me)).map(id).collect();
+            let had = votes.contains(&option);
+            if row["poll"]["multiple"] == true {
+                votes.retain(|voted| *voted != option);
+            } else {
+                votes.clear();
+            }
+            if !had {
+                votes.push(option);
+            }
+            votes
+        };
+        self.change(Method::PUT, format!("/api/messages/{message}/vote"), json!({ "options": votes }));
+    }
+
+    // Arquivos
+
+    fn add_file(&self, side: bool, file: Result<Attachment, String>) {
+        let problem = file.and_then(|file| {
+            let mut state = self.state.borrow_mut();
+            let files = &mut state.draft(side).files;
+            if files.len() >= MAX_FILES {
+                return Err(format!("Uma mensagem leva até {MAX_FILES} arquivos."));
+            }
+            files.push(file);
+            Ok(())
+        });
+        self.warn(side, &problem.err().unwrap_or_default());
+        self.paint();
+    }
+
+    pub fn add_paths(&self, side: bool, paths: &[impl AsRef<Path>]) {
+        for path in paths {
+            let file = Attachment::open(path.as_ref());
+            let stop = file.is_err();
+            self.add_file(side, file);
+            // O aviso do que não entrou fica na tela.
+            if stop {
+                return;
+            }
+        }
+    }
+
+    fn attach(&self, side: bool) {
+        let Some(app) = self.window.upgrade() else { return };
+        let dialog = app.window().with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window));
+        let choice = dialog.unwrap_or_else(rfd::AsyncFileDialog::new).set_title("Anexar arquivos").pick_files();
+        let this = self.clone();
+        self.spawn(async move {
+            let files = choice.await.unwrap_or_default();
+            this.add_paths(side, &files.iter().map(|file| file.path()).collect::<Vec<_>>());
+        });
+    }
+
+    fn dropped(&self, path: &Path) {
+        let mut side = false;
+        let mut covered = true;
+        self.home(|home| {
+            home.set_dropping(false);
+            side = home.get_side();
+            covered = home.get_covered();
+        });
+        let (may_send, thread) = {
+            let state = self.state.borrow();
+            (state.may_send(), state.thread != 0)
+        };
+        if may_send && !covered {
+            self.add_paths(side && thread, &[path]);
+        }
+    }
+
+    /// Arquivos copiados e capturas de tela viram anexo. Texto fica com o campo.
+    fn paste(&self, side: bool) -> bool {
+        let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
+        if let Ok(paths) = clipboard.get().file_list()
+            && !paths.is_empty()
+        {
+            self.add_paths(side, &paths);
+            return true;
+        }
+        if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
+            return false;
+        }
+        let Ok(image) = clipboard.get_image() else { return false };
+        let this = self.clone();
+        self.spawn(async move {
+            let (width, height, pixels) = (image.width, image.height, image.bytes.into_owned());
+            let work = heavy(move || files::from_pixels(width, height, pixels));
+            let data = this.run(async move { work.await?.ok_or("Não foi possível colar a imagem.".into()) }).await;
+            this.add_file(side, data.and_then(Attachment::pasted));
+        });
+        true
+    }
+
+    fn open_picture(&self, file: &str, name: &str) {
+        let small = {
+            let mut state = self.state.borrow_mut();
+            state.shown = (file.into(), name.into());
+            state.pictures.get(file).cloned().flatten().unwrap_or_default()
         };
         self.home(|home| {
-            home.set_draft(draft.into());
-            home.set_notice(Default::default());
+            home.set_picture(small);
+            home.set_picture_name(name.into());
+            home.set_panel(Panel::Picture);
         });
-        self.paint();
+        let (this, api, file) = (self.clone(), self.api.clone(), file.to_owned());
+        self.spawn(async move {
+            let path = format!("/api/files/{file}");
+            let picture = this.run(async move {
+                let data = api.download(&path).await?;
+                heavy(move || files::picture(&data, files::LARGE)).await?.ok_or("Não foi possível abrir a foto.".into())
+            });
+            let picture = picture.await;
+            // A pessoa pode ter fechado ou aberto outra.
+            if this.state.borrow().shown.0 != file {
+                return;
+            }
+            match picture {
+                Ok(picture) => this.home(|home| home.set_picture(Image::from_rgba8(picture))),
+                Err(message) => this.tell(&message),
+            }
+        });
+    }
+
+    fn save_file(&self, file: &str, name: &str) {
+        self.tell(&format!("Baixando {name}…"));
+        let (this, api) = (self.clone(), self.api.clone());
+        let (path, name) = (format!("/api/files/{file}"), name.to_owned());
+        self.spawn(async move {
+            let saved = this.run(async move {
+                let data = api.download(&path).await?;
+                let saved = heavy(move || files::save(&name, &data)).await?;
+                saved.map_err(|_| "Não foi possível salvar em Downloads. Veja se há espaço no disco.".into())
+            });
+            match saved.await {
+                Ok(name) => this.tell(&format!("{name} foi salvo em Downloads.")),
+                Err(message) => this.tell(&message),
+            }
+        });
+    }
+
+    /// Busca as fotos reduzidas das mensagens que estão na tela.
+    fn fetch_pictures(&self) {
+        let missing: Vec<String> = {
+            let mut state = self.state.borrow_mut();
+            let State { main, aside, pictures, .. } = &mut *state;
+            let files = main.messages.iter().chain(&aside.messages).flat_map(|message| list(message, "files"));
+            let photos = files.filter(|file| file["preview"] == true).map(|file| text(file, "id"));
+            let missing = photos.filter(|file| !pictures.contains_key(*file)).map(str::to_owned).collect::<HashSet<_>>();
+            missing.iter().for_each(|file| drop(pictures.insert(file.clone(), None)));
+            missing.into_iter().collect()
+        };
+        for file in missing {
+            let (this, api) = (self.clone(), self.api.clone());
+            self.spawn(async move {
+                let path = format!("/api/files/{file}/preview");
+                let picture = this.run(async move {
+                    let data = api.download(&path).await?;
+                    heavy(move || files::picture(&data, files::SMALL)).await
+                });
+                // Sem a foto reduzida, fica o nome do arquivo, que ainda abre a original.
+                let Ok(Some(picture)) = picture.await else { return };
+                if let Some(place) = this.state.borrow_mut().pictures.get_mut(&file) {
+                    *place = Some(Image::from_rgba8(picture));
+                }
+                this.paint();
+            });
+        }
+    }
+
+    // Enquete e busca
+
+    fn create_poll(&self, question: &str, multiple: bool) {
+        let (channel, body) = {
+            let state = self.state.borrow();
+            let options: Vec<&str> = state.poll.iter().map(|option| option.trim()).filter(|option| !option.is_empty()).collect();
+            let poll = json!({ "options": options, "multiple": multiple });
+            (state.channel, json!({ "body": question, "nonce": new_nonce(), "poll": poll }))
+        };
+        self.act(Method::POST, format!("/api/channels/{channel}/messages"), body, |this, reply| {
+            this.close_panel();
+            this.state.borrow_mut().upsert(&reply["message"]);
+            if this.state.borrow().main.newer {
+                this.load(false);
+            }
+        });
+    }
+
+    fn search(&self, words: &str, person: i32, channel: i32, only_files: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            let mut pairs = vec![("q", words.to_owned())];
+            let place = |index: i32| usize::try_from(index - 1).ok();
+            if let Some(person) = place(person).and_then(|index| list(&state.detail, "members").get(index)) {
+                pairs.push(("from", id(person).to_string()));
+            }
+            if let Some(channel) = place(channel).and_then(|index| state.written().nth(index)) {
+                pairs.push(("channel", id(channel).to_string()));
+            }
+            if only_files {
+                pairs.push(("has", "file".into()));
+            }
+            state.query = query(&pairs);
+            state.results.clear();
+            state.results_more = false;
+        }
+        self.home(|home| home.set_search_note(Default::default()));
+        self.more_results();
+    }
+
+    fn more_results(&self) {
+        let rest = {
+            let state = self.state.borrow();
+            let before = state.results.last().map(|last| format!("&before={}", id(last))).unwrap_or_default();
+            format!("/search?{}{before}", state.query)
+        };
+        self.act(Method::GET, self.space_path(&rest), Value::Null, |this, reply| {
+            let mut state = this.state.borrow_mut();
+            state.results.extend_from_slice(list(&reply, "messages"));
+            state.results_more = reply["more"] == true;
+            let none = state.results.is_empty();
+            drop(state);
+            this.home(|home| home.set_search_note(if none { "Nenhuma mensagem encontrada." } else { "" }.into()));
+        });
+    }
+
+    fn open_result(&self, index: usize) {
+        let Some(found) = self.state.borrow().results.get(index).cloned() else { return };
+        self.close_panel();
+        self.open_channel(int(&found, "channel_id"));
+        let thread = int(&found, "thread_id");
+        if thread != 0 {
+            self.open_thread(thread);
+        }
+        self.show(thread != 0, id(&found));
     }
 
     // Painéis
@@ -827,10 +1529,17 @@ impl Varanda {
             state.rule_target = list(&state.detail, "roles").len().saturating_sub(1);
             state.role = list(&state.detail, "roles").first().map_or(0, id);
             state.role_draft = None;
+            state.poll = vec![String::new(); 2];
+            state.results.clear();
+            state.results_more = false;
         }
+        self.lists.poll.set_vec(vec![SharedString::default(); 2]);
+        self.lists.results.set_vec(Vec::new());
         self.home(|home| {
             home.set_error(Default::default());
             home.set_invite_code(Default::default());
+            home.set_search_note(Default::default());
+            home.set_results_more(false);
             // As listas do painel precisam estar prontas antes de ele aparecer.
             self.paint_panel(home, panel);
             home.set_panel(panel);
@@ -844,7 +1553,9 @@ impl Varanda {
         self.home(|home| {
             home.set_panel(Panel::None);
             home.set_error(Default::default());
+            home.set_picture(Default::default());
         });
+        self.state.borrow_mut().shown = Default::default();
     }
 
     /// Outra pessoa apagou o que o painel mostrava.
@@ -1019,10 +1730,28 @@ impl Varanda {
             view::sync(&self.lists.spaces, spaces.collect());
             view::sync(&self.lists.channels, view::channels(&state.detail));
             view::sync(&self.lists.members, view::members(&state.detail, &state.online));
-            let rights = (state.channel_perms(), state.may_send());
-            let waiting = state.pending.iter().filter(|message| int(message, "channel_id") == state.channel);
-            let rows = state.messages.iter().chain(waiting);
-            view::sync(&self.lists.messages, view::messages(rows, &state.detail, state.me, rights, Local::now()));
+            let scene = Scene {
+                detail: &state.detail,
+                me: state.me,
+                perms: state.channel_perms(),
+                may_send: state.may_send(),
+                pictures: &state.pictures,
+                today: Local::now(),
+            };
+            for (side, messages, files) in [(false, &self.lists.messages, &self.lists.files), (true, &self.lists.aside, &self.lists.aside_files)] {
+                let key = state.key(side);
+                let here = |message: &&Value| !(side && key.1 == 0) && (int(message, "channel_id"), int(message, "thread_id")) == key;
+                let rows = state.talk(side).messages.iter().chain(state.pending.iter().filter(here));
+                view::sync_messages(messages, view::messages(rows, &scene));
+                let waiting = state.drafts.get(&key).filter(|_| !(side && key.1 == 0)).map_or(&[] as &[Attachment], |draft| draft.files.as_slice());
+                let items = waiting.iter().map(|file| AttachItem { name: file.name.as_str().into(), note: files::size_label(file.size).into() });
+                view::sync(files, items.collect());
+            }
+            let reply = |side: bool| state.drafts.get(&state.key(side)).map_or("", |draft| text(&draft.reply, "author_name"));
+            home.set_reply_name(reply(false).into());
+            home.set_thread_reply_name(reply(true).into());
+            view::sync(&self.lists.results, state.results.iter().map(|row| view::result(row, &state.detail)).collect());
+            home.set_results_more(state.results_more);
 
             let channel = state.channel_row(state.channel).unwrap_or(&Value::Null);
             home.set_space(state.space as i32);
@@ -1038,14 +1767,22 @@ impl Varanda {
             home.set_channel_kind(text(channel, "kind").into());
             home.set_may_send(state.may_send());
             home.set_silence(state.silence().into());
-            home.set_loaded(if state.space == 0 { state.spaces_loaded } else { state.messages_loaded });
-            home.set_more(state.more);
+            home.set_loaded(if state.space == 0 { state.spaces_loaded } else { state.main.loaded });
+            home.set_more(state.main.more);
+            home.set_newer(state.main.newer);
+            home.set_marked(state.marked as i32);
+            home.set_thread(state.thread as i32);
+            home.set_thread_loaded(state.aside.loaded);
+            home.set_thread_more(state.aside.more);
+            home.set_thread_newer(state.aside.newer);
             home.set_editing(state.editing as i32);
+            home.set_editing_side(state.editing_side);
             let mut typing: Vec<_> = state.typing.values().collect();
             typing.sort_by_key(|(_, since)| *since);
             home.set_typing(view::typing_line(&typing.into_iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()).into());
         });
         self.home(|home| self.paint_panel(home, home.get_panel()));
+        self.fetch_pictures();
     }
 
     fn paint_panel(&self, home: &Home, panel: Panel) {
@@ -1069,6 +1806,10 @@ impl Varanda {
                 let others = list(&detail, "members").iter().filter(|member| id(member) != state.me);
                 let every: Vec<Value> = first.as_array().into_iter().flatten().chain(others).cloned().collect();
                 home.set_people(names(&every, "display_name"));
+            }
+            Panel::Search => {
+                home.set_search_people(names_after("Qualquer pessoa", list(&detail, "members").iter().map(|member| text(member, "display_name"))));
+                home.set_search_channels(names_after("Todos os canais", state.written().map(|channel| text(channel, "name"))));
             }
             _ => {}
         }

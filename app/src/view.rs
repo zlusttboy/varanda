@@ -1,12 +1,13 @@
 //! Transforma o que veio do servidor no que a tela mostra.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use serde_json::Value;
-use slint::{Color, Model, VecModel};
+use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
-use crate::{ChannelItem, MemberItem, MessageItem, Tile};
+use crate::files::size_label;
+use crate::{ChannelItem, FileItem, MemberItem, MessageItem, OptionItem, ReactionItem, ResultItem, Tile};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -194,8 +195,79 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
     items
 }
 
+/// O que as mensagens precisam saber de fora delas.
+pub struct Scene<'a> {
+    pub detail: &'a Value,
+    pub me: i64,
+    pub perms: i64,
+    pub may_send: bool,
+    pub pictures: &'a HashMap<String, Option<Image>>,
+    pub today: DateTime<Local>,
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    if items.is_empty() { ModelRc::default() } else { ModelRc::new(VecModel::from(items)) }
+}
+
+pub fn holds(users: &Value, person: i64) -> bool {
+    users.as_array().is_some_and(|users| users.iter().any(|user| user.as_i64() == Some(person)))
+}
+
+/// "Ana, Beto e Caio", ou só os primeiros quando é muita gente.
+fn people(detail: &Value, users: &[Value]) -> String {
+    let name = |user: &Value| match find(list(detail, "members"), user.as_i64().unwrap_or(0)) {
+        Some(member) => text(member, "display_name").to_owned(),
+        None => "quem já saiu".into(),
+    };
+    let shown = if users.len() > 6 { 5 } else { users.len().saturating_sub(1) };
+    let first = users[..shown].iter().map(name).collect::<Vec<_>>().join(", ");
+    let last = match users.len() - shown {
+        0 => return String::new(),
+        1 => name(&users[shown]),
+        rest => format!("mais {rest} pessoas"),
+    };
+    if first.is_empty() { last } else { format!("{first} e {last}") }
+}
+
+/// Uma linha só, para citar a mensagem.
+fn summary(message: &Value) -> String {
+    let body = text(message, "body").split_whitespace().collect::<Vec<_>>().join(" ");
+    if body.is_empty() { "Arquivo".into() } else { body }
+}
+
+fn file(row: &Value, sent: bool, pictures: &HashMap<String, Option<Image>>) -> FileItem {
+    let id = if sent { text(row, "id") } else { "" };
+    FileItem {
+        id: id.into(),
+        name: text(row, "name").into(),
+        size: size_label(int(row, "size").unsigned_abs()).into(),
+        photo: sent && row["preview"] == true,
+        picture: pictures.get(id).cloned().flatten().unwrap_or_default(),
+    }
+}
+
+/// Opções da enquete e a linha de baixo, com quantas pessoas votaram.
+fn poll(row: &Value, me: i64) -> (Vec<OptionItem>, String) {
+    let options = list(row, "options");
+    let voters: HashSet<_> = options.iter().flat_map(|option| list(option, "users")).filter_map(Value::as_i64).collect();
+    let items = options.iter().map(|option| OptionItem {
+        id: id(option) as i32,
+        label: text(option, "label").into(),
+        votes: list(option, "users").len() as i32,
+        share: list(option, "users").len() as f32 / voters.len().max(1) as f32,
+        mine: holds(&option["users"], me),
+    });
+    let count = match voters.len() {
+        0 => "Ninguém votou ainda.".into(),
+        1 => "1 pessoa votou.".into(),
+        many => format!("{many} pessoas votaram."),
+    };
+    (items.collect(), if row["multiple"] == true { format!("{count} Dá para marcar mais de uma.") } else { count })
+}
+
 /// Mensagens na ordem em que aparecem. `state` só existe nas que ainda não chegaram ao servidor.
-pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, detail: &Value, me: i64, (perms, may_send): (i64, bool), today: DateTime<Local>) -> Vec<MessageItem> {
+pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec<MessageItem> {
+    let Scene { detail, me, .. } = *scene;
     let mut items = Vec::new();
     let mut last: Option<(i64, i64)> = None;
     for row in rows {
@@ -203,6 +275,14 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, detail: &Value, me: i
         let new_day = last.is_none_or(|(_, before)| when(before).date_naive() != when(at).date_naive());
         let shade = name_color(detail, author);
         let mine = author == me;
+        let sent = int(row, "state") == 0;
+        let (options, poll_note) = if row["poll"].is_object() { poll(&row["poll"], me) } else { Default::default() };
+        let reactions = list(row, "reactions").iter().map(|reaction| ReactionItem {
+            emoji: text(reaction, "emoji").into(),
+            count: list(reaction, "users").len() as i32,
+            mine: holds(&reaction["users"], me),
+            who: people(detail, list(reaction, "users")).into(),
+        });
         items.push(MessageItem {
             id: id(row) as i32,
             nonce: text(row, "nonce").into(),
@@ -211,17 +291,38 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, detail: &Value, me: i
             color: shade.unwrap_or_default(),
             colored: shade.is_some(),
             time: when(at).format("%H:%M").to_string().into(),
-            day: if new_day { day_label(when(at), today) } else { String::new() }.into(),
+            day: if new_day { day_label(when(at), scene.today) } else { String::new() }.into(),
             body: text(row, "body").into(),
-            grouped: !new_day && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
+            grouped: !new_day && row["reply"].is_null() && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
             edited: row["edited_at"].is_i64(),
-            can_edit: mine && may_send,
-            can_delete: mine || perms & MANAGE_MESSAGES != 0,
+            can_edit: mine && scene.may_send && options.is_empty(),
+            can_delete: mine || scene.perms & MANAGE_MESSAGES != 0,
             state: int(row, "state") as i32,
+            reply_id: id(&row["reply"]) as i32,
+            reply_author: text(&row["reply"], "author_name").into(),
+            reply_body: summary(&row["reply"]).into(),
+            files: model(list(row, "files").iter().map(|row| file(row, sent, scene.pictures)).collect()),
+            reactions: model(reactions.collect()),
+            options: model(options),
+            multiple: row["poll"]["multiple"] == true,
+            poll_note: poll_note.into(),
+            replies: int(&row["thread"], "count") as i32,
         });
         last = Some((author, at));
     }
     items
+}
+
+pub fn result(row: &Value, detail: &Value) -> ResultItem {
+    let channel = find(list(detail, "channels"), int(row, "channel_id")).map_or("", |channel| text(channel, "name"));
+    let files: Vec<_> = list(row, "files").iter().map(|file| text(file, "name")).collect();
+    ResultItem {
+        author: text(row, "author_name").into(),
+        place: if int(row, "thread_id") == 0 { channel.to_owned() } else { format!("tópico em {channel}") }.into(),
+        time: when(int(row, "created_at")).format("%d/%m/%Y às %H:%M").to_string().into(),
+        body: text(row, "body").chars().take(300).collect::<String>().into(),
+        files: files.join(", ").into(),
+    }
 }
 
 pub fn typing_line(names: &[String]) -> String {
@@ -249,4 +350,25 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) 
     for index in (new_end..old_end).rev() {
         model.remove(index);
     }
+}
+
+/// Atualiza a lista que já está na tela em vez de trocar por outra igual, que a tela veria como mudança.
+fn reuse<T: Clone + PartialEq + 'static>(old: &ModelRc<T>, new: &mut ModelRc<T>) {
+    if let Some(rows) = old.as_any().downcast_ref::<VecModel<T>>() {
+        sync(rows, new.iter().collect());
+        *new = old.clone();
+    }
+}
+
+pub fn sync_messages(model: &VecModel<MessageItem>, mut items: Vec<MessageItem>) {
+    let key = |item: &MessageItem| (item.id, if item.id == 0 { item.nonce.clone() } else { SharedString::default() });
+    let old: HashMap<_, _> = model.iter().map(|item| (key(&item), item)).collect();
+    for item in &mut items {
+        if let Some(old) = old.get(&key(item)) {
+            reuse(&old.files, &mut item.files);
+            reuse(&old.reactions, &mut item.reactions);
+            reuse(&old.options, &mut item.options);
+        }
+    }
+    sync(model, items);
 }

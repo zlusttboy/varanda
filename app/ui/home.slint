@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture }
 
 export struct Tile { first: color, second: color, corners: string, center: string }
 
@@ -6,6 +6,19 @@ export struct SpaceItem { id: int, name: string, unread: bool }
 
 /// Linha da coluna de canais. `kind`: category, text, news ou voice.
 export struct ChannelItem { id: int, name: string, kind: string, unread: bool }
+
+/// `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
+export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image }
+
+export struct ReactionItem { emoji: string, count: int, mine: bool, who: string }
+
+/// Opção de enquete. `share` vai de 0 a 1.
+export struct OptionItem { id: int, label: string, votes: int, share: float, mine: bool }
+
+/// Arquivo que ainda vai com a próxima mensagem.
+export struct AttachItem { name: string, note: string }
+
+export struct ResultItem { author: string, place: string, time: string, body: string, files: string }
 
 /// `state`: 0 enviada, 1 a caminho, 2 falhou. `day` só vem na primeira mensagem do dia.
 export struct MessageItem {
@@ -23,6 +36,16 @@ export struct MessageItem {
     can-edit: bool,
     can-delete: bool,
     state: int,
+    reply-id: int,
+    reply-author: string,
+    reply-body: string,
+    files: [FileItem],
+    reactions: [ReactionItem],
+    options: [OptionItem],
+    multiple: bool,
+    poll-note: string,
+    /// Mensagens no tópico que ela abriu.
+    replies: int,
 }
 
 /// `heading` só vem na primeira pessoa de cada grupo.
@@ -61,14 +84,40 @@ export global Home {
     in property <[MessageItem]> messages;
     in property <bool> loaded;
     in property <bool> more;
+    /// Depois de ir a uma mensagem antiga, faltam as mais novas.
+    in property <bool> newer;
+    /// Mensagem que a busca ou a resposta apontou.
+    in property <int> marked;
     /// A conversa está rolada até o fim.
     in-out property <bool> at-end: true;
     in property <string> typing;
     in-out property <string> draft;
+    in property <[AttachItem]> files;
+    in property <string> reply-name;
+
+    /// Mensagem que abriu o tópico ao lado, ou 0.
+    in property <int> thread;
+    in property <[MessageItem]> thread-messages;
+    in property <bool> thread-loaded;
+    in property <bool> thread-more;
+    in property <bool> thread-newer;
+    in-out property <string> thread-draft;
+    in property <[AttachItem]> thread-files;
+    in property <string> thread-reply-name;
+
     /// Problema com o que foi escrito, no lugar de quem está digitando.
     in property <string> notice;
+    in property <bool> notice-side;
     /// Mensagem em edição, ou 0.
     in property <int> editing;
+    in property <bool> editing-side;
+    /// O último campo usado foi o do tópico.
+    in-out property <bool> side;
+    in property <[string]> emojis;
+    /// Recado que some sozinho.
+    in property <string> told;
+    /// Há um arquivo sendo arrastado sobre a janela.
+    in property <bool> dropping;
 
     // Painéis
     in property <bool> busy;
@@ -90,6 +139,14 @@ export global Home {
     in property <[string]> rule-targets;
     in property <int> rule-target;
     in property <[RuleItem]> rules;
+    in property <[string]> poll-options;
+    in property <[string]> search-people;
+    in property <[string]> search-channels;
+    in property <[ResultItem]> results;
+    in property <bool> results-more;
+    in property <string> search-note;
+    in property <image> picture;
+    in property <string> picture-name;
     in property <string> confirm-title;
     in property <string> confirm-text;
     in property <string> confirm-action;
@@ -102,16 +159,41 @@ export global Home {
     callback open-channel(id: int);
     callback open-panel(panel: Panel, id: int);
     callback close-panel();
-    callback older();
+    /// Em todos os pedidos da conversa, `side` diz que é no tópico.
+    callback older(side: bool);
+    callback newer-ones(side: bool);
     callback read();
-    callback write();
+    callback write(side: bool);
     /// Devolve se o campo pode ser limpo.
-    callback send(text: string) -> bool;
+    callback send(side: bool, text: string) -> bool;
     callback retry(nonce: string);
     callback discard(nonce: string);
-    callback edit(id: int);
-    callback edit-last();
+    callback edit(side: bool, id: int);
+    callback edit-last(side: bool);
     callback stop-editing();
+    /// 0 desiste de responder.
+    callback reply(side: bool, id: int);
+    callback react(id: int, emoji: string);
+    callback vote(id: int, option: int);
+    callback open-thread(id: int);
+    callback close-thread();
+    callback show(side: bool, id: int);
+    /// Volta ao fim da conversa.
+    callback latest(side: bool);
+    callback attach(side: bool);
+    /// Devolve se havia arquivo ou imagem para colar.
+    callback paste(side: bool) -> bool;
+    callback detach(side: bool, index: int);
+    callback open-picture(id: string, name: string);
+    callback save-file(id: string, name: string);
+    callback save-picture();
+
+    callback add-option();
+    callback write-option(index: int, text: string);
+    callback create-poll(question: string, multiple: bool);
+    callback search(words: string, person: int, channel: int, only-files: bool);
+    callback more-results();
+    callback open-result(index: int);
 
     callback create-space(name: string);
     callback join(code: string);

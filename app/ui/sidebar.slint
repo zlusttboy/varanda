@@ -1,22 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { ChannelItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, IconButton, RowButton, SpaceTile } from "widgets.slint";
-
-component Glyph inherits VerticalLayout {
-    in property <image> source;
-    in property <color> ink: Theme.soft;
-
-    alignment: center;
-
-    Image {
-        width: 20px;
-        height: 20px;
-        source: root.source;
-        colorize: root.ink;
-        accessible-role: none;
-    }
-}
+import { Avatar, Glyph, IconButton, RowButton, SpaceTile } from "widgets.slint";
 
 /// Ação da coluna: desenho e texto.
 component ActionRow inherits RowButton {
