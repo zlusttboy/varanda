@@ -237,6 +237,7 @@ component Message inherits Rectangle {
     property <length> top: root.message.day != "" ? 48px : 0px;
     property <length> room: root.width - 88px;
 
+    height: content.preferred-height;
     background: root.marked || (root.message.id != 0 && root.message.id == Home.editing) ? Theme.raised
         : root.hovered ? Theme.raised.transparentize(50%) : transparent;
 
@@ -260,7 +261,10 @@ component Message inherits Rectangle {
     }
 
     touch := TouchArea {
-        VerticalLayout {
+        content := VerticalLayout {
+            // Fora da conta da largura da mensagem: a foto e a enquete se medem por ela.
+            y: 0px;
+
             if root.message.day != "": DayLine {
                 height: 48px;
                 day: root.message.day;
