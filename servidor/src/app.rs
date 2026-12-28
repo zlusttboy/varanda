@@ -355,6 +355,15 @@ async fn download(State(app): Shared, user: User, Path(id): Path<String>) -> Res
     files::send_file(app, user.id(), id).await
 }
 
+async fn save_preview(State(app): Shared, user: User, Path(id): Path<String>, body: Bytes) -> Result<Json<Value>> {
+    files::save_preview(&*app.db.lease().await?, user.id(), &id, body.into()).await?;
+    Ok(done())
+}
+
+async fn send_preview(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Response> {
+    files::send_preview(&*app.db.lease().await?, user.id(), &id).await
+}
+
 async fn mark_read(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     messages::mark_read(&*app.db.lease().await?, user.id(), id, &body).await?;
     Ok(done())
@@ -420,6 +429,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/spaces/{id}/search", get(search))
         .route("/api/channels/{id}/files", post(upload))
         .route("/api/files/{id}", get(download))
+        .route("/api/files/{id}/preview", get(send_preview).put(save_preview))
         .route("/ws", get(live))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)

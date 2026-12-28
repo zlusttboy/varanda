@@ -507,8 +507,12 @@ impl Home {
     }
 
     async fn download(&self, cookie: &str, file: &Value) -> (u16, String, Vec<u8>) {
-        let req = Call::get(format!("/api/files/{}", file["id"].as_str().unwrap())).header(header::COOKIE, cookie);
-        let res = router(self.server.0.clone()).oneshot(req.body(Payload::empty()).unwrap()).await.unwrap();
+        self.bytes("GET", cookie, &format!("/api/files/{}", file["id"].as_str().unwrap()), Vec::new()).await
+    }
+
+    async fn bytes(&self, method: &str, cookie: &str, path: &str, content: Vec<u8>) -> (u16, String, Vec<u8>) {
+        let req = Call::builder().method(method).uri(path).header(header::COOKIE, cookie);
+        let res = router(self.server.0.clone()).oneshot(req.body(Payload::from(content)).unwrap()).await.unwrap();
         let kind = res.headers()[header::CONTENT_TYPE].to_str().unwrap().to_owned();
         let status = res.status().as_u16();
         (status, kind, to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec())
@@ -539,8 +543,20 @@ async fn a_file_opens_only_for_who_sees_the_channel_and_only_after_it_is_sent() 
     assert_eq!(home.download(ana, &file).await.0, 404);
     assert_eq!(server.status("POST", GERAL, ana, json!({ "files": [file["id"]] })).await, 400);
 
+    let preview = format!("/api/files/{}/preview", file["id"].as_str().unwrap());
+    let small = b"\xff\xd8\xffpequena".to_vec();
+    assert_eq!(home.bytes("GET", owner, &preview, Vec::new()).await.0, 404);
+    assert_eq!(home.bytes("PUT", ana, &preview, small.clone()).await.0, 404);
+    for bad in [b"<svg>".to_vec(), photo.clone()] {
+        assert!(home.bytes("PUT", owner, &preview, bad).await.0 >= 400);
+    }
+    assert_eq!(home.bytes("PUT", owner, &preview, small.clone()).await.0, 200);
+    assert_eq!(home.bytes("GET", ana, &preview, Vec::new()).await.0, 404);
+
     let sent = server.must("POST", GERAL, owner, json!({ "body": "", "files": [file["id"]] })).await;
-    assert_eq!(sent["message"]["files"], json!([file]));
+    assert_eq!((&sent["message"]["files"][0]["id"], &sent["message"]["files"][0]["preview"]), (&file["id"], &json!(true)));
+    assert_eq!(home.bytes("GET", ana, &preview, Vec::new()).await, (200, "image/jpeg".into(), small.clone()));
+    assert_eq!(home.bytes("PUT", owner, &preview, small).await.0, 404);
     assert_eq!(server.status("POST", GERAL, owner, json!({ "files": [file["id"]] })).await, 400);
     assert_eq!(home.count("messages").await, 1);
     assert_eq!(home.download(ana, &file).await.2, photo);

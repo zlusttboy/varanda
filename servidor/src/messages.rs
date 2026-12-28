@@ -21,8 +21,8 @@ const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS 
      FROM messages r JOIN users a ON a.id = r.author_id WHERE r.id = m.reply_to) AS reply,
   (SELECT json_group_array(json_object('emoji', emoji, 'users', json(users))) FROM
      (SELECT emoji, json_group_array(user_id) AS users FROM reactions WHERE message_id = m.id GROUP BY emoji ORDER BY MIN(created_at), MIN(rowid))) AS reactions,
-  (SELECT json_group_array(json_object('id', id, 'name', name, 'type', type, 'size', size)) FROM
-     (SELECT * FROM files WHERE message_id = m.id ORDER BY rowid)) AS files,
+  (SELECT json_group_array(json_object('id', id, 'name', name, 'type', type, 'size', size, 'preview', json(iif(seen, 'true', 'false')))) FROM
+     (SELECT id, name, type, size, preview IS NOT NULL AS seen FROM files WHERE message_id = m.id ORDER BY rowid)) AS files,
   (SELECT json_object('multiple', json(iif(p.multiple, 'true', 'false')), 'options', json(
        (SELECT json_group_array(json_object('id', id, 'label', label, 'users', json((SELECT json_group_array(user_id) FROM poll_votes WHERE option_id = o.id))))
           FROM (SELECT id, label FROM poll_options WHERE message_id = p.message_id ORDER BY id) o)))

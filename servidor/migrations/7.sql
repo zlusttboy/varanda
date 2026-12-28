@@ -4,3 +4,4 @@ CREATE TABLE file_parts (
   data BLOB NOT NULL,
   PRIMARY KEY (file_id, position)
 );
+ALTER TABLE files ADD COLUMN preview BLOB;

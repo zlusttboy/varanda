@@ -7,17 +7,20 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use futures_util::StreamExt;
 use futures_util::stream::poll_fn;
+use libsql::Connection;
 use serde_json::{Value as Json, json};
 use tokio::sync::mpsc::channel;
 
 use crate::app::App;
 use crate::auth::now;
-use crate::db::{Db, args, blob, int, number, one, run, string};
+use crate::db::{Db, Row, args, blob, int, number, one, run, string};
 use crate::errors::{Result, fail, internal, text};
 use crate::messages::require_send;
-use crate::permissions::{Access, VIEW};
+use crate::permissions::Access;
 
 pub const MAX_FILE: usize = 25 * 1024 * 1024;
+/// Foto reduzida que o app de quem envia manda junto, para a conversa não baixar a original.
+const MAX_PREVIEW: usize = 256 * 1024;
 /// O banco grátis tem 5 GB. Cheio, ele recusaria até mensagens de texto.
 const MAX_TOTAL: i64 = 4 * 1024 * 1024 * 1024;
 /// Cada pedaço vira uma linha do banco: o servidor tem pouca memória e nenhum disco.
@@ -63,7 +66,7 @@ pub async fn save_file(db: &Db, user: i64, channel: i64, name: &str, body: Body)
         run(&connection, sql, args![id.as_str(), channel, user, name.as_str(), now()]).await?;
     }
     match receive(db, &id, body).await {
-        Ok((kind, size)) => Ok(json!({ "id": id, "name": name, "type": kind, "size": size })),
+        Ok((kind, size)) => Ok(json!({ "id": id, "name": name, "type": kind, "size": size, "preview": false })),
         Err(error) => {
             run(&*db.lease().await?, "DELETE FROM files WHERE id = ?", args![id]).await?;
             Err(error)
@@ -111,21 +114,39 @@ async fn receive(db: &Db, id: &str, body: Body) -> Result<(&'static str, i64)> {
     Ok((found, size))
 }
 
-pub async fn send_file(app: Arc<App>, user: i64, id: String) -> Result<Response> {
+/// Só quem vê o canal abre o arquivo. Antes de a mensagem ser enviada, só quem o subiu.
+async fn require_file(connection: &Connection, user: i64, id: &str) -> Result<Row> {
     let missing = || fail(StatusCode::NOT_FOUND, "Arquivo não encontrado.");
-    let file = {
-        let connection = app.db.lease().await?;
-        let file = one(&connection, "SELECT * FROM files WHERE id = ? AND size > 0", args![id.as_str()]).await?.ok_or_else(missing)?;
-        let channel = int(&file, "channel_id");
-        let access = Access::of_channel(&connection, user, channel).await;
-        let access = access.map_err(|error| if error.status == StatusCode::NOT_FOUND { missing() } else { error })?;
-        // Antes de a mensagem ser enviada, só quem subiu o arquivo pode abrir.
-        let sent = !file["message_id"].is_null() || int(&file, "uploader_id") == user;
-        if !sent || !access.can(user, channel, VIEW) {
-            return Err(missing());
-        }
-        file
-    };
+    let sql = "SELECT channel_id, uploader_id, message_id, type, size FROM files WHERE id = ? AND size > 0";
+    let file = one(connection, sql, args![id]).await?.ok_or_else(missing)?;
+    let access = Access::of_channel(connection, user, int(&file, "channel_id")).await;
+    access.map_err(|error| if error.status == StatusCode::NOT_FOUND { missing() } else { error })?;
+    if file["message_id"].is_null() && int(&file, "uploader_id") != user {
+        return Err(missing());
+    }
+    Ok(file)
+}
+
+pub async fn save_preview(connection: &Connection, user: i64, id: &str, data: Vec<u8>) -> Result<()> {
+    if data.len() > MAX_PREVIEW || !matches!(kind(&data), "image/png" | "image/jpeg") {
+        return Err(fail(StatusCode::BAD_REQUEST, "A foto reduzida é inválida."));
+    }
+    let sql = "UPDATE files SET preview = ? WHERE id = ? AND uploader_id = ? AND message_id IS NULL";
+    if run(connection, sql, args![data, id, user]).await? != 1 {
+        return Err(fail(StatusCode::NOT_FOUND, "Arquivo não encontrado."));
+    }
+    Ok(())
+}
+
+pub async fn send_preview(connection: &Connection, user: i64, id: &str) -> Result<Response> {
+    require_file(connection, user, id).await?;
+    let data = blob(connection, "SELECT preview FROM files WHERE id = ?", args![id]).await?;
+    let data = data.ok_or_else(|| fail(StatusCode::NOT_FOUND, "Arquivo não encontrado."))?;
+    Ok(([(header::CONTENT_TYPE, kind(&data)), (header::CONTENT_DISPOSITION, "attachment")], data).into_response())
+}
+
+pub async fn send_file(app: Arc<App>, user: i64, id: String) -> Result<Response> {
+    let file = require_file(&*app.db.lease().await?, user, &id).await?;
     // Numa tarefa à parte, quem baixa devagar não segura a vez no banco.
     let (parts, mut ready) = channel(1);
     tokio::spawn(async move {
