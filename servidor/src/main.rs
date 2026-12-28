@@ -5,6 +5,7 @@ mod errors;
 mod files;
 mod manage;
 mod messages;
+mod people;
 mod permissions;
 mod realtime;
 mod spaces;

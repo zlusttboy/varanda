@@ -24,7 +24,7 @@ pub async fn create_space(connection: &Connection, owner: i64, body: &Row) -> Re
 }
 
 /// Canais com mensagem de outra pessoa ainda não lida, contando só a partir da entrada no servidor.
-async fn unread_channels(connection: &Connection, user: i64) -> Result<Vec<Row>> {
+pub async fn unread_channels(connection: &Connection, user: i64) -> Result<Vec<Row>> {
     let sql = "SELECT c.id, c.space_id FROM channels c JOIN members mb ON mb.space_id = c.space_id AND mb.user_id = ?1
        LEFT JOIN reads r ON r.channel_id = c.id AND r.user_id = ?1
        WHERE EXISTS (SELECT 1 FROM messages m WHERE m.channel_id = c.id AND m.thread_id IS NULL

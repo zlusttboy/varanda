@@ -18,7 +18,7 @@ use crate::errors::{HttpError, Result, fail};
 use crate::files;
 use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
-use crate::{manage, spaces};
+use crate::{manage, people, spaces};
 
 pub const MAX_BODY: usize = 1024 * 1024;
 
@@ -88,10 +88,14 @@ fn done() -> Json<Value> {
     Json(json!({ "ok": true }))
 }
 
+async fn members_of(connection: &Connection, space: i64) -> Result<Vec<i64>> {
+    let members = all(connection, "SELECT user_id FROM members WHERE space_id = ?", args![space]).await?;
+    Ok(members.iter().map(|row| int(row, "user_id")).collect())
+}
+
 /// Avisa quem está no servidor que ele mudou; cada app busca de novo só o que pode ver.
 async fn changed(app: &App, connection: &Connection, space: i64) -> Result<Json<Value>> {
-    let members = all(connection, "SELECT user_id FROM members WHERE space_id = ?", args![space]).await?;
-    let members: Vec<i64> = members.iter().map(|row| int(row, "user_id")).collect();
+    let members = members_of(connection, space).await?;
     app.hub.publish(&members, json!({ "type": "space.changed", "spaceId": space }));
     Ok(done())
 }
@@ -173,6 +177,7 @@ async fn accept_invite(State(app): Shared, user: User, Body(body): Body) -> Resu
     let connection = app.db.lease().await?;
     let space = spaces::accept_invite(&connection, user.id(), &body).await?;
     changed(&app, &connection, space).await?;
+    app.hub.meet(&members_of(&connection, space).await?);
     Ok(Json(json!({ "spaceId": space })))
 }
 
@@ -280,6 +285,85 @@ async fn take_role(State(app): Shared, user: User, Path((id, target)): Path<(i64
     let connection = app.db.lease().await?;
     let space = manage::set_member_role(&connection, user.id(), id, target, false).await?;
     changed(&app, &connection, space).await
+}
+
+// Amigos, conversas a dois e grupos
+
+fn people_changed(app: &App, both: [i64; 2]) -> Json<Value> {
+    app.hub.publish(&both, json!({ "type": "people.changed" }));
+    done()
+}
+
+async fn list_people(State(app): Shared, user: User) -> Result<Json<Value>> {
+    Ok(Json(people::list_people(&*app.db.lease().await?, user.id()).await?))
+}
+
+async fn request_friend(State(app): Shared, user: User, Body(body): Body) -> Result<Json<Value>> {
+    let (other, accepted) = people::request_friend(&*app.db.lease().await?, user.id(), &body).await?;
+    if accepted {
+        app.hub.meet(&[user.id(), other]);
+    }
+    people_changed(&app, [user.id(), other]);
+    Ok(Json(json!({ "accepted": accepted })))
+}
+
+async fn accept_friend(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    people::accept_friend(&*app.db.lease().await?, user.id(), id).await?;
+    app.hub.meet(&[user.id(), id]);
+    Ok(people_changed(&app, [user.id(), id]))
+}
+
+async fn remove_friend(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    people::remove_friend(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(people_changed(&app, [user.id(), id]))
+}
+
+async fn block(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    people::block(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(people_changed(&app, [user.id(), id]))
+}
+
+async fn unblock(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    people::unblock(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(people_changed(&app, [user.id(), id]))
+}
+
+fn direct_changed(app: &App, members: &[i64], space: i64) -> Json<Value> {
+    app.hub.publish(members, json!({ "type": "direct.changed", "spaceId": space }));
+    done()
+}
+
+async fn list_direct(State(app): Shared, user: User) -> Result<Json<Value>> {
+    let direct = people::list_direct(&*app.db.lease().await?, user.id()).await?;
+    Ok(Json(json!({ "direct": direct })))
+}
+
+async fn open_direct(State(app): Shared, user: User, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    let (space, channel) = people::open_direct(&connection, user.id(), &body).await?;
+    let members = members_of(&connection, space).await?;
+    app.hub.meet(&members);
+    direct_changed(&app, &members, space);
+    Ok(Json(json!({ "id": space, "channelId": channel })))
+}
+
+async fn rename_group(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    people::rename_group(&connection, user.id(), id, &body).await?;
+    Ok(direct_changed(&app, &members_of(&connection, id).await?, id))
+}
+
+async fn add_to_group(State(app): Shared, user: User, Path((id, target)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    people::add_to_group(&connection, user.id(), id, target).await?;
+    let members = members_of(&connection, id).await?;
+    app.hub.meet(&members);
+    Ok(direct_changed(&app, &members, id))
+}
+
+async fn remove_from_group(State(app): Shared, user: User, Path((id, target)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let members = people::remove_from_group(&*app.db.lease().await?, user.id(), id, target).await?;
+    Ok(direct_changed(&app, &members, id))
 }
 
 // Mensagens. O aviso sai antes de devolver a vez no banco, para chegar na mesma ordem para todos.
@@ -420,6 +504,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/spaces/{id}/roles", post(create_role))
         .route("/api/roles/{id}", patch(update_role).delete(delete_role))
         .route("/api/roles/{id}/members/{target}", put(give_role).delete(take_role))
+        .route("/api/people", get(list_people))
+        .route("/api/friends", post(request_friend))
+        .route("/api/friends/{id}", put(accept_friend).delete(remove_friend))
+        .route("/api/blocks/{id}", put(block).delete(unblock))
+        .route("/api/direct", get(list_direct).post(open_direct))
+        .route("/api/direct/{id}", patch(rename_group))
+        .route("/api/direct/{id}/members/{target}", put(add_to_group).delete(remove_from_group))
         .route("/api/channels/{id}/messages", get(list_messages).post(send_message))
         .route("/api/channels/{id}/read", post(mark_read))
         .route("/api/channels/{id}/typing", post(typing))

@@ -816,3 +816,212 @@ async fn closing_one_of_two_connections_keeps_the_person_online() {
     second.socket.close(None).await.unwrap();
     owner.until("presence", |event| event["userId"] == 2 && event["online"] == false).await;
 }
+
+/// Dona, Ana e Leo no mesmo servidor; Bia em nenhum deles. Os números das contas vão de 1 a 4, nessa ordem.
+struct Circle {
+    home: Home,
+    leo: String,
+    bia: String,
+}
+
+impl Circle {
+    async fn start() -> Self {
+        let home = Home::start().await;
+        let mut cookies = Vec::new();
+        for name in ["leo", "bia"] {
+            let invite = home.server.must("POST", "/api/spaces/1/invites", &home.owner, json!({})).await;
+            cookies.push(home.server.join(name, invite["code"].as_str().unwrap()).await.cookie().to_owned());
+        }
+        home.server.must("POST", "/api/spaces/1/leave", &cookies[1], json!({})).await;
+        let bia = cookies.pop().unwrap();
+        Circle { home, leo: cookies.pop().unwrap(), bia }
+    }
+
+    async fn status(&self, method: &str, path: &str, cookie: &str, body: Value) -> u16 {
+        self.home.server.status(method, path, cookie, body).await
+    }
+
+    async fn ask(&self, cookie: &str, username: &str) -> u16 {
+        self.status("POST", "/api/friends", cookie, json!({ "username": username })).await
+    }
+
+    /// Usuários em um dos grupos da lista de amigos.
+    async fn people(&self, cookie: &str, group: &str) -> Vec<String> {
+        let people = self.home.server.must("GET", "/api/people", cookie, json!({})).await;
+        people[group].as_array().unwrap().iter().map(|person| person["username"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// Cada um pede ao outro: o segundo pedido aceita o primeiro.
+    async fn befriend(&self, one: (&str, &str), other: (&str, &str)) {
+        assert_eq!((self.ask(one.0, other.1).await, self.ask(other.0, one.1).await), (200, 200));
+    }
+
+    async fn open(&self, cookie: &str, people: Value) -> Reply {
+        self.home.server.call("POST", "/api/direct", cookie, json!({ "userIds": people, "name": "Viagem" })).await
+    }
+
+    async fn list(&self, cookie: &str) -> Vec<Value> {
+        self.home.server.must("GET", "/api/direct", cookie, json!({})).await["direct"].as_array().unwrap().clone()
+    }
+
+    async fn say(&self, cookie: &str, channel: &Value) -> u16 {
+        self.status("POST", &format!("/api/channels/{channel}/messages"), cookie, json!({ "body": "oi" })).await
+    }
+}
+
+#[tokio::test]
+async fn friend_requests_are_sent_accepted_crossed_and_undone() {
+    let circle = Circle::start().await;
+    let (ana, leo, bia) = (circle.home.ana.as_str(), circle.leo.as_str(), circle.bia.as_str());
+    assert_eq!([circle.ask(ana, "ANA").await, circle.ask(ana, "ninguem").await, circle.ask(ana, "Leo").await], [400, 404, 200]);
+    assert_eq!((circle.people(ana, "outgoing").await, circle.people(leo, "incoming").await), (vec!["leo".into()], vec!["ana".into()]));
+    // Quem pediu não aceita pelo outro, e repetir o pedido não muda nada.
+    assert_eq!(circle.status("PUT", "/api/friends/3", ana, json!({})).await, 404);
+    assert_eq!((circle.ask(ana, "leo").await, circle.people(ana, "friends").await), (200, vec![]));
+    let reply = circle.home.server.must("POST", "/api/friends", leo, json!({ "username": "ana" })).await;
+    assert_eq!(reply, json!({ "accepted": true }));
+    assert_eq!((circle.people(ana, "friends").await, circle.ask(ana, "leo").await), (vec!["leo".into()], 409));
+    circle.home.server.must("DELETE", "/api/friends/2", leo, json!({})).await;
+    assert_eq!(circle.people(ana, "friends").await, Vec::<String>::new());
+    assert_eq!((circle.ask(bia, "ana").await, circle.status("PUT", "/api/friends/4", ana, json!({})).await), (200, 200));
+    assert_eq!(circle.people(bia, "friends").await, ["ana"]);
+    assert_eq!(circle.status("GET", "/api/people", "", json!({})).await, 401);
+}
+
+#[tokio::test]
+async fn a_direct_chat_is_unique_private_and_has_no_owner_powers() {
+    let circle = Circle::start().await;
+    let (owner, ana, leo) = (circle.home.owner.as_str(), circle.home.ana.as_str(), circle.leo.as_str());
+    for (people, status) in [(json!([4]), 403), (json!([2]), 400), (json!([]), 400), (json!(["3"]), 400), (json!([99]), 403)] {
+        assert_eq!(circle.open(ana, people.clone()).await.status, status, "{people}");
+    }
+    let first = circle.open(ana, json!([3])).await;
+    assert_eq!((first.status, circle.open(leo, json!([2])).await.body), (200, first.body));
+
+    let chat = circle.list(ana).await.remove(0);
+    let names: Vec<_> = chat["members"].as_array().unwrap().iter().map(|person| person["username"].as_str().unwrap()).collect();
+    assert_eq!((&chat["group"], &chat["name"], names), (&json!(false), &Value::Null, vec!["ana", "leo"]));
+    assert_eq!(circle.say(ana, &chat["channel_id"]).await, 201);
+    assert_eq!((&circle.list(leo).await[0]["unread"], &circle.list(ana).await[0]["unread"]), (&json!(true), &json!(false)));
+    let spaces = circle.home.server.must("GET", "/api/spaces", leo, json!({})).await;
+    assert_eq!((spaces["spaces"].as_array().unwrap().len(), &spaces["spaces"][0]["unread"]), (1, &json!(false)));
+
+    // Quem está fora não lê, não escreve, não busca nem baixa.
+    let (space, channel) = (&chat["id"], &chat["channel_id"]);
+    let sent = circle.home.server.attach(ana, channel).await;
+    assert_eq!(circle.say(owner, channel).await, 404);
+    for path in [format!("/api/channels/{channel}/messages"), format!("/api/spaces/{space}/search?q=oi"), format!("/api/files/{sent}")] {
+        assert_eq!(circle.status("GET", &path, owner, json!({})).await, 404, "{path}");
+    }
+    assert_eq!(circle.home.bodies(&format!("/api/spaces/{space}/search?q=oi"), leo).await.unwrap(), ["oi"]);
+
+    // Ter aberto a conversa não dá poder de dono de servidor.
+    for route in ["GET ", "DELETE ", "PATCH ", "POST /leave", "POST /transfer", "POST /invites", "POST /channels", "POST /roles"] {
+        let (method, path) = route.split_once(' ').unwrap();
+        let body = json!({ "name": "x", "kind": "text", "userId": 3 });
+        assert_eq!(circle.status(method, &format!("/api/spaces/{space}{path}"), ana, body).await, 404, "{route}");
+    }
+    let rule = json!({ "target": "user", "targetId": 3, "allow": 0, "deny": VIEW });
+    assert_eq!(circle.status("DELETE", &format!("/api/channels/{channel}"), ana, json!({})).await, 403);
+    assert_eq!(circle.status("PUT", &format!("/api/channels/{channel}/overrides"), ana, rule).await, 403);
+    // Nem para apagar a mensagem do outro, nem para mexer na conversa como se fosse grupo.
+    let messages = circle.home.server.must("GET", &format!("/api/channels/{channel}/messages"), leo, json!({})).await;
+    let message = &messages["messages"][0]["id"];
+    assert_eq!(circle.status("DELETE", &format!("/api/messages/{message}"), leo, json!({})).await, 403);
+    assert_eq!(circle.status("DELETE", &format!("/api/direct/{space}/members/2"), ana, json!({})).await, 404);
+}
+
+impl Server {
+    /// Escreve uma mensagem só com um arquivo e devolve o número dele.
+    async fn attach(&self, cookie: &str, channel: &Value) -> String {
+        let req = Call::post(format!("/api/channels/{channel}/files?name=a.txt")).header(header::COOKIE, cookie);
+        let reply = self.send(req.body(Payload::from("texto")).unwrap()).await;
+        let file = reply.body["file"]["id"].as_str().unwrap().to_owned();
+        self.must("POST", &format!("/api/channels/{channel}/messages"), cookie, json!({ "files": [file] })).await;
+        file
+    }
+}
+
+#[tokio::test]
+async fn a_block_closes_the_chat_for_both_and_keeps_the_history() {
+    let circle = Circle::start().await;
+    let (ana, leo) = (circle.home.ana.as_str(), circle.leo.as_str());
+    circle.befriend((ana, "ana"), (leo, "leo")).await;
+    let channel = circle.open(ana, json!([3])).await.body["channelId"].clone();
+    assert_eq!(circle.say(leo, &channel).await, 201);
+    let path = format!("/api/channels/{channel}/messages");
+    let message = circle.home.server.must("GET", &path, ana, json!({})).await["messages"][0]["id"].clone();
+
+    assert_eq!((circle.status("PUT", "/api/blocks/3", ana, json!({})).await, circle.status("PUT", "/api/blocks/2", ana, json!({})).await), (200, 404));
+    assert_eq!((circle.people(ana, "friends").await, circle.people(ana, "blocked").await), (vec![], vec!["leo".into()]));
+    // Quem foi bloqueado não fica sabendo.
+    assert_eq!((circle.people(leo, "blocked").await, circle.ask(leo, "ana").await, circle.ask(ana, "leo").await), (vec![], 404, 404));
+    assert_eq!((circle.say(leo, &channel).await, circle.say(ana, &channel).await), (403, 403));
+    let react = format!("/api/messages/{message}/reactions");
+    assert_eq!(circle.status("PUT", &react, ana, json!({ "emoji": "👍" })).await, 403);
+    assert_eq!(circle.status("PATCH", &format!("/api/messages/{message}"), leo, json!({ "body": "mudei" })).await, 403);
+    assert_eq!(circle.list(leo).await[0]["perms"], VIEW);
+    assert_eq!(circle.home.bodies(&path, ana).await.unwrap(), ["oi"]);
+
+    circle.home.server.must("DELETE", "/api/blocks/3", ana, json!({})).await;
+    assert_eq!(circle.say(leo, &channel).await, 201);
+}
+
+#[tokio::test]
+async fn a_group_takes_only_friends_and_outlives_its_owner() {
+    let circle = Circle::start().await;
+    let (owner, ana, leo, bia) = (circle.home.owner.as_str(), circle.home.ana.as_str(), circle.leo.as_str(), circle.bia.as_str());
+    circle.befriend((ana, "ana"), (leo, "leo")).await;
+    assert_eq!(circle.open(ana, json!([3, 4])).await.status, 403);
+    circle.befriend((ana, "ana"), (bia, "bia")).await;
+    assert_eq!(circle.open(ana, json!([3, 4, 5, 6, 7, 8, 9, 10, 11, 12])).await.status, 400);
+    let id = circle.open(ana, json!([3, 4])).await.body["id"].clone();
+    let group = circle.list(bia).await.remove(0);
+    assert_eq!((&group["name"], &group["group"], group["members"].as_array().unwrap().len()), (&json!("Viagem"), &json!(true), 3));
+
+    let member = |person: i64| format!("/api/direct/{id}/members/{person}");
+    let channel = &group["channel_id"];
+    assert_eq!(circle.status("PUT", &member(1), ana, json!({})).await, 403);
+    assert_eq!(circle.status("PUT", &member(1), owner, json!({})).await, 404);
+    circle.befriend((leo, "leo"), (owner, "dona")).await;
+    assert_eq!((circle.status("PUT", &member(1), leo, json!({})).await, circle.say(owner, channel).await), (200, 201));
+    assert_eq!(circle.status("PATCH", &format!("/api/direct/{id}"), bia, json!({ "name": "Praia" })).await, 200);
+
+    // Só o dono tira alguém. Bloqueio não fecha o grupo.
+    assert_eq!((circle.status("DELETE", &member(1), leo, json!({})).await, circle.status("DELETE", &member(1), ana, json!({})).await), (403, 200));
+    assert_eq!(circle.say(owner, channel).await, 404);
+    circle.home.server.must("PUT", "/api/blocks/4", leo, json!({})).await;
+    assert_eq!((circle.say(leo, channel).await, circle.say(bia, channel).await), (201, 201));
+
+    assert_eq!((circle.status("DELETE", &member(2), ana, json!({})).await, circle.say(ana, channel).await), (200, 404));
+    assert_eq!((&circle.list(bia).await[0]["owner_id"], &circle.list(bia).await[0]["name"]), (&json!(3), &json!("Praia")));
+    for (cookie, person) in [(leo, 3), (bia, 4)] {
+        circle.home.server.must("DELETE", &member(person), cookie, json!({})).await;
+    }
+    // Só resta o servidor da dona; as mensagens do grupo foram junto.
+    assert_eq!((circle.home.count("spaces").await, circle.home.count("messages").await), (1, 0));
+}
+
+#[tokio::test]
+async fn presence_starts_with_the_friendship_and_direct_messages_stay_between_the_two() {
+    let circle = Circle::start().await;
+    let (ana, bia) = (circle.home.ana.as_str(), circle.bia.as_str());
+    let address = circle.home.listen().await;
+    let mut hers = Live::open(&address, bia, None).await.unwrap();
+    let mut mine = Live::open(&address, ana, None).await.unwrap();
+    let mut other = Live::open(&address, &circle.leo, None).await.unwrap();
+    circle.ask(ana, "bia").await;
+    hers.until("people.changed", |_| true).await;
+    assert!(!hers.events.iter().any(|event| event["type"] == "presence" && event["userId"] == 2));
+    circle.home.server.must("PUT", "/api/friends/2", bia, json!({})).await;
+    hers.until("presence", |event| event["userId"] == 2 && event["online"] == true).await;
+    mine.until("presence", |event| event["userId"] == 4 && event["online"] == true).await;
+
+    let channel = circle.open(ana, json!([4])).await.body["channelId"].clone();
+    hers.until("direct.changed", |_| true).await;
+    circle.say(ana, &channel).await;
+    hers.message("oi").await;
+    circle.home.say(ana, "para todos").await;
+    other.message("para todos").await;
+    assert!(!other.events.iter().any(|event| event["message"]["body"] == "oi" || event["type"] == "direct.changed"));
+}

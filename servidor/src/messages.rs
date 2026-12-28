@@ -13,6 +13,7 @@ use crate::permissions::{Access, MANAGE_MESSAGES, SEND, VIEW};
 const PAGE: i64 = 50;
 const MAX_FILES: usize = 10;
 const MAX_EMOJI: usize = 20;
+const CLOSED: &str = "Esta conversa não recebe novas mensagens.";
 /// Os mesmos emojis que a janela oferece.
 const EMOJIS: &str = include_str!("../../emojis.txt");
 /// Traz a mensagem completa de uma vez, porque no Turso cada consulta é uma ida e volta.
@@ -110,7 +111,8 @@ pub async fn require_send(connection: &Connection, user: i64, id: i64) -> Result
     }
     require_voice(&access, user)?;
     if !access.can(user, id, if kind == "news" { MANAGE_MESSAGES } else { SEND }) {
-        return Err(fail(StatusCode::FORBIDDEN, "Você não pode escrever neste canal."));
+        let refusal = if access.direct { CLOSED } else { "Você não pode escrever neste canal." };
+        return Err(fail(StatusCode::FORBIDDEN, refusal));
     }
     Ok(access)
 }
@@ -278,10 +280,13 @@ pub async fn mark_read(connection: &Connection, user: i64, channel: i64, body: &
     Ok(())
 }
 
-/// Reagir e votar valem também em canal de avisos, mas não em silêncio.
+/// Reagir e votar valem também em canal de avisos, mas não em silêncio nem em conversa bloqueada.
 async fn require_interact(connection: &Connection, user: i64, id: i64) -> Result<Seen> {
     let seen = require_message(connection, user, id).await?;
     require_voice(&seen.access, user)?;
+    if seen.access.direct && !seen.access.can(user, seen.channel(), SEND) {
+        return Err(fail(StatusCode::FORBIDDEN, CLOSED));
+    }
     Ok(seen)
 }
 
@@ -329,7 +334,7 @@ pub async fn vote(connection: &Connection, user: i64, id: i64, body: &Row) -> Re
 /// Busca por começo de palavra, sem diferenciar acentos nem maiúsculas. Filtros: `from`, `channel` e `has=file`.
 /// Da mais nova para a mais antiga, só nos canais que a pessoa vê.
 pub async fn search(connection: &Connection, user: i64, space: i64, query: &HashMap<String, String>) -> Result<Json> {
-    let access = Access::of_space(connection, user, space).await?;
+    let access = Access::of_place(connection, user, space).await?;
     let typed: String = query.get("q").map_or("", String::as_str).chars().take(200).collect();
     // Entre aspas, nada do que a pessoa digitou vira comando da busca.
     let words: Vec<String> =

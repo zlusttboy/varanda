@@ -44,6 +44,13 @@ impl Hub {
         self.clients().1.retain(|_, client| !to.contains(&client.user) || client.events.try_send(text.clone()).is_ok());
     }
 
+    /// Pessoas que passaram a se ver agora ficam sabendo quem delas está conectado.
+    pub fn meet(&self, people: &[i64]) {
+        for user in self.online().into_iter().filter(|user| people.contains(user)) {
+            self.publish(people, presence(user, true));
+        }
+    }
+
     /// Devolve o número da conexão e se ela é a primeira da pessoa.
     fn join(&self, user: i64, session: String) -> (u64, bool, Receiver<Utf8Bytes>) {
         let (events, receiver) = channel(WAITING);
@@ -63,6 +70,10 @@ impl Hub {
     }
 }
 
+fn presence(user: i64, online: bool) -> Json {
+    json!({ "type": "presence", "userId": user, "online": online })
+}
+
 /// Fecha as conexões cuja sessão deixou de valer.
 pub async fn drop_ended(app: &App) -> Result<()> {
     let sessions = all(&*app.db.lease().await?, "SELECT token_hash FROM sessions WHERE expires_at > ?", args![now()]).await?;
@@ -71,16 +82,18 @@ pub async fn drop_ended(app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Pessoas que dividem servidor com `user`, incluindo ela mesma.
+/// Amigos e pessoas que dividem servidor ou conversa com `user`, incluindo ela mesma.
 async fn contacts(app: &App, user: i64) -> Result<Vec<i64>> {
-    let sql = "SELECT ?1 AS id UNION SELECT b.user_id FROM members a JOIN members b ON b.space_id = a.space_id WHERE a.user_id = ?1";
+    let sql = "SELECT ?1 AS id UNION SELECT b.user_id FROM members a JOIN members b ON b.space_id = a.space_id WHERE a.user_id = ?1
+       UNION SELECT high_id FROM friendships WHERE accepted = 1 AND low_id = ?1
+       UNION SELECT low_id FROM friendships WHERE accepted = 1 AND high_id = ?1";
     Ok(all(&*app.db.lease().await?, sql, args![user]).await?.iter().map(|row| int(row, "id")).collect())
 }
 
 async fn announce(app: &App, user: i64, online: bool) {
     // Sem o banco, ninguém é avisado agora; o app acerta a lista ao reconectar.
     if let Ok(people) = contacts(app, user).await {
-        app.hub.publish(&people, json!({ "type": "presence", "userId": user, "online": online }));
+        app.hub.publish(&people, presence(user, online));
     }
 }
 

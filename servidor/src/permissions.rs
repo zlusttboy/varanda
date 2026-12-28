@@ -20,6 +20,11 @@ pub const ADMIN: i64 = 2048;
 /// Inclui expulsar (64), banir (128) e silenciar (256).
 pub const ALL: i64 = 4095;
 pub const DEFAULT: i64 = VIEW | SEND | INVITE | CONNECT | SPEAK;
+/// Numa conversa direta todos podem o mesmo, e ninguém administra.
+pub const DIRECT: i64 = VIEW | SEND | CONNECT | SPEAK;
+/// Conversa a dois em que alguém bloqueou alguém. `s` é a linha de `spaces`.
+pub const BLOCKED: &str = "(s.pair_key IS NOT NULL AND EXISTS (SELECT 1 FROM blocks
+  WHERE user_id IN (SELECT user_id FROM members WHERE space_id = s.id) AND blocked_id IN (SELECT user_id FROM members WHERE space_id = s.id)))";
 
 struct Role {
     id: i64,
@@ -40,6 +45,10 @@ struct Override {
 pub struct Access {
     pub id: i64,
     pub owner: i64,
+    /// Conversa a dois ou em grupo, fora dos servidores.
+    pub direct: bool,
+    pub group: bool,
+    blocked: bool,
     /// Pessoa e até quando está em silêncio.
     members: HashMap<i64, i64>,
     roles: Vec<Role>,
@@ -50,13 +59,13 @@ pub struct Access {
 impl Access {
     async fn load(connection: &Connection, space: &str, id: i64) -> Result<Option<Access>> {
         let sql = format!(
-            "SELECT s.id, s.owner_id,
+            "SELECT s.id, s.owner_id, s.direct, s.direct AND s.pair_key IS NULL AS grouped, {BLOCKED} AS blocked,
                (SELECT json_group_array(json_array(user_id, COALESCE(muted_until, 0))) FROM members WHERE space_id = s.id) AS members,
                (SELECT json_group_array(json_array(id, perms, everyone, position)) FROM roles WHERE space_id = s.id) AS roles,
                (SELECT json_group_array(json_array(role_id, user_id)) FROM member_roles WHERE space_id = s.id) AS held,
                (SELECT json_group_array(json_array(o.channel_id, o.target = 'role', o.target_id, o.allow, o.deny))
                   FROM overrides o JOIN channels c ON c.id = o.channel_id WHERE c.space_id = s.id) AS overrides
-             FROM spaces s WHERE s.direct = 0 AND s.id = {space}"
+             FROM spaces s WHERE s.id = {space}"
         );
         let Some(row) = one(connection, &sql, args![id]).await? else { return Ok(None) };
         let list = |column: &str| row.get(column).and_then(Json::as_str).unwrap_or("[]");
@@ -67,6 +76,9 @@ impl Access {
         Ok(Some(Access {
             id: int(&row, "id"),
             owner: int(&row, "owner_id"),
+            direct: int(&row, "direct") == 1,
+            group: int(&row, "grouped") == 1,
+            blocked: int(&row, "blocked") == 1,
             members: members.into_iter().collect(),
             roles: roles.into_iter().map(|(id, perms, everyone, position)| Role { id, perms, everyone: everyone == 1, position }).collect(),
             held: held.into_iter().collect(),
@@ -81,8 +93,16 @@ impl Access {
     pub async fn of_space(connection: &Connection, user: i64, space: i64) -> Result<Access> {
         Access::load(connection, "?", space)
             .await?
-            .filter(|access| access.is_member(user))
+            .filter(|access| !access.direct && access.is_member(user))
             .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Servidor não encontrado."))
+    }
+
+    /// Servidor ou conversa direta.
+    pub async fn of_place(connection: &Connection, user: i64, space: i64) -> Result<Access> {
+        Access::load(connection, "?", space)
+            .await?
+            .filter(|access| access.is_member(user))
+            .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Conversa não encontrada."))
     }
 
     /// Servidor de um canal que a pessoa pode ver. Sem acesso, a resposta é igual à de canal inexistente.
@@ -113,6 +133,10 @@ impl Access {
     pub fn in_space(&self, user: i64) -> i64 {
         if !self.is_member(user) {
             return 0;
+        }
+        if self.direct {
+            // Com bloqueio de qualquer lado, sobra só o histórico.
+            return if self.blocked { VIEW } else { DIRECT };
         }
         if user == self.owner {
             return ALL;
