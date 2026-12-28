@@ -320,7 +320,7 @@ fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
 }
 
 /// Lista de escolha com uma primeira opção que vale para tudo.
-fn names_after<'a>(first: &str, rest: impl Iterator<Item = &'a str>) -> ModelRc<SharedString> {
+fn names_after<'a>(first: &'a str, rest: impl Iterator<Item = &'a str>) -> ModelRc<SharedString> {
     ModelRc::new(std::iter::once(first).chain(rest).map(SharedString::from).collect::<VecModel<_>>())
 }
 
