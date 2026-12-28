@@ -846,7 +846,7 @@ component History inherits ScrollView {
         }
     }
 
-    function center(top: length, tall: length) {
+    function bring(top: length, tall: length) {
         root.set-at-end(false);
         root.content-y = min(0px, max(root.visible-height - root.content-height, max(24px, (root.visible-height - tall) / 2) - top));
     }
@@ -905,7 +905,7 @@ component History inherits ScrollView {
         for item in root.messages: Message {
             message: item;
             side: root.side;
-            found => { root.center(self.y, self.height); }
+            found => { root.bring(self.y, self.height); }
         }
 
         if root.newer: HorizontalLayout {
