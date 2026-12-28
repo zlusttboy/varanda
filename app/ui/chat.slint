@@ -461,7 +461,7 @@ component Message inherits Rectangle {
             tools := HorizontalLayout {
                 padding: 1px;
 
-                Tool {
+                if !Home.direct || Home.may-send: Tool {
                     icon: @image-url("icones/reagir.svg");
                     label: "Reagir";
                     clicked => { root.choose-emoji(); }
@@ -601,7 +601,7 @@ component Composer inherits VerticalLayout {
     property <string> notice: Home.notice-side == root.side ? Home.notice : "";
     property <string> reply-name: root.side ? Home.thread-reply-name : Home.reply-name;
     property <[AttachItem]> files: root.side ? Home.thread-files : Home.files;
-    property <string> prompt: root.side ? "Escreva no tópico" : "Escreva em " + Home.channel-name;
+    property <string> prompt: root.side ? "Escreva no tópico" : (Home.direct ? "Escreva para " : "Escreva em ") + Home.channel-name;
     property <int> channel: Home.channel;
     property <int> thread: Home.thread;
     property <bool> covered: Home.covered;
@@ -904,7 +904,7 @@ component History inherits ScrollView {
         }
 
         if root.loaded && root.messages.length == 0: Notice {
-            title: "Nada escrito ainda em " + Home.channel-name;
+            title: Home.direct ? "Nada escrito ainda" : "Nada escrito ainda em " + Home.channel-name;
             text: Home.may-send ? "Escreva a primeira mensagem." : "";
         }
 
@@ -1070,7 +1070,23 @@ export component Chat inherits VerticalLayout {
         background: Theme.line;
     }
 
-    if Home.spaces.length == 0 && Home.space-ready == false && Home.loaded: Notice {
+    if Home.direct && !Home.space-ready && Home.loaded: Notice {
+        title: "Nenhuma conversa ainda";
+        text: "Escolha um amigo para começar, ou peça amizade a alguém.";
+
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 12px;
+
+            Button {
+                text: "Ver amigos";
+                enabled: !Home.covered;
+                clicked => { Home.open-panel(Panel.friends, 0); }
+            }
+        }
+    }
+
+    if !Home.direct && Home.spaces.length == 0 && Home.space-ready == false && Home.loaded: Notice {
         title: "Você ainda não está em nenhum servidor";
         text: "Crie o seu ou entre com o código que um amigo mandou.";
 

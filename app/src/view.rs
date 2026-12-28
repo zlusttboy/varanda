@@ -3,11 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, TimeZone};
-use serde_json::Value;
+use serde_json::{Value, json};
 use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::files::size_label;
-use crate::{ChannelItem, FileItem, MemberItem, MessageItem, OptionItem, ReactionItem, ResultItem, Tile};
+use crate::{ChannelItem, DirectItem, FileItem, MemberItem, MessageItem, OptionItem, PersonItem, ReactionItem, ResultItem, Tile};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -174,8 +174,91 @@ pub fn channels(detail: &Value) -> Vec<ChannelItem> {
     items
 }
 
+/// Outras pessoas da conversa.
+fn others(direct: &Value, me: i64) -> impl Iterator<Item = &Value> {
+    list(direct, "members").iter().filter(move |member| id(member) != me)
+}
+
+/// Nome do grupo ou, sem ele, de quem está na conversa.
+fn direct_name(direct: &Value, me: i64) -> String {
+    let names: Vec<_> = others(direct, me).map(|member| text(member, "display_name")).collect();
+    match (text(direct, "name"), names.is_empty()) {
+        ("", true) => "Grupo só com você".into(),
+        ("", false) => names.join(", "),
+        (name, _) => name.into(),
+    }
+}
+
+/// Conversa direta no formato de um servidor de um canal só, para usar a mesma tela.
+pub fn conversation(direct: &Value, me: i64) -> Value {
+    let name = direct_name(direct, me);
+    let owner = if direct["group"] == true { int(direct, "owner_id") } else { 0 };
+    let channel = json!({ "id": direct["channel_id"], "name": name, "kind": "text", "perms": direct["perms"], "unread": false });
+    json!({ "space": { "id": id(direct), "name": name, "owner_id": owner }, "direct": true, "channels": [channel], "members": direct["members"] })
+}
+
+pub fn directs(rows: &[Value], me: i64) -> Vec<DirectItem> {
+    let item = |row: &Value| DirectItem {
+        id: id(row) as i32,
+        name: direct_name(row, me).into(),
+        person: others(row, me).next().filter(|_| row["group"] != true).map_or(0, id) as i32,
+        unread: row["unread"] == true,
+    };
+    rows.iter().map(item).collect()
+}
+
+fn section<'a>(title: &str, tie: &str, people: impl Iterator<Item = &'a Value>, online: impl Fn(i64) -> bool) -> Vec<PersonItem> {
+    let mut items: Vec<_> = people
+        .map(|person| PersonItem {
+            id: id(person) as i32,
+            name: text(person, "display_name").into(),
+            detail: text(person, "username").into(),
+            tie: tie.into(),
+            online: online(id(person)),
+            heading: SharedString::default(),
+        })
+        .collect();
+    let count = items.len();
+    if let Some(first) = items.first_mut() {
+        first.heading = format!("{title} ({count})").into();
+    }
+    items
+}
+
+/// Quem é amigo, quem pediu para ser e quem está bloqueado.
+pub fn friends(people: &Value, online: &HashSet<i64>) -> Vec<PersonItem> {
+    let all = |title: &str, tie: &str| section(title, tie, list(people, tie).iter(), |_| true);
+    let friends = |title: &str, here: bool| {
+        let rows = list(people, "friends").iter().filter(move |person| online.contains(&id(person)) == here);
+        section(title, "friends", rows, move |_| here)
+    };
+    [
+        all("Pedidos recebidos", "incoming"),
+        friends("Na varanda", true),
+        friends("Fora agora", false),
+        all("Pedidos enviados", "outgoing"),
+        all("Bloqueados", "blocked"),
+    ]
+    .concat()
+}
+
+/// Participantes do grupo. Só o dono pode tirar alguém.
+pub fn group(direct: &Value, me: i64, online: &HashSet<i64>) -> Vec<PersonItem> {
+    let owner = int(direct, "owner_id") as i32;
+    let mut items = section("Participantes", "", list(direct, "members").iter(), |person| online.contains(&person));
+    for item in &mut items {
+        if item.id == owner {
+            item.detail = "Dono do grupo".into();
+        } else if me as i32 == owner {
+            item.tie = "member".into();
+        }
+    }
+    items
+}
+
 pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
     let owner = int(&detail["space"], "owner_id");
+    let title_of_owner = if detail["direct"] == true { "Dono do grupo" } else { "Dono do servidor" };
     let mut items = Vec::new();
     for (here, title) in [(true, "Na varanda"), (false, "Fora agora")] {
         let group: Vec<_> = list(detail, "members").iter().filter(|member| online.contains(&id(member)) == here).collect();
@@ -184,7 +267,7 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
             items.push(MemberItem {
                 id: id(member) as i32,
                 name: text(member, "display_name").into(),
-                detail: if id(member) == owner { "Dono do servidor" } else { text(member, "username") }.into(),
+                detail: if id(member) == owner { title_of_owner } else { text(member, "username") }.into(),
                 color: shade.unwrap_or_default(),
                 colored: shade.is_some(),
                 online: here,

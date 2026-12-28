@@ -173,6 +173,15 @@ fn channel(home: &Home, name: &str) -> Option<crate::ChannelItem> {
     home.get_channels().iter().find(|item| item.name == name)
 }
 
+/// Como cada pessoa aparece no painel aberto.
+fn ties(home: &Home) -> Vec<(String, String)> {
+    home.get_persons().iter().map(|person| (person.name.into(), person.tie.into())).collect()
+}
+
+fn tie(name: &str, tie: &str) -> (String, String) {
+    (name.into(), tie.into())
+}
+
 /// Um teste só: a janela pertence à linha de execução que a criou.
 #[test]
 fn two_friends_use_the_app_from_sign_up_to_roles() {
@@ -472,8 +481,112 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let seen = ana.ask(Method::GET, "/api/spaces/1", Value::Null);
     assert!(!seen["channels"].as_array().unwrap().iter().any(|channel| channel["name"] == "cartas"));
 
-    // Outra pessoa apaga o canal: o painel dele fecha sozinho.
     screen.home().invoke_close_panel();
+
+    // Amigos: pedir pelo usuário, com erro perto do campo, e aceitar quem pediu.
+    screen.home().invoke_open_direct(0);
+    screen.until("abrir as conversas", |home| home.get_direct() && home.get_loaded() && !home.get_space_ready());
+    screen.photo("sem-conversas", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Friends, 0);
+    screen.turn();
+    screen.write("ninguem");
+    screen.press(Key::Return);
+    screen.until("recusar quem não existe", |home| home.get_error() != "");
+    screen.photo("amigos-erro", 1100, 720);
+    screen.home().set_friend_name("Ana".into());
+    screen.press(Key::Return);
+    screen.until("mostrar o pedido enviado", |home| ties(home) == [tie("Ana Clara", "outgoing")]);
+    assert_eq!((screen.home().get_friend_name(), screen.home().get_told()), ("".into(), "Pedido enviado para ana.".into()));
+    ana.ask(Method::PUT, "/api/friends/1", Value::Null);
+    screen.until("virar amiga", |home| ties(home) == [tie("Ana Clara", "friends")]);
+    let invite = ana.ask(Method::POST, "/api/spaces/1/invites", json!({}));
+    let leo = Friend(Api::new(&server.1).unwrap(), &tasks);
+    leo.ask(Method::POST, "/api/register", json!({ "username": "leo", "displayName": "Leo", "password": "senha longa", "invite": invite["code"] }));
+    leo.ask(Method::POST, "/api/friends", json!({ "username": "dona" }));
+    screen.until("receber o pedido", |home| home.get_requests() == 1 && ties(home).len() == 2);
+    screen.photo("amigos", 1100, 720);
+    screen.photo("amigos-estreita", 720, 660);
+    app.global::<Theme>().set_light(true);
+    screen.photo("amigos-clara", 1100, 720);
+    app.global::<Theme>().set_light(false);
+    screen.home().invoke_with_person("accept".into(), 3);
+    screen.until("aceitar", |home| home.get_requests() == 0 && ties(home).iter().all(|(_, tie)| tie == "friends"));
+
+    // Conversa a dois: usa a mesma tela dos canais, e a novidade aparece de dentro de um servidor.
+    screen.home().invoke_with_person("talk".into(), 2);
+    screen.until("abrir a conversa a dois", |home| home.get_panel() == Panel::None && home.get_channel_name() == "Ana Clara" && home.get_loaded());
+    let (chat, private) = (screen.home().get_space(), screen.home().get_channel());
+    screen.photo("conversa-direta-vazia", 1100, 720);
+    screen.write("Guardei um lugar para você no sábado");
+    screen.press(Key::Return);
+    screen.until("escrever para ela", |home| last(home).is_some());
+    ana.say(private, "Oba, levo a sobremesa!");
+    screen.until("receber a resposta", |home| last_message(home) == "Oba, levo a sobremesa!");
+    screen.photo("conversa-direta", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Search, 0);
+    screen.home().invoke_search("sobremesa".into(), 0, 0, false);
+    screen.until("buscar na conversa a dois", |home| home.get_results().row_count() == 1);
+    screen.photo("busca-direta", 1100, 720);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_open_space(1);
+    screen.until("voltar ao servidor", |home| !home.get_direct() && home.get_space_ready() && home.get_loaded());
+    assert!(!screen.home().get_elsewhere());
+    ana.say(private, "Pudim ou torta?");
+    screen.until("avisar da conversa a dois", |home| home.get_direct_unread() && home.get_elsewhere());
+    screen.click(128.0, 30.0);
+    screen.photo("lista-com-conversas", 1100, 720);
+    screen.click(128.0, 30.0);
+
+    // Grupo só com amigos.
+    screen.home().invoke_open_panel(Panel::NewGroup, 0);
+    screen.turn();
+    screen.write("Viagem");
+    screen.home().invoke_toggle_pick(0);
+    assert!(!screen.home().get_may_group());
+    screen.home().invoke_toggle_pick(1);
+    assert!(screen.home().get_may_group());
+    screen.photo("criar-grupo", 1100, 720);
+    screen.home().invoke_create_group("Viagem".into());
+    screen.until("abrir o grupo", |home| home.get_direct() && home.get_channel_name() == "Viagem" && home.get_loaded());
+    let group = screen.home().get_space();
+    leo.say(screen.home().get_channel(), "Quem dirige?");
+    screen.until("conversar no grupo", |home| last_message(home) == "Quem dirige?");
+    screen.photo("grupo", 1100, 720);
+    screen.photo("grupo-estreita", 720, 660);
+    screen.home().invoke_open_panel(Panel::Group, group);
+    screen.photo("grupo-ajustes", 1100, 720);
+    screen.home().invoke_ask("kick".into(), 3);
+    screen.home().invoke_confirm();
+    screen.until("tirar do grupo", |home| home.get_panel() == Panel::Group && ties(home).len() == 2 && home.get_outside().row_count() == 2);
+    screen.home().invoke_add_to_group(1);
+    screen.until("adicionar de volta", |home| ties(home).len() == 3 && home.get_outside().row_count() == 1);
+    screen.home().invoke_save("Praia".into(), 0);
+    screen.until("mudar o nome do grupo", |home| home.get_channel_name() == "Praia" && home.get_panel() == Panel::None);
+
+    // Bloqueio: volta para o painel da pessoa e fecha a conversa a dois, sem apagar nada.
+    screen.home().invoke_open_panel(Panel::Person, 2);
+    screen.photo("pessoa", 1100, 720);
+    screen.home().invoke_ask("block".into(), 2);
+    screen.photo("bloquear", 1100, 720);
+    screen.home().invoke_confirm();
+    screen.until("bloquear", |home| home.get_panel() == Panel::Person && home.get_target_tie() == "blocked");
+    screen.photo("pessoa-bloqueada", 1100, 720);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_open_direct(chat);
+    screen.until("abrir a conversa bloqueada", |home| last_message(home) == "Pudim ou torta?" && !home.get_may_send());
+    screen.photo("conversa-bloqueada", 1100, 720);
+    screen.home().invoke_with_person("unblock".into(), 2);
+    screen.until("desbloquear", |home| home.get_may_send());
+
+    // Sair do grupo: ele some da lista.
+    screen.home().invoke_open_panel(Panel::Group, group);
+    screen.home().invoke_ask("leave-group".into(), group);
+    screen.home().invoke_confirm();
+    screen.until("sair do grupo", |home| home.get_directs().row_count() == 1 && home.get_panel() == Panel::None);
+    screen.home().invoke_open_space(1);
+    screen.until("voltar ao servidor", |home| home.get_space_ready() && !home.get_direct() && home.get_loaded());
+
+    // Outra pessoa apaga o canal: o painel dele fecha sozinho.
     screen.home().invoke_open_panel(Panel::Space, 0);
     screen.photo("servidor-ajustes", 1100, 720);
     screen.home().invoke_ask("transfer".into(), 1);

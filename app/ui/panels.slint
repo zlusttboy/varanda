@@ -1,12 +1,22 @@
 import { ScrollView } from "std-widgets.slint";
-import { Home, Panel, ResultItem } from "home.slint";
+import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Button, Check, Choice, Field, IconButton, RowButton } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, IconButton, RowButton } from "widgets.slint";
+
+component Problem inherits Text {
+    text: Home.error;
+    color: Theme.error;
+    font-size: 16px;
+    wrap: word-wrap;
+    accessible-live-region: assertive;
+}
 
 /// Painel no centro, sobre a tela escurecida.
 component Frame inherits Rectangle {
     in property <string> title;
     in property <length> wide: 440px;
+    /// O painel mostra o erro perto do campo, porque a lista dele pode ser longa.
+    in property <bool> own-error;
 
     background: #00000099;
 
@@ -70,13 +80,7 @@ component Frame inherits Rectangle {
 
                     @children
 
-                    if Home.error != "": Text {
-                        text: Home.error;
-                        color: Theme.error;
-                        font-size: 16px;
-                        wrap: word-wrap;
-                        accessible-live-region: assertive;
-                    }
+                    if Home.error != "" && !root.own-error: Problem { }
                 }
             }
         }
@@ -733,7 +737,7 @@ component Search inherits Frame {
             picked(index) => { root.person = index; }
         }
 
-        Choice {
+        if !Home.direct: Choice {
             horizontal-stretch: 1;
             label: "No canal";
             options: Home.search-channels;
@@ -776,6 +780,328 @@ component Search inherits Frame {
             text: "Ver mais resultados";
             enabled: !Home.busy;
             clicked => { Home.more-results(); }
+        }
+    }
+}
+
+component PersonButton inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> plain: true;
+    callback clicked();
+
+    alignment: center;
+
+    Button {
+        plain: root.plain;
+        text: root.text;
+        enabled: !Home.busy;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PersonRow inherits VerticalLayout {
+    in property <PersonItem> person;
+
+    if root.person.heading != "": HorizontalLayout {
+        padding-left: 8px;
+
+        Text {
+            height: 36px;
+            text: root.person.heading;
+            color: Theme.soft;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        RowButton {
+            inside: true;
+            horizontal-stretch: 1;
+            height: 52px;
+            enabled: Home.covered && root.person.id != Home.me;
+            label: root.person.name + ", " + root.person.detail;
+            clicked => { Home.open-panel(Panel.person, root.person.id); }
+
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 10px;
+
+                Avatar {
+                    opacity: root.person.online ? 1 : 0.5;
+                    person: root.person.id;
+                    name: root.person.name;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.person.name;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 500;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+
+                    Text {
+                        text: root.person.detail;
+                        color: Theme.soft;
+                        font-size: 14px;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+
+        if root.person.tie == "incoming": PersonButton {
+            text: "Recusar";
+            clicked => { Home.with-person("drop", root.person.id); }
+        }
+
+        if root.person.tie == "incoming": PersonButton {
+            plain: false;
+            text: "Aceitar";
+            clicked => { Home.with-person("accept", root.person.id); }
+        }
+
+        if root.person.tie == "outgoing": PersonButton {
+            text: "Cancelar pedido";
+            clicked => { Home.with-person("drop", root.person.id); }
+        }
+
+        if root.person.tie == "blocked": PersonButton {
+            text: "Desbloquear";
+            clicked => { Home.with-person("unblock", root.person.id); }
+        }
+
+        if root.person.tie == "friends": PersonButton {
+            text: "Conversar";
+            clicked => { Home.with-person("talk", root.person.id); }
+        }
+
+        if root.person.tie == "member": PersonButton {
+            text: "Tirar";
+            clicked => { Home.ask("kick", root.person.id); }
+        }
+    }
+}
+
+component Friends inherits Frame {
+    title: "Amigos";
+    wide: 560px;
+    own-error: true;
+    init => { username.focus(); }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        username := Field {
+            horizontal-stretch: 1;
+            label: "Usuário da pessoa";
+            text <=> Home.friend-name;
+            accepted => { Home.ask-friend(self.text); }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+
+            Button {
+                text: "Pedir amizade";
+                enabled: !Home.busy;
+                clicked => { Home.ask-friend(username.text); }
+            }
+        }
+    }
+
+    if Home.error != "": Problem { }
+
+    if Home.persons.length == 0: Text {
+        text: "Peça amizade pelo usuário, que é o nome que a pessoa digita para entrar.";
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    if Home.persons.length > 0: VerticalLayout {
+        for item in Home.persons: PersonRow {
+            person: item;
+        }
+    }
+}
+
+component Person inherits Frame {
+    property <bool> blocked: Home.target-tie == "blocked";
+
+    title: Home.target-name;
+    wide: 520px;
+    init => { main.focus(); }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Avatar {
+            person: Home.target;
+            name: Home.target-name;
+        }
+
+        Text {
+            text: root.blocked ? Home.target-detail + ". Você bloqueou esta pessoa, e nenhum dos dois consegue escrever na conversa." : Home.target-detail;
+            color: Theme.soft;
+            font-size: 16px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+
+    Actions {
+        if !root.blocked: Button {
+            danger: true;
+            text: "Bloquear";
+            enabled: !Home.busy;
+            clicked => { Home.ask("block", Home.target); }
+        }
+
+        if !root.blocked: Button {
+            plain: true;
+            text: Home.target-tie == "friends" ? "Desfazer amizade" : Home.target-tie == "incoming" ? "Aceitar amizade"
+                : Home.target-tie == "outgoing" ? "Cancelar pedido" : "Pedir amizade";
+            enabled: !Home.busy;
+            clicked => {
+                if (Home.target-tie == "friends") {
+                    Home.ask("unfriend", Home.target);
+                } else {
+                    Home.with-person(Home.target-tie == "incoming" ? "accept" : Home.target-tie == "outgoing" ? "drop" : "befriend", Home.target);
+                }
+            }
+        }
+
+        main := Button {
+            text: root.blocked ? "Desbloquear" : "Conversar";
+            enabled: !Home.busy;
+            clicked => { Home.with-person(root.blocked ? "unblock" : "talk", Home.target); }
+        }
+    }
+}
+
+component NewGroup inherits Frame {
+    title: "Criar grupo";
+    init => { name.focus(); }
+
+    name := Field {
+        label: "Nome do grupo";
+        hint: "Sem nome, aparecem os participantes.";
+    }
+
+    VerticalLayout {
+        Heading {
+            text: "Amigos";
+        }
+
+        if Home.picks.length < 2: Text {
+            text: "Um grupo precisa de pelo menos dois amigos seus.";
+            color: Theme.soft;
+            font-size: 16px;
+            wrap: word-wrap;
+        }
+
+        for friend[index] in Home.picks: Check {
+            text: friend.label;
+            checked: friend.on;
+            enabled: !Home.busy;
+            toggled => { Home.toggle-pick(index); }
+        }
+    }
+
+    Actions {
+        Button {
+            text: "Criar grupo";
+            enabled: !Home.busy && Home.may-group;
+            clicked => { Home.create-group(name.text); }
+        }
+    }
+}
+
+component EditGroup inherits Frame {
+    property <int> guest;
+
+    title: "Configurar grupo";
+    wide: 560px;
+    init => {
+        name.text = Home.target-name;
+        name.select();
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        name := Field {
+            horizontal-stretch: 1;
+            label: "Nome do grupo";
+            accepted => { Home.save(self.text, 0); }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+
+            Button {
+                text: "Salvar nome";
+                enabled: !Home.busy;
+                clicked => { Home.save(name.text, 0); }
+            }
+        }
+    }
+
+    if Home.outside.length > 1: HorizontalLayout {
+        spacing: 12px;
+
+        Choice {
+            horizontal-stretch: 1;
+            label: "Adicionar amigo";
+            options: Home.outside;
+            index: root.guest;
+            picked(index) => { root.guest = index; }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+
+            Button {
+                plain: true;
+                text: "Adicionar";
+                enabled: !Home.busy && root.guest > 0;
+                clicked => {
+                    Home.add-to-group(root.guest);
+                    root.guest = 0;
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        for item in Home.persons: PersonRow {
+            person: item;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Button {
+            danger: true;
+            text: "Sair do grupo";
+            enabled: !Home.busy;
+            clicked => { Home.ask("leave-group", Home.target); }
         }
     }
 }
@@ -899,4 +1225,8 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.poll: NewPoll { }
     if Home.panel == Panel.search: Search { }
     if Home.panel == Panel.picture: Picture { }
+    if Home.panel == Panel.friends: Friends { }
+    if Home.panel == Panel.person: Person { }
+    if Home.panel == Panel.new-group: NewGroup { }
+    if Home.panel == Panel.group: EditGroup { }
 }

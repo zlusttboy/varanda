@@ -21,11 +21,15 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use crate::api::{Api, Signal, query};
 use crate::files::{self, Attachment, MAX_FILES};
 use crate::view::{self, ADMIN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
-use crate::{AppWindow, AttachItem, ChannelItem, CheckItem, Home, MemberItem, MessageItem, Panel, ResultItem, RuleItem, SpaceItem};
+use crate::{
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SpaceItem,
+};
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
 const MAX_OPTIONS: usize = 10;
+/// Grupos da lista de amigos, como vêm do servidor.
+const TIES: [&str; 4] = ["friends", "incoming", "outgoing", "blocked"];
 const INTERRUPTED: &str = "O pedido foi interrompido. Tente de novo.";
 /// O mesmo arquivo do servidor, que só aceita estas reações.
 const EMOJIS: &str = include_str!("../../emojis.txt");
@@ -108,6 +112,17 @@ struct State {
     me: i64,
     spaces: Vec<Value>,
     spaces_loaded: bool,
+    /// Conversas diretas, da mais recente para a mais antiga.
+    directs: Vec<Value>,
+    /// Amigos, pedidos e bloqueados.
+    people: Value,
+    circle_loaded: bool,
+    /// Só a resposta do último pedido vale.
+    circle_asked: u64,
+    /// Está nas conversas diretas; `space` é a conversa aberta.
+    direct: bool,
+    /// Amigos marcados para o grupo novo.
+    picked: HashSet<i64>,
     space: i64,
     /// Servidor aberto, como o servidor mandou; nulo enquanto não chega.
     detail: Value,
@@ -141,7 +156,7 @@ struct State {
     drafts: HashMap<(i64, i64), Draft>,
     editing: i64,
     editing_side: bool,
-    /// Canal ou categoria do painel aberto.
+    /// Canal, categoria, pessoa ou grupo do painel aberto.
     target: i64,
     role: i64,
     /// Permissões e cor ainda não salvas do cargo escolhido.
@@ -156,6 +171,17 @@ struct State {
 }
 
 impl State {
+    /// Troca de servidor ou de conversa direta. O que ainda vinha do anterior não vale mais.
+    fn settle_in(&mut self, direct: bool, space: i64) {
+        self.direct = direct;
+        self.space = space;
+        self.detail = Value::Null;
+        self.detail_asked += 1;
+        self.channel = 0;
+        self.main = Talk::default();
+        self.typing.clear();
+    }
+
     fn talk(&self, side: bool) -> &Talk {
         if side { &self.aside } else { &self.main }
     }
@@ -207,6 +233,9 @@ impl State {
     }
 
     fn silence(&self) -> String {
+        if self.direct {
+            return "Esta conversa não recebe novas mensagens.".into();
+        }
         let until = find(list(&self.detail, "members"), self.me).map_or(0, |member| int(member, "muted_until"));
         if until <= Local::now().timestamp_millis() || self.owner() {
             return String::new();
@@ -235,8 +264,35 @@ impl State {
         }
     }
 
-    /// Marca ou desmarca a novidade no canal. Devolve se ele é deste servidor.
+    fn person(&self, wanted: i64) -> Option<&Value> {
+        let circle = TIES.iter().flat_map(|tie| list(&self.people, tie));
+        let talking = self.directs.iter().flat_map(|direct| list(direct, "members"));
+        list(&self.detail, "members").iter().chain(circle).chain(talking).find(|person| id(person) == wanted)
+    }
+
+    fn tie(&self, person: i64) -> &'static str {
+        TIES.into_iter().find(|tie| find(list(&self.people, tie), person).is_some()).unwrap_or_default()
+    }
+
+    /// Amigos que ainda não estão no grupo do painel.
+    fn outside(&self) -> impl Iterator<Item = &Value> {
+        let members = find(&self.directs, self.target).map_or(&[] as &[Value], |group| list(group, "members"));
+        list(&self.people, "friends").iter().filter(|friend| find(members, id(friend)).is_none())
+    }
+
+    /// A conversa direta que recebeu mensagem vai para o começo da lista.
+    fn raise(&mut self, channel: i64) {
+        if let Some(at) = self.directs.iter().position(|direct| int(direct, "channel_id") == channel) {
+            self.directs[..=at].rotate_right(1);
+        }
+    }
+
+    /// Marca ou desmarca a novidade no canal. Devolve se ele é deste servidor ou de uma conversa direta.
     fn set_unread(&mut self, channel: i64, unread: bool) -> bool {
+        if let Some(direct) = self.directs.iter_mut().find(|direct| int(direct, "channel_id") == channel) {
+            direct["unread"] = unread.into();
+            return true;
+        }
         let rows = self.detail.get_mut("channels").and_then(Value::as_array_mut);
         let row = rows.and_then(|rows| rows.iter_mut().find(|row| id(row) == channel));
         row.map(|row| row["unread"] = unread.into()).is_some()
@@ -293,6 +349,9 @@ impl State {
 struct Lists {
     spaces: Rc<VecModel<SpaceItem>>,
     channels: Rc<VecModel<ChannelItem>>,
+    directs: Rc<VecModel<DirectItem>>,
+    persons: Rc<VecModel<PersonItem>>,
+    picks: Rc<VecModel<CheckItem>>,
     members: Rc<VecModel<MemberItem>>,
     messages: Rc<VecModel<MessageItem>>,
     aside: Rc<VecModel<MessageItem>>,
@@ -358,6 +417,9 @@ impl Varanda {
         home.set_spaces(self.lists.spaces.clone().into());
         home.set_channels(self.lists.channels.clone().into());
         home.set_members(self.lists.members.clone().into());
+        home.set_directs(self.lists.directs.clone().into());
+        home.set_persons(self.lists.persons.clone().into());
+        home.set_picks(self.lists.picks.clone().into());
         home.set_messages(self.lists.messages.clone().into());
         home.set_thread_messages(self.lists.aside.clone().into());
         home.set_files(self.lists.files.clone().into());
@@ -392,9 +454,10 @@ impl Varanda {
         });
         on!(app.on_leave, |this| this.leave());
         on!(home.on_open_space, |this, space| this.open_space(space.into()));
+        on!(home.on_open_direct, |this, direct| this.open_direct(direct.into()));
         on!(home.on_open_channel, |this, channel| this.open_channel(channel.into()));
         on!(home.on_open_panel, |this, panel, target| this.open_panel(panel, target.into()));
-        on!(home.on_close_panel, |this| this.close_panel());
+        on!(home.on_close_panel, |this| this.step_back());
         on!(home.on_older, |this, side| this.turn_page(side, false));
         on!(home.on_newer_ones, |this, side| this.turn_page(side, true));
         on!(home.on_latest, |this, side| this.load(side));
@@ -468,6 +531,29 @@ impl Varanda {
                 this.close_panel();
                 this.open_space(int(&reply, "spaceId"));
             })
+        });
+        on!(home.on_ask_friend, |this, username| this.ask_friend(&username));
+        on!(home.on_with_person, |this, what, person| this.with_person(&what, person.into()));
+        on!(home.on_toggle_pick, |this, index| {
+            let mut state = this.state.borrow_mut();
+            let friend = list(&state.people, "friends").get(index as usize).map_or(0, id);
+            if !state.picked.remove(&friend) {
+                state.picked.insert(friend);
+            }
+            drop(state);
+            this.paint();
+        });
+        on!(home.on_create_group, |this, name| {
+            let picked: Vec<i64> = this.state.borrow().picked.iter().copied().collect();
+            this.talk_to(json!({ "userIds": picked, "name": name.as_str() }));
+        });
+        on!(home.on_add_to_group, |this, index| {
+            let path = {
+                let state = this.state.borrow();
+                let Some(friend) = (index as usize).checked_sub(1).and_then(|index| state.outside().nth(index)) else { return };
+                format!("/api/direct/{}/members/{}", state.target, id(friend))
+            };
+            this.act(Method::PUT, path, Value::Null, |_, _| {});
         });
         on!(home.on_create_invite, |this, lasts, uses| {
             let pick = |options: [i64; 4], index: i32| options.get(index as usize).copied().filter(|value| *value > 0);
@@ -669,9 +755,15 @@ impl Varanda {
                 }
                 return;
             }
+            "people.changed" | "direct.changed" => {
+                drop(state);
+                self.refresh_circle();
+                return;
+            }
             "message.created" => {
                 let message = event["message"].clone();
                 let (channel, author) = (int(&message, "channel_id"), int(&message, "author_id"));
+                state.raise(channel);
                 if here(&state, channel) {
                     state.typing.remove(&author);
                     state.upsert(&message);
@@ -719,6 +811,7 @@ impl Varanda {
 
     fn reload(&self) {
         self.refresh_spaces();
+        self.refresh_circle();
         self.refresh_space();
         let (channel, thread) = self.state.borrow().key(true);
         if channel != 0 {
@@ -739,7 +832,7 @@ impl Varanda {
             }
             state.spaces = list(&reply, "spaces").to_vec();
             state.spaces_loaded = true;
-            let lost = find(&state.spaces, state.space).is_none();
+            let lost = !state.direct && find(&state.spaces, state.space).is_none();
             let next = state.spaces.first().map_or(0, id);
             drop(state);
             if lost {
@@ -758,16 +851,77 @@ impl Varanda {
             if state.space == space && !state.detail.is_null() {
                 return;
             }
-            state.space = space;
-            state.detail = Value::Null;
-            state.channel = 0;
-            state.main = Talk::default();
-            state.typing.clear();
+            state.settle_in(false, space);
         }
         self.show_text(false, "");
         self.paint();
         self.refresh_space();
         self.refresh_spaces_once(space);
+    }
+
+    /// 0 abre a conversa mais recente, se houver alguma.
+    fn open_direct(&self, direct: i64) {
+        let direct = if direct == 0 { self.state.borrow().directs.first().map_or(0, id) } else { direct };
+        self.close_thread();
+        self.keep_draft(false);
+        {
+            let mut state = self.state.borrow_mut();
+            if state.direct && state.space == direct && !state.detail.is_null() {
+                return;
+            }
+            state.settle_in(true, direct);
+        }
+        self.show_text(false, "");
+        self.show_direct();
+        self.paint();
+        // Uma conversa recém-criada ainda não está na lista.
+        if direct != 0 && self.state.borrow().detail.is_null() {
+            self.refresh_circle();
+        }
+    }
+
+    /// Mostra a conversa escolhida como ela está na lista. Devolve se ela está lá.
+    fn show_direct(&self) -> bool {
+        let channel = {
+            let mut state = self.state.borrow_mut();
+            let Some(direct) = find(&state.directs, state.space) else { return false };
+            let (detail, channel) = (view::conversation(direct, state.me), int(direct, "channel_id"));
+            state.detail = detail;
+            channel
+        };
+        self.open_channel(channel);
+        true
+    }
+
+    /// Amigos, pedidos e conversas diretas.
+    fn refresh_circle(&self) {
+        let asked = {
+            let mut state = self.state.borrow_mut();
+            state.circle_asked += 1;
+            state.circle_asked
+        };
+        let this = self.clone();
+        self.spawn(async move {
+            let people = this.call(Method::GET, "/api/people".into(), Value::Null).await;
+            let directs = this.call(Method::GET, "/api/direct".into(), Value::Null).await;
+            let (Ok(people), Ok(directs)) = (people, directs) else { return };
+            let direct = {
+                let mut state = this.state.borrow_mut();
+                if state.me == 0 || state.circle_asked != asked {
+                    return;
+                }
+                state.people = people;
+                state.directs = list(&directs, "direct").to_vec();
+                state.circle_loaded = true;
+                state.direct
+            };
+            if direct && !this.show_direct() {
+                this.open_direct(0);
+            }
+            this.close_orphan_panel();
+            this.paint();
+            this.read_if_at_end();
+        });
     }
 
     /// Um servidor recém-criado ainda não está na lista.
@@ -781,7 +935,7 @@ impl Varanda {
         let (space, asked) = {
             let mut state = self.state.borrow_mut();
             state.detail_asked += 1;
-            (state.space, state.detail_asked)
+            (if state.direct { 0 } else { state.space }, state.detail_asked)
         };
         if space == 0 {
             return;
@@ -1529,6 +1683,7 @@ impl Varanda {
             state.rule_target = list(&state.detail, "roles").len().saturating_sub(1);
             state.role = list(&state.detail, "roles").first().map_or(0, id);
             state.role_draft = None;
+            state.picked.clear();
             state.poll = vec![String::new(); 2];
             state.results.clear();
             state.results_more = false;
@@ -1538,6 +1693,7 @@ impl Varanda {
         self.home(|home| {
             home.set_error(Default::default());
             home.set_invite_code(Default::default());
+            home.set_friend_name(Default::default());
             home.set_search_note(Default::default());
             home.set_results_more(false);
             // As listas do painel precisam estar prontas antes de ele aparecer.
@@ -1558,6 +1714,52 @@ impl Varanda {
         self.state.borrow_mut().shown = Default::default();
     }
 
+    /// Fecha o painel. A confirmação sobre uma pessoa volta para o painel de onde veio.
+    fn step_back(&self) {
+        let mut open = Panel::None;
+        self.home(|home| open = home.get_panel());
+        let (what, target) = {
+            let state = self.state.borrow();
+            (state.ask.0.clone(), state.target)
+        };
+        match (open, what.as_str()) {
+            (Panel::Confirm, "unfriend" | "block") => self.open_panel(Panel::Person, target),
+            (Panel::Confirm, "kick") => self.open_panel(Panel::Group, target),
+            _ => self.close_panel(),
+        }
+    }
+
+    fn ask_friend(&self, username: &str) {
+        let name = username.trim().to_lowercase();
+        self.act(Method::POST, "/api/friends".into(), json!({ "username": username }), move |this, reply| {
+            this.home(|home| home.set_friend_name(Default::default()));
+            let accepted = reply["accepted"] == true;
+            this.tell(&if accepted { format!("Você e {name} agora são amigos.") } else { format!("Pedido enviado para {name}.") });
+        });
+    }
+
+    fn with_person(&self, what: &str, person: i64) {
+        let (method, path) = match what {
+            "talk" => return self.talk_to(json!({ "userIds": [person] })),
+            "befriend" => {
+                let username = self.state.borrow().person(person).map(|person| text(person, "username").to_owned());
+                return self.ask_friend(&username.unwrap_or_default());
+            }
+            "accept" => (Method::PUT, format!("/api/friends/{person}")),
+            "unblock" => (Method::DELETE, format!("/api/blocks/{person}")),
+            _ => (Method::DELETE, format!("/api/friends/{person}")),
+        };
+        self.act(method, path, Value::Null, |_, _| {});
+    }
+
+    /// Abre a conversa a dois, ou cria o grupo.
+    fn talk_to(&self, body: Value) {
+        self.act(Method::POST, "/api/direct".into(), body, |this, reply| {
+            this.close_panel();
+            this.open_direct(id(&reply));
+        });
+    }
+
     /// Outra pessoa apagou o que o painel mostrava.
     fn close_orphan_panel(&self) {
         let mut open = Panel::None;
@@ -1566,6 +1768,8 @@ impl Varanda {
         let orphan = match open {
             Panel::Channel => state.channel_row(state.target).is_none(),
             Panel::Category => find(list(&state.detail, "categories"), state.target).is_none(),
+            Panel::Person => state.person(state.target).is_none(),
+            Panel::Group => find(&state.directs, state.target).is_none(),
             _ => false,
         };
         drop(state);
@@ -1595,6 +1799,7 @@ impl Varanda {
         let (path, body) = match panel {
             Panel::Channel => (format!("/api/channels/{target}"), json!({ "name": name, "categoryId": self.category_at(category) })),
             Panel::Category => (format!("/api/categories/{target}"), json!({ "name": name })),
+            Panel::Group => (format!("/api/direct/{target}"), json!({ "name": name })),
             _ => (self.space_path(""), json!({ "name": name })),
         };
         self.act(Method::PATCH, path, body, |this, _| this.close_panel());
@@ -1659,7 +1864,28 @@ impl Varanda {
             let mut state = self.state.borrow_mut();
             let space = text(&state.detail["space"], "name").to_owned();
             let named = |rows: &str, wanted: i64| find(list(&state.detail, rows), wanted).map(|row| text(row, "name").to_owned()).unwrap_or_default();
+            let person = state.person(target).map(|person| text(person, "display_name").to_owned()).unwrap_or_default();
             let (target, texts) = match what {
+                "unfriend" => (target, (
+                    "Desfazer amizade".into(),
+                    format!("{person} sai da sua lista de amigos. A conversa de vocês continua aberta."),
+                    "Desfazer amizade",
+                )),
+                "block" => (target, (
+                    format!("Bloquear {person}"),
+                    "Vocês deixam de ser amigos, e nenhum dos dois consegue escrever na conversa a dois.".into(),
+                    "Bloquear",
+                )),
+                "kick" => (target, (format!("Tirar {person} do grupo"), "Essa pessoa deixa de ver a conversa.".into(), "Tirar do grupo")),
+                "leave-group" => {
+                    let alone = find(&state.directs, target).is_some_and(|group| list(group, "members").len() == 1);
+                    let line = if alone {
+                        "Só resta você. Ao sair, as mensagens do grupo são apagadas. Não dá para recuperar."
+                    } else {
+                        "Você deixa de ver a conversa. Para voltar, um amigo que está no grupo precisa adicionar você."
+                    };
+                    (target, ("Sair do grupo".into(), line.into(), "Sair do grupo"))
+                }
                 "message" => (target, ("Apagar mensagem".into(), "Ela some para todo mundo. Não dá para recuperar.".into(), "Apagar mensagem")),
                 "channel" => (state.target, (
                     format!("Apagar {}", named("channels", state.target)),
@@ -1702,8 +1928,15 @@ impl Varanda {
     }
 
     fn confirm(&self) {
-        let (what, target) = self.state.borrow().ask.clone();
+        let ((what, target), group, me) = {
+            let state = self.state.borrow();
+            (state.ask.clone(), state.target, state.me)
+        };
         let (method, path, body) = match what.as_str() {
+            "unfriend" => (Method::DELETE, format!("/api/friends/{target}"), Value::Null),
+            "block" => (Method::PUT, format!("/api/blocks/{target}"), Value::Null),
+            "kick" => (Method::DELETE, format!("/api/direct/{group}/members/{target}"), Value::Null),
+            "leave-group" => (Method::DELETE, format!("/api/direct/{target}/members/{me}"), Value::Null),
             "message" => (Method::DELETE, format!("/api/messages/{target}"), Value::Null),
             "channel" => (Method::DELETE, format!("/api/channels/{target}"), Value::Null),
             "category" => (Method::DELETE, format!("/api/categories/{target}"), Value::Null),
@@ -1712,7 +1945,7 @@ impl Varanda {
             "leave" => (Method::POST, self.space_path("/leave"), json!({})),
             _ => (Method::POST, self.space_path("/transfer"), json!({ "userId": target })),
         };
-        self.act(method, path, body, |this, _| this.close_panel());
+        self.act(method, path, body, |this, _| this.step_back());
     }
 
     // Tela
@@ -1728,7 +1961,14 @@ impl Varanda {
                 unread: space["unread"] == true && id(space) != state.space,
             });
             view::sync(&self.lists.spaces, spaces.collect());
-            view::sync(&self.lists.channels, view::channels(&state.detail));
+            view::sync(&self.lists.channels, if state.direct { Vec::new() } else { view::channels(&state.detail) });
+            view::sync(&self.lists.directs, view::directs(&state.directs, state.me));
+            let news = |rows: &[Value]| rows.iter().any(|row| row["unread"] == true && id(row) != state.space);
+            let requests = list(&state.people, "incoming").len();
+            home.set_direct(state.direct);
+            home.set_direct_unread(news(&state.directs));
+            home.set_requests(requests as i32);
+            home.set_elsewhere(news(&state.spaces) || !state.direct && (requests > 0 || news(&state.directs)));
             view::sync(&self.lists.members, view::members(&state.detail, &state.online));
             let scene = Scene {
                 detail: &state.detail,
@@ -1767,7 +2007,11 @@ impl Varanda {
             home.set_channel_kind(text(channel, "kind").into());
             home.set_may_send(state.may_send());
             home.set_silence(state.silence().into());
-            home.set_loaded(if state.space == 0 { state.spaces_loaded } else { state.main.loaded });
+            home.set_loaded(match (state.space, state.direct) {
+                (0, true) => state.circle_loaded,
+                (0, false) => state.spaces_loaded,
+                _ => state.main.loaded,
+            });
             home.set_more(state.main.more);
             home.set_newer(state.main.newer);
             home.set_marked(state.marked as i32);
@@ -1811,8 +2055,31 @@ impl Varanda {
                 home.set_search_people(names_after("Qualquer pessoa", list(&detail, "members").iter().map(|member| text(member, "display_name"))));
                 home.set_search_channels(names_after("Todos os canais", state.written().map(|channel| text(channel, "name"))));
             }
+            Panel::Friends => view::sync(&self.lists.persons, view::friends(&state.people, &state.online)),
+            Panel::Person => {
+                let person = state.person(state.target).unwrap_or(&Value::Null);
+                home.set_target_name(text(person, "display_name").into());
+                home.set_target_detail(text(person, "username").into());
+                home.set_target_tie(state.tie(state.target).into());
+            }
+            Panel::NewGroup => {
+                let friends = list(&state.people, "friends").iter().map(|friend| CheckItem {
+                    id: id(friend) as i32,
+                    label: text(friend, "display_name").into(),
+                    on: state.picked.contains(&id(friend)),
+                });
+                view::sync(&self.lists.picks, friends.collect());
+                home.set_may_group(state.picked.len() > 1);
+            }
+            Panel::Group => {
+                let group = find(&state.directs, state.target).unwrap_or(&Value::Null);
+                home.set_target_name(text(group, "name").into());
+                home.set_outside(names_after("Escolha uma pessoa", state.outside().map(|friend| text(friend, "display_name"))));
+                view::sync(&self.lists.persons, view::group(group, state.me, &state.online));
+            }
             _ => {}
         }
+        home.set_target(state.target as i32);
         if let (Panel::Channel, Some(channel)) = (panel, state.channel_row(state.target)) {
             let category = categories.iter().position(|category| channel["category_id"] == category["id"]).map_or(0, |index| index + 1);
             home.set_target_name(text(channel, "name").into());

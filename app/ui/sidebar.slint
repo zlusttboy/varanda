@@ -1,11 +1,21 @@
 import { ScrollView } from "std-widgets.slint";
-import { ChannelItem, Home, MemberItem, Panel } from "home.slint";
+import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
 import { Avatar, Glyph, IconButton, RowButton, SpaceTile } from "widgets.slint";
+
+component News inherits Text {
+    color: Theme.unread;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-alignment: center;
+    accessible-role: none;
+}
 
 /// Ação da coluna: desenho e texto.
 component ActionRow inherits RowButton {
     in property <image> icon;
+    /// Novidade, no fim da linha.
+    in property <string> news;
 
     HorizontalLayout {
         padding-left: 10px;
@@ -24,6 +34,72 @@ component ActionRow inherits RowButton {
             horizontal-stretch: 1;
             overflow: elide;
             accessible-role: none;
+        }
+
+        if root.news != "": News {
+            text: root.news;
+        }
+    }
+}
+
+component DirectRow inherits HorizontalLayout {
+    in property <DirectItem> direct;
+    property <bool> current: root.direct.id == Home.space;
+    property <bool> fresh: root.direct.unread && !root.current;
+
+    row := RowButton {
+        horizontal-stretch: 1;
+        height: 44px;
+        label: root.direct.name + (root.fresh ? ", mensagens novas" : "");
+        selected: root.current;
+        clicked => { Home.open-direct(root.direct.id); }
+
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 10px;
+
+            if root.direct.person != 0: Avatar {
+                width: 28px;
+                height: 28px;
+                person: root.direct.person;
+                name: root.direct.name;
+            }
+
+            if root.direct.person == 0: HorizontalLayout {
+                width: 28px;
+                alignment: center;
+
+                Glyph {
+                    source: @image-url("icones/membros.svg");
+                    ink: root.fresh ? Theme.unread : Theme.soft;
+                }
+            }
+
+            Text {
+                text: root.direct.name;
+                color: root.fresh || root.current ? Theme.text : Theme.soft;
+                font-size: 16px;
+                font-weight: root.fresh ? 700 : 500;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            if root.fresh: News {
+                text: "Novas";
+            }
+        }
+    }
+
+    if root.direct.person == 0: VerticalLayout {
+        alignment: center;
+
+        IconButton {
+            opacity: self.has-focus || self.hovered || row.hovered || root.current ? 1 : 0;
+            icon: @image-url("icones/ajustes.svg");
+            label: "Configurar " + root.direct.name;
+            clicked => { Home.open-panel(Panel.group, root.direct.id); }
         }
     }
 }
@@ -78,6 +154,7 @@ component ChannelRow inherits HorizontalLayout {
 component Switcher inherits VerticalLayout {
     property <bool> open;
     property <int> space: Home.space;
+    property <string> title: Home.direct ? "Conversas" : Home.space-ready ? Home.space-name : "Escolher servidor";
 
     changed space => { root.open = false; }
 
@@ -88,20 +165,31 @@ component Switcher inherits VerticalLayout {
             x: 8px;
             width: parent.width - 16px;
             height: 48px;
-            label: Home.space-ready ? "Trocar de servidor, agora em " + Home.space-name : "Escolher servidor";
+            label: (Home.direct || Home.space-ready ? "Trocar de servidor, agora em " + root.title : root.title) + (Home.elsewhere ? ", novidades em outro lugar" : "");
             clicked => { root.open = !root.open; }
 
             HorizontalLayout {
                 padding: 6px;
                 spacing: 10px;
 
-                if Home.space-ready: SpaceTile {
+                if Home.direct: HorizontalLayout {
+                    width: 36px;
+                    alignment: center;
+
+                    Glyph {
+                        size: 24px;
+                        source: @image-url("icones/conversas.svg");
+                        ink: Theme.text;
+                    }
+                }
+
+                if Home.space-ready && !Home.direct: SpaceTile {
                     width: 36px;
                     space: Home.space;
                 }
 
                 Text {
-                    text: Home.space-ready ? Home.space-name : "Escolher servidor";
+                    text: root.title;
                     color: Theme.text;
                     font-size: 18px;
                     font-weight: 700;
@@ -109,6 +197,10 @@ component Switcher inherits VerticalLayout {
                     horizontal-stretch: 1;
                     overflow: elide;
                     accessible-role: none;
+                }
+
+                if Home.elsewhere: News {
+                    text: "Novas";
                 }
 
                 Glyph {
@@ -123,9 +215,23 @@ component Switcher inherits VerticalLayout {
         padding-right: 8px;
         padding-bottom: 8px;
 
+        ActionRow {
+            height: 44px;
+            icon: @image-url("icones/conversas.svg");
+            label: "Conversas";
+            selected: Home.direct;
+            news: Home.direct ? "" : Home.direct-unread ? "Novas" : Home.requests == 1 ? "1 pedido" : Home.requests > 1 ? Home.requests + " pedidos" : "";
+            clicked => {
+                root.open = false;
+                if (!Home.direct) {
+                    Home.open-direct(0);
+                }
+            }
+        }
+
         for item in Home.spaces: RowButton {
             height: 44px;
-            selected: item.id == Home.space;
+            selected: item.id == Home.space && !Home.direct;
             label: item.name + (item.unread ? ", mensagens novas" : "");
             clicked => {
                 root.open = false;
@@ -152,13 +258,8 @@ component Switcher inherits VerticalLayout {
                     accessible-role: none;
                 }
 
-                if item.unread && item.id != Home.space: Text {
+                if item.unread && item.id != Home.space: News {
                     text: "Novas";
-                    color: Theme.unread;
-                    font-size: 14px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    accessible-role: none;
                 }
             }
         }
@@ -197,7 +298,25 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         Switcher { }
 
-        if Home.space-ready: VerticalLayout {
+        if Home.direct: VerticalLayout {
+            padding: 8px;
+            padding-bottom: 0px;
+
+            ActionRow {
+                icon: @image-url("icones/membros.svg");
+                label: "Amigos";
+                news: Home.requests == 0 ? "" : Home.requests == 1 ? "1 pedido" : Home.requests + " pedidos";
+                clicked => { Home.open-panel(Panel.friends, 0); }
+            }
+
+            ActionRow {
+                icon: @image-url("icones/mais.svg");
+                label: "Criar grupo";
+                clicked => { Home.open-panel(Panel.new-group, 0); }
+            }
+        }
+
+        if Home.space-ready && !Home.direct: VerticalLayout {
             padding: 8px;
             padding-bottom: 0px;
 
@@ -221,6 +340,12 @@ export component Sidebar inherits Rectangle {
             VerticalLayout {
                 alignment: start;
                 padding: 8px;
+
+                if Home.direct: VerticalLayout {
+                    for item in Home.directs: DirectRow {
+                        direct: item;
+                    }
+                }
 
                 for item in Home.channels: VerticalLayout {
                     if item.kind == "category": HorizontalLayout {
@@ -303,59 +428,73 @@ export component Sidebar inherits Rectangle {
 component MemberRow inherits VerticalLayout {
     in property <MemberItem> member;
 
-    if root.member.heading != "": Text {
-        height: 40px;
-        text: root.member.heading;
-        color: Theme.soft;
-        font-size: 14px;
-        font-weight: 600;
-        vertical-alignment: bottom;
+    if root.member.heading != "": HorizontalLayout {
+        padding-left: 8px;
+
+        Text {
+            height: 40px;
+            text: root.member.heading;
+            color: Theme.soft;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: bottom;
+        }
     }
 
-    HorizontalLayout {
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
+    RowButton {
+        height: 48px;
+        enabled: !Home.covered && root.member.id != Home.me;
+        label: root.member.name + ", " + root.member.detail;
+        clicked => { Home.open-panel(Panel.person, root.member.id); }
 
-        Avatar {
-            opacity: root.member.online ? 1 : 0.5;
-            person: root.member.id;
-            name: root.member.name;
-        }
+        HorizontalLayout {
+            padding: 6px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 10px;
 
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
+            Avatar {
+                opacity: root.member.online ? 1 : 0.5;
+                person: root.member.id;
+                name: root.member.name;
+            }
 
-            HorizontalLayout {
-                spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
 
-                if root.member.colored: VerticalLayout {
-                    alignment: center;
+                HorizontalLayout {
+                    spacing: 6px;
 
-                    Rectangle {
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        background: root.member.color;
+                    if root.member.colored: VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: root.member.color;
+                        }
+                    }
+
+                    Text {
+                        text: root.member.name;
+                        color: root.member.online ? Theme.text : Theme.soft;
+                        font-size: 16px;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        accessible-role: none;
                     }
                 }
 
                 Text {
-                    text: root.member.name;
-                    color: root.member.online ? Theme.text : Theme.soft;
-                    font-size: 16px;
-                    font-weight: 500;
-                    horizontal-stretch: 1;
+                    text: root.member.detail;
+                    color: Theme.soft;
+                    font-size: 14px;
                     overflow: elide;
+                    accessible-role: none;
                 }
-            }
-
-            Text {
-                text: root.member.detail;
-                color: Theme.soft;
-                font-size: 14px;
-                overflow: elide;
             }
         }
     }
@@ -369,7 +508,7 @@ export component Members inherits Rectangle {
 
         VerticalLayout {
             alignment: start;
-            padding: 16px;
+            padding: 8px;
             padding-top: 4px;
 
             for item in Home.members: MemberRow {

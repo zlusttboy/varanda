@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group }
 
 export struct Tile { first: color, second: color, corners: string, center: string }
 
@@ -53,6 +53,12 @@ export struct MemberItem { id: int, name: string, detail: string, color: color, 
 
 export struct CheckItem { id: int, label: string, on: bool }
 
+/// Conversa a dois ou grupo. `person` é a outra pessoa, ou 0 em grupo.
+export struct DirectItem { id: int, name: string, person: int, unread: bool }
+
+/// `tie`: friends, incoming, outgoing, blocked, member (dá para tirar do grupo) ou vazio.
+export struct PersonItem { id: int, name: string, detail: string, tie: string, online: bool, heading: string }
+
 /// Permissão em um canal. `value`: 0 igual ao servidor, 1 permitir, 2 negar.
 export struct RuleItem { label: string, value: int }
 
@@ -65,6 +71,14 @@ export global Home {
     out property <bool> covered: self.panel != Panel.none;
 
     in property <[SpaceItem]> spaces;
+    /// Está nas conversas diretas, fora dos servidores.
+    in property <bool> direct;
+    in property <[DirectItem]> directs;
+    in property <bool> direct-unread;
+    /// Pedidos de amizade esperando resposta.
+    in property <int> requests;
+    /// Há novidade fora do que está aberto.
+    in property <bool> elsewhere;
     in property <int> space;
     in property <string> space-name;
     in property <bool> space-ready;
@@ -122,7 +136,15 @@ export global Home {
     // Painéis
     in property <bool> busy;
     in property <string> error;
+    in property <int> target;
     in property <string> target-name;
+    in property <string> target-detail;
+    in property <string> target-tie;
+    in property <[PersonItem]> persons;
+    in-out property <string> friend-name;
+    in property <[CheckItem]> picks;
+    in property <bool> may-group;
+    in property <[string]> outside;
     in property <int> target-category;
     in property <bool> first;
     in property <bool> last;
@@ -156,6 +178,8 @@ export global Home {
     pure callback glaze(id: int) -> color;
 
     callback open-space(id: int);
+    /// 0 abre a conversa mais recente.
+    callback open-direct(id: int);
     callback open-channel(id: int);
     callback open-panel(panel: Panel, id: int);
     callback close-panel();
@@ -197,6 +221,12 @@ export global Home {
 
     callback create-space(name: string);
     callback join(code: string);
+    callback ask-friend(username: string);
+    /// `what`: talk, befriend, accept, drop (recusar ou cancelar o pedido) ou unblock.
+    callback with-person(what: string, id: int);
+    callback toggle-pick(index: int);
+    callback create-group(name: string);
+    callback add-to-group(index: int);
     callback create-invite(lasts: int, uses: int);
     callback create-channel(name: string, kind: int, category: int);
     callback save(name: string, category: int);
@@ -209,7 +239,8 @@ export global Home {
     callback toggle-member(index: int);
     callback pick-rule-target(index: int);
     callback set-rule(index: int, value: int);
-    /// O que apagar ou confirmar: message, channel, category, role, space, leave ou transfer.
+    /// O que apagar ou confirmar: message, channel, category, role, space, leave, transfer,
+    /// unfriend, block, kick ou leave-group.
     callback ask(what: string, id: int);
     callback confirm();
     callback copied(text: string);
