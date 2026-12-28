@@ -320,6 +320,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_reply(false, question);
     screen.turn();
     assert_eq!(screen.home().get_reply_name(), "Ana Clara");
+    screen.photo("respondendo", 1100, 720);
     screen.write("Eu topo, levo o baralho");
     screen.press(Key::Return);
     screen.until("responder", |home| last(home).is_some_and(|message| message.reply_id == question));
@@ -419,6 +420,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     app.global::<Theme>().set_light(false);
     screen.press(Key::Escape);
     assert_eq!(screen.home().get_thread(), 0);
+    screen.photo("topico-fechado", 1100, 1000);
 
     // Busca: o resultado antigo abre no lugar dele, e dá para voltar ao fim.
     screen.home().invoke_open_panel(Panel::Search, 0);
@@ -436,6 +438,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert!(screen.home().get_newer());
     screen.photo("busca-na-conversa", 1100, 720);
     assert!(!screen.home().get_at_end());
+    screen.photo("busca-fim", 1100, 2000);
     screen.home().invoke_latest(false);
     screen.until("voltar ao fim", |home| !home.get_newer() && last_message(home) == "Rodada 60");
 
