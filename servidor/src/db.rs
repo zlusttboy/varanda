@@ -118,9 +118,17 @@ pub async fn run(connection: &Connection, sql: &str, args: Vec<Value>) -> Result
     connection.execute(sql, params_from_iter(args)).await
 }
 
+pub fn int(row: &Row, column: &str) -> i64 {
+    row.get(column).and_then(Json::as_i64).unwrap_or(0)
+}
+
+pub fn string<'a>(row: &'a Row, column: &str) -> &'a str {
+    row.get(column).and_then(Json::as_str).unwrap_or_default()
+}
+
 /// Número de uma coluna, ou 0 se a linha não existe.
 pub fn number(row: &Option<Row>, column: &str) -> i64 {
-    row.as_ref().and_then(|row| row.get(column)).and_then(Json::as_i64).unwrap_or(0)
+    row.as_ref().map_or(0, |row| int(row, column))
 }
 
 /// Valores de uma consulta: `args![nome, 3]`.

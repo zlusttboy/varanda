@@ -10,7 +10,6 @@ O GitHub compila e testa a cada envio, na aba Actions. No fim de cada compilaç�
 
 - `varanda-windows`: o programa pronto.
 - `telas`: imagens das telas.
-- `versoes`: o arquivo `Cargo.lock`.
 
 O programa usa o servidor do endereço em `VARANDA_URL`, uma variável do repositório (Settings, Secrets and variables, Actions, Variables). Sem ela, procura em `http://127.0.0.1:4310`.
 

@@ -45,3 +45,14 @@ pub fn text(value: Option<&Value>, field: &str, max: usize) -> Result<String> {
     }
     Ok(clean.to_owned())
 }
+
+/// Inteiro positivo opcional: ausente vira nada, qualquer outra coisa é recusada.
+pub fn optional_count(value: Option<&Value>, field: &str) -> Result<Option<i64>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_i64() {
+            Some(count) if count >= 1 => Ok(Some(count)),
+            _ => Err(fail(StatusCode::BAD_REQUEST, format!("O campo {field} precisa ser um número maior que zero."))),
+        },
+    }
+}

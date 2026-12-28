@@ -1,0 +1,605 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::{Body as Payload, to_bytes};
+use axum::extract::Request;
+use axum::http::{Request as Call, header};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{Error, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tower::ServiceExt;
+
+use crate::app::{App, MAX_BODY, router};
+use crate::auth::Attempts;
+use crate::db::{Db, Place, args, int, one, run};
+use crate::permissions::{ADMIN, ALL, Access, MANAGE_MESSAGES, MANAGE_ROLES, SEND, VIEW};
+use crate::realtime::Hub;
+
+const ORIGIN: &str = "http://varanda.test";
+const PASSWORD: &str = "senha-de-teste";
+
+struct Server(Arc<App>);
+struct Reply {
+    status: u16,
+    body: Value,
+    set_cookie: String,
+}
+
+impl Reply {
+    /// O que o app devolveria no próximo pedido.
+    fn cookie(&self) -> &str {
+        self.set_cookie.split(';').next().unwrap()
+    }
+}
+
+impl Server {
+    async fn start() -> Self {
+        let db = Db::open(Place::Memory).await.unwrap();
+        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Attempts::default(), hub: Hub::default() }))
+    }
+
+    async fn send(&self, req: Request) -> Reply {
+        let res = router(self.0.clone()).oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let set_cookie = res.headers().get(header::SET_COOKIE).map(|c| c.to_str().unwrap().to_owned()).unwrap_or_default();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        Reply { status, body: serde_json::from_slice(&bytes).unwrap(), set_cookie }
+    }
+
+    async fn call(&self, method: &str, path: &str, cookie: &str, body: Value) -> Reply {
+        let req = Call::builder().method(method).uri(path).header(header::COOKIE, cookie);
+        self.send(req.body(Payload::from(body.to_string())).unwrap()).await
+    }
+
+    async fn join(&self, username: &str, invite: &str) -> Reply {
+        self.call("POST", "/api/register", "", json!({ "username": username, "password": PASSWORD, "invite": invite })).await
+    }
+
+    async fn login(&self, username: &str, password: &str) -> Reply {
+        self.call("POST", "/api/login", "", json!({ "username": username, "password": password })).await
+    }
+
+    /// Pedido que precisa dar certo.
+    async fn must(&self, method: &str, path: &str, cookie: &str, body: Value) -> Value {
+        let reply = self.call(method, path, cookie, body).await;
+        assert!(reply.status < 300, "{method} {path}: {} {}", reply.status, reply.body);
+        reply.body
+    }
+
+    async fn status(&self, method: &str, path: &str, cookie: &str, body: Value) -> u16 {
+        self.call(method, path, cookie, body).await.status
+    }
+
+    async fn sql(&self, sql: &str) {
+        run(&self.0.db.lease().await.unwrap(), sql, args![]).await.unwrap();
+    }
+
+    /// Cria a primeira conta e um servidor com um convite de um uso só, chamado `uma-vez`.
+    async fn owner(&self) -> Reply {
+        let owner = self.join("dona", "").await;
+        assert_eq!(owner.status, 201);
+        let connection = self.0.db.lease().await.unwrap();
+        run(&connection, "INSERT INTO spaces (name, owner_id, created_at) VALUES ('Quintal', 1, 1)", args![]).await.unwrap();
+        run(&connection, "INSERT INTO invites (code, space_id, created_by, max_uses) VALUES ('uma-vez', 1, 1, 1)", args![]).await.unwrap();
+        owner
+    }
+}
+
+#[tokio::test]
+async fn refuses_unknown_routes_and_bad_bodies() {
+    let server = Server::start().await;
+    assert_eq!(server.call("GET", "/api/health", "", json!({})).await.body, json!({ "ok": true }));
+    assert_eq!(server.call("GET", "/api/nada", "", json!({})).await.status, 404);
+    assert_eq!(server.call("GET", "/api/login", "", json!({})).await.status, 404);
+    assert_eq!(server.call("POST", "/api/login", "", json!([])).await.status, 400);
+    let raw = |body: String| Call::post("/api/login").body(Payload::from(body)).unwrap();
+    assert_eq!(server.send(raw("{ruim".into())).await.status, 400);
+    assert_eq!(server.send(raw("x".repeat(MAX_BODY + 1))).await.status, 413);
+}
+
+#[tokio::test]
+async fn refuses_writes_from_another_site() {
+    let server = Server::start().await;
+    let from = |origin: &str| {
+        let body = json!({ "username": "dona", "password": PASSWORD }).to_string();
+        Call::post("/api/register").header(header::ORIGIN, origin).body(Payload::from(body)).unwrap()
+    };
+    assert_eq!(server.send(from("http://outro.test")).await.status, 403);
+    assert_eq!(server.send(from(ORIGIN)).await.status, 201);
+}
+
+#[tokio::test]
+async fn first_account_is_admin_and_the_rest_need_a_valid_invite() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    assert_eq!(server.call("GET", "/api/me", owner.cookie(), json!({})).await.body["user"]["admin"], 1);
+    assert_eq!(server.join("ana", "").await.status, 403);
+    {
+        let connection = server.0.db.lease().await.unwrap();
+        run(&connection, "INSERT INTO invites (code, space_id, created_by, expires_at) VALUES ('velho', 1, 1, 1)", args![]).await.unwrap();
+    }
+    assert_eq!(server.join("ana", "velho").await.status, 403);
+
+    // Usuário repetido não gasta o convite.
+    assert_eq!(server.join("DONA", "uma-vez").await.status, 409);
+    let ana = server.join("ana", "uma-vez").await;
+    assert_eq!((ana.status, &ana.body["user"]["admin"]), (201, &json!(0)));
+    assert!(ana.body["user"].get("password").is_none());
+    assert_eq!(server.join("leo", "uma-vez").await.status, 403);
+    let connection = server.0.db.lease().await.unwrap();
+    assert!(one(&connection, "SELECT 1 FROM members WHERE space_id = 1 AND user_id = 2", args![]).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn two_signups_at_once_do_not_share_the_last_use() {
+    let server = Server::start().await;
+    server.owner().await;
+    let (ana, leo) = tokio::join!(server.join("ana", "uma-vez"), server.join("leo", "uma-vez"));
+    let mut statuses = [ana.status, leo.status];
+    statuses.sort();
+    assert_eq!(statuses, [201, 403]);
+}
+
+#[tokio::test]
+async fn validates_username_and_password() {
+    let server = Server::start().await;
+    for bad in ["ab", &"a".repeat(25), "joão", "a b c", ""] {
+        assert_eq!(server.join(bad, "").await.status, 400, "{bad}");
+    }
+    let short = json!({ "username": "dona", "password": "1234567" });
+    assert_eq!(server.call("POST", "/api/register", "", short).await.status, 400);
+    assert_eq!(server.join("Dona_1.x", "").await.status, 201);
+}
+
+#[tokio::test]
+async fn login_hides_unknown_users_and_blocks_the_eleventh_try() {
+    let server = Server::start().await;
+    server.owner().await;
+    let wrong = server.login("dona", "errada").await;
+    let missing = server.login("ninguem", "errada").await;
+    assert_eq!((wrong.status, &wrong.body), (401, &missing.body));
+    for _ in 0..9 {
+        assert_eq!(server.login("dona", "errada").await.status, 401);
+    }
+    assert_eq!(server.login("dona", PASSWORD).await.status, 429);
+}
+
+#[tokio::test]
+async fn signing_out_ends_only_that_session() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    let login = server.login("dona", PASSWORD).await;
+    assert!(login.set_cookie.contains("HttpOnly; SameSite=Strict"));
+    {
+        let connection = server.0.db.lease().await.unwrap();
+        let stored = one(&connection, "SELECT group_concat(token_hash) AS all_hashes FROM sessions", args![]).await.unwrap().unwrap();
+        let token = login.cookie().split('=').nth(1).unwrap();
+        assert!(!stored["all_hashes"].as_str().unwrap().contains(token));
+    }
+    assert_eq!(server.call("POST", "/api/logout", owner.cookie(), json!({})).await.status, 200);
+    assert_eq!(server.call("GET", "/api/me", owner.cookie(), json!({})).await.status, 401);
+    assert_eq!(server.call("GET", "/api/me", login.cookie(), json!({})).await.status, 200);
+}
+
+#[tokio::test]
+async fn changing_the_password_ends_the_other_sessions() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    let other = server.login("dona", PASSWORD).await;
+    let change = |current: &str| json!({ "current": current, "password": "outra-senha" });
+    assert_eq!(server.call("POST", "/api/me/password", owner.cookie(), change("errada")).await.status, 403);
+    assert_eq!(server.call("POST", "/api/me/password", owner.cookie(), change(PASSWORD)).await.status, 200);
+    assert_eq!(server.call("GET", "/api/me", owner.cookie(), json!({})).await.status, 200);
+    assert_eq!(server.call("GET", "/api/me", other.cookie(), json!({})).await.status, 401);
+    assert_eq!(server.login("dona", "outra-senha").await.status, 200);
+}
+
+#[tokio::test]
+async fn only_the_admin_creates_a_reset_code_and_it_works_once() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    let ana = server.join("ana", "uma-vez").await;
+    assert_eq!(server.call("POST", "/api/users/1/reset", ana.cookie(), json!({})).await.status, 403);
+    assert_eq!(server.call("POST", "/api/users/99/reset", owner.cookie(), json!({})).await.status, 404);
+    let code = server.call("POST", "/api/users/2/reset", owner.cookie(), json!({})).await.body["code"].clone();
+    let reset = json!({ "code": code, "password": "outra-senha" });
+    assert_eq!(server.call("POST", "/api/reset", "", reset.clone()).await.status, 200);
+    assert_eq!(server.call("POST", "/api/reset", "", reset).await.status, 404);
+    assert_eq!(server.call("GET", "/api/me", ana.cookie(), json!({})).await.status, 401);
+    assert_eq!(server.login("ana", "outra-senha").await.status, 200);
+}
+
+const BAN: i64 = 128;
+
+/// Servidor 1 com a dona (1) e Ana (2); `geral` é o canal 1, `Sala` o 2 e Todos o cargo 1.
+struct Home {
+    server: Server,
+    owner: String,
+    ana: String,
+}
+
+const GERAL: &str = "/api/channels/1/messages";
+
+impl Home {
+    async fn start() -> Self {
+        let server = Server::start().await;
+        let owner = server.join("dona", "").await.cookie().to_owned();
+        server.must("POST", "/api/spaces", &owner, json!({ "name": "Quintal" })).await;
+        let invite = server.must("POST", "/api/spaces/1/invites", &owner, json!({ "maxUses": 1 })).await;
+        let ana = server.join("ana", invite["code"].as_str().unwrap()).await;
+        assert_eq!(ana.status, 201);
+        Home { server, owner, ana: ana.cookie().to_owned() }
+    }
+
+    async fn space(&self, cookie: &str) -> Value {
+        self.server.must("GET", "/api/spaces/1", cookie, json!({})).await
+    }
+
+    /// Nomes dos canais que a pessoa vê.
+    async fn channels(&self, cookie: &str) -> Vec<String> {
+        let space = self.space(cookie).await;
+        space["channels"].as_array().unwrap().iter().map(|channel| channel["name"].as_str().unwrap().to_owned()).collect()
+    }
+
+    async fn role(&self, name: &str, perms: i64) -> i64 {
+        let reply = self.server.must("POST", "/api/spaces/1/roles", &self.owner, json!({ "name": name, "perms": perms })).await;
+        reply["role"]["id"].as_i64().unwrap()
+    }
+
+    async fn deny(&self, target: &str, id: i64, allow: i64, deny: i64) -> Value {
+        let body = json!({ "target": target, "targetId": id, "allow": allow, "deny": deny });
+        self.server.must("PUT", "/api/channels/1/overrides", &self.owner, body).await
+    }
+
+    async fn perms(&self, user: i64) -> i64 {
+        let connection = self.server.0.db.lease().await.unwrap();
+        Access::of_space(&connection, user, 1).await.unwrap().in_channel(user, 1)
+    }
+
+    async fn say(&self, cookie: &str, body: &str) -> i64 {
+        let reply = self.server.must("POST", GERAL, cookie, json!({ "body": body })).await;
+        reply["message"]["id"].as_i64().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn permissions_follow_owner_roles_everyone_role_override_and_person() {
+    let home = Home::start().await;
+    assert_eq!(home.channels(&home.ana).await, ["geral", "Sala"]);
+    assert_eq!(home.perms(2).await & (SEND | MANAGE_MESSAGES), SEND);
+
+    // Negado para Todos: some para Ana, continua para a dona.
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!((home.perms(2).await, home.perms(1).await), (0, ALL));
+    assert_eq!(home.channels(&home.ana).await, ["Sala"]);
+
+    // A exceção do cargo vence a de Todos, e a da pessoa vence a do cargo.
+    let role = home.role("Turma", BAN).await;
+    home.server.must("PUT", &format!("/api/roles/{role}/members/2"), &home.owner, json!({})).await;
+    home.deny("role", role, VIEW, 0).await;
+    assert_eq!(home.channels(&home.ana).await, ["geral", "Sala"]);
+    home.deny("user", 2, 0, VIEW).await;
+    assert_eq!(home.perms(2).await, 0);
+
+    // Administração ignora as exceções, e o silêncio deixa só ver.
+    home.server.must("PATCH", &format!("/api/roles/{role}"), &home.owner, json!({ "perms": ADMIN })).await;
+    assert_eq!(home.perms(2).await, ALL);
+    home.server.sql("UPDATE members SET muted_until = 9999999999999").await;
+    assert_eq!((home.perms(2).await, home.perms(1).await), (VIEW, ALL));
+}
+
+#[tokio::test]
+async fn outsiders_get_404_and_visitors_401() {
+    let Home { server, owner, ana } = Home::start().await;
+    server.must("POST", "/api/spaces", &owner, json!({ "name": "Outro" })).await;
+    assert_eq!(server.status("GET", "/api/spaces/2", &ana, json!({})).await, 404);
+    assert_eq!(server.status("POST", "/api/spaces/2/invites", &ana, json!({})).await, 404);
+    assert_eq!(server.status("GET", "/api/channels/3/messages", &ana, json!({})).await, 404);
+    assert_eq!(server.status("GET", "/api/spaces/2", "", json!({})).await, 401);
+}
+
+#[tokio::test]
+async fn role_managers_cannot_grant_what_they_lack_or_touch_higher_roles() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let create = |cookie: String, perms: i64| async move {
+        server.call("POST", "/api/spaces/1/roles", &cookie, json!({ "name": "Novo", "perms": perms })).await
+    };
+    assert_eq!(create(ana.clone(), 0).await.status, 403);
+    let manager = home.role("Gerente", MANAGE_ROLES).await;
+    let chief = home.role("Chefe", BAN).await;
+    server.must("PATCH", &format!("/api/roles/{chief}"), owner, json!({ "position": 2 })).await;
+    server.must("PUT", &format!("/api/roles/{manager}/members/2"), owner, json!({})).await;
+
+    assert_eq!(create(ana.clone(), BAN).await.status, 403);
+    assert_eq!(create(ana.clone(), ADMIN).await.status, 403);
+    assert_eq!(server.status("PATCH", &format!("/api/roles/{manager}"), ana, json!({ "name": "Eu" })).await, 403);
+    assert_eq!(server.status("PUT", &format!("/api/roles/{chief}/members/2"), ana, json!({})).await, 403);
+
+    let created = create(ana.clone(), SEND).await;
+    assert_eq!(created.status, 201);
+    let path = format!("/api/roles/{}", created.body["role"]["id"]);
+    assert_eq!(server.status("PATCH", &path, ana, json!({ "position": 3 })).await, 403);
+    assert_eq!(server.status("PATCH", &path, owner, json!({ "color": "vermelho" })).await, 400);
+    server.must("DELETE", &path, ana, json!({})).await;
+    assert_eq!(server.status("DELETE", "/api/roles/1", owner, json!({})).await, 400);
+}
+
+#[tokio::test]
+async fn overrides_need_own_permissions_and_a_target_from_the_same_space() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let put = |cookie: String, target: &'static str, id: i64, allow: i64, deny: i64| async move {
+        let body = json!({ "target": target, "targetId": id, "allow": allow, "deny": deny });
+        server.status("PUT", "/api/channels/1/overrides", &cookie, body).await
+    };
+    assert_eq!(put(ana.clone(), "role", 1, 0, VIEW).await, 403);
+    assert_eq!(put(owner.clone(), "role", 1, ADMIN, 0).await, 400);
+    assert_eq!(put(owner.clone(), "role", 1, VIEW, VIEW).await, 400);
+    server.must("POST", "/api/spaces", owner, json!({ "name": "Outro" })).await;
+    assert_eq!(put(owner.clone(), "role", 2, 0, VIEW).await, 404);
+
+    let manager = home.role("Gerente", MANAGE_ROLES).await;
+    server.must("PUT", &format!("/api/roles/{manager}/members/2"), owner, json!({})).await;
+    assert_eq!(put(ana.clone(), "role", 1, MANAGE_MESSAGES, 0).await, 403);
+    assert_eq!(put(ana.clone(), "user", 2, SEND, 0).await, 403);
+    assert_eq!(put(ana.clone(), "role", 1, 0, SEND).await, 200);
+    let saved = server.must("GET", "/api/channels/1/overrides", owner, json!({})).await;
+    assert_eq!(saved["overrides"], json!([{ "target": "role", "target_id": 1, "allow": 0, "deny": SEND }]));
+}
+
+#[tokio::test]
+async fn channels_can_be_created_moved_and_deleted_and_the_owner_transfers_before_leaving() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let channel = json!({ "name": "cartas", "kind": "text", "categoryId": 1 });
+    assert_eq!(server.status("POST", "/api/spaces/1/channels", ana, channel.clone()).await, 403);
+    assert_eq!(server.status("POST", "/api/spaces/1/channels", owner, channel.clone()).await, 400);
+    server.must("POST", "/api/spaces/1/categories", owner, json!({ "name": "Jogos" })).await;
+    let created = server.must("POST", "/api/spaces/1/channels", owner, channel).await;
+    assert_eq!(created["channel"]["category_id"], 1);
+    let path = format!("/api/channels/{}", created["channel"]["id"]);
+    server.must("PATCH", &path, owner, json!({ "position": 0 })).await;
+    assert_eq!(home.channels(owner).await, ["cartas", "geral", "Sala"]);
+    server.must("DELETE", "/api/categories/1", owner, json!({})).await;
+    assert_eq!(home.channels(owner).await, ["cartas", "geral", "Sala"]);
+    server.must("DELETE", &path, owner, json!({})).await;
+
+    let to_ana = json!({ "userId": 2 });
+    assert_eq!(server.status("POST", "/api/spaces/1/leave", owner, json!({})).await, 400);
+    assert_eq!(server.status("POST", "/api/spaces/1/transfer", ana, to_ana.clone()).await, 403);
+    server.must("POST", "/api/spaces/1/transfer", owner, to_ana).await;
+    server.must("POST", "/api/spaces/1/leave", owner, json!({})).await;
+    assert_eq!(server.status("GET", "/api/spaces/1", owner, json!({})).await, 404);
+    server.must("DELETE", "/api/spaces/1", ana, json!({})).await;
+    assert_eq!(server.must("GET", "/api/spaces", ana, json!({})).await["spaces"], json!([]));
+}
+
+#[tokio::test]
+async fn members_do_not_spend_invites_and_banned_people_stay_out() {
+    let Home { server, owner, ana } = Home::start().await;
+    let invite = server.must("POST", "/api/spaces/1/invites", &owner, json!({ "maxUses": 1 })).await;
+    server.must("POST", "/api/invites/accept", &ana, invite.clone()).await;
+    {
+        let connection = server.0.db.lease().await.unwrap();
+        let saved = one(&connection, "SELECT uses FROM invites WHERE code = ?", args![invite["code"].as_str().unwrap()]).await.unwrap().unwrap();
+        assert_eq!(int(&saved, "uses"), 0);
+    }
+    assert_eq!(server.status("POST", "/api/invites/accept", &ana, json!({ "code": "nada" })).await, 404);
+    assert_eq!(server.status("POST", "/api/spaces/1/invites", &owner, json!({ "maxUses": 0 })).await, 400);
+    server.must("POST", "/api/spaces/1/leave", &ana, json!({})).await;
+    server.sql("INSERT INTO bans VALUES (1, 2, 'teste', 1)").await;
+    assert_eq!(server.status("POST", "/api/invites/accept", &ana, invite).await, 403);
+}
+
+#[tokio::test]
+async fn messages_have_1_to_4000_characters_and_never_go_to_voice_channels() {
+    let Home { server, ana, .. } = Home::start().await;
+    let sent = server.must("POST", GERAL, &ana, json!({ "body": "  oi  " })).await;
+    assert_eq!(sent["message"]["body"], "oi");
+    assert_eq!(server.status("POST", GERAL, &ana, json!({ "body": "é".repeat(4000) })).await, 201);
+    for bad in [json!(""), json!("   \n"), json!("x".repeat(4001)), json!(5), json!(null)] {
+        assert_eq!(server.status("POST", GERAL, &ana, json!({ "body": bad })).await, 400);
+    }
+    assert_eq!(server.status("POST", "/api/channels/2/messages", &ana, json!({ "body": "oi" })).await, 400);
+}
+
+#[tokio::test]
+async fn history_pages_both_ways_without_gaps_or_repeats() {
+    let Home { server, ana, .. } = Home::start().await;
+    server.sql(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+         INSERT INTO messages (channel_id, author_id, body, created_at) SELECT 1, 2, i, 1 FROM n",
+    ).await;
+    let page = |query: String| {
+        let (server, ana) = (&server, &ana);
+        async move {
+            let page = server.must("GET", &format!("{GERAL}{query}"), ana, json!({})).await;
+            let ids: Vec<i64> = page["messages"].as_array().unwrap().iter().map(|message| message["id"].as_i64().unwrap()).collect();
+            (ids, page["more"].as_bool().unwrap())
+        }
+    };
+    let every: Vec<i64> = (1..=120).collect();
+    let (mut back, mut more) = page(String::new()).await;
+    while more {
+        let (ids, next) = page(format!("?before={}", back[0])).await;
+        back.splice(0..0, ids);
+        more = next;
+    }
+    assert_eq!(back, every);
+    let (mut forward, mut more) = page("?after=0".into()).await;
+    while more {
+        let (ids, next) = page(format!("?after={}", forward.last().unwrap())).await;
+        forward.extend(ids);
+        more = next;
+    }
+    assert_eq!(forward, every);
+    assert_eq!(server.status("GET", &format!("{GERAL}?before=x"), &ana, json!({})).await, 400);
+}
+
+#[tokio::test]
+async fn only_the_author_edits_moderation_deletes_and_retries_do_not_repeat() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let message = json!({ "body": "oi", "nonce": "n1" });
+    let first = server.call("POST", GERAL, ana, message.clone()).await;
+    let again = server.call("POST", GERAL, ana, message).await;
+    assert_eq!((first.status, again.status), (201, 200));
+    assert_eq!(first.body, again.body);
+
+    let mine = format!("/api/messages/{}", first.body["message"]["id"]);
+    assert_eq!(server.status("PATCH", &mine, owner, json!({ "body": "x" })).await, 403);
+    let edited = server.must("PATCH", &mine, ana, json!({ "body": "olá" })).await;
+    assert_eq!(edited["message"]["body"], "olá");
+    assert!(edited["message"]["edited_at"].is_i64());
+
+    let other = home.say(owner, "da dona").await;
+    assert_eq!(server.status("DELETE", &format!("/api/messages/{other}"), ana, json!({})).await, 403);
+    server.must("DELETE", &mine, owner, json!({})).await;
+    assert_eq!(server.status("DELETE", &mine, ana, json!({})).await, 404);
+}
+
+#[tokio::test]
+async fn news_and_private_channels_respect_permissions() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    server.sql("UPDATE channels SET kind = 'news' WHERE id = 1").await;
+    assert_eq!(server.status("POST", GERAL, ana, json!({ "body": "oi" })).await, 403);
+    let sent = home.say(owner, "aviso").await;
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(server.status("GET", GERAL, ana, json!({})).await, 404);
+    assert_eq!(server.status("POST", GERAL, ana, json!({ "body": "oi" })).await, 404);
+    assert_eq!(server.status("DELETE", &format!("/api/messages/{sent}"), ana, json!({})).await, 404);
+}
+
+#[tokio::test]
+async fn unread_counts_only_messages_from_others_until_read() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let unread = |cookie: String| async move {
+        let space = server.must("GET", "/api/spaces/1", &cookie, json!({})).await;
+        let list = server.must("GET", "/api/spaces", &cookie, json!({})).await;
+        assert_eq!(space["channels"][0]["unread"], list["spaces"][0]["unread"]);
+        space["channels"][0]["unread"].as_bool().unwrap()
+    };
+    let id = home.say(owner, "oi").await;
+    assert_eq!((unread(owner.clone()).await, unread(ana.clone()).await), (false, true));
+    server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": id + 1000 })).await;
+    assert!(!unread(ana.clone()).await);
+    home.say(owner, "de novo").await;
+    server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": 1 })).await;
+    assert!(unread(ana.clone()).await);
+}
+
+/// Conexão ao vivo de verdade, por uma porta local.
+struct Live {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    events: Vec<Value>,
+}
+
+impl Live {
+    async fn open(address: &str, cookie: &str, origin: Option<&str>) -> Result<Live, Error> {
+        let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
+        request.headers_mut().insert("cookie", cookie.parse().unwrap());
+        if let Some(origin) = origin {
+            request.headers_mut().insert("origin", origin.parse().unwrap());
+        }
+        let mut live = Live { socket: connect_async(request).await?.0, events: Vec::new() };
+        live.until("ready", |_| true).await;
+        Ok(live)
+    }
+
+    async fn until(&mut self, kind: &str, wanted: impl Fn(&Value) -> bool) {
+        loop {
+            let next = timeout(Duration::from_secs(5), self.socket.next()).await;
+            let message = next.unwrap_or_else(|_| panic!("não chegou {kind}: {:?}", self.events)).unwrap().unwrap();
+            let Message::Text(text) = message else { continue };
+            let event: Value = serde_json::from_str(&text).unwrap();
+            self.events.push(event.clone());
+            if event["type"] == kind && wanted(&event) {
+                return;
+            }
+        }
+    }
+
+    async fn message(&mut self, body: &str) {
+        self.until("message.created", |event| event["message"]["body"] == body).await;
+    }
+}
+
+impl Home {
+    async fn listen(&self) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let app = router(self.server.0.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        address
+    }
+}
+
+#[tokio::test]
+async fn live_messages_reach_only_who_sees_the_channel_even_after_losing_access() {
+    let home = Home::start().await;
+    let address = home.listen().await;
+    let mut ana = Live::open(&address, &home.ana, None).await.unwrap();
+    let mut owner = Live::open(&address, &home.owner, Some(ORIGIN)).await.unwrap();
+    let open = home.server.must("POST", "/api/spaces/1/channels", &home.owner, json!({ "name": "aberto", "kind": "text" })).await;
+    let open = format!("/api/channels/{}/messages", open["channel"]["id"]);
+
+    let id = home.say(&home.owner, "antes").await;
+    ana.message("antes").await;
+    owner.message("antes").await;
+    home.server.must("PATCH", &format!("/api/messages/{id}"), &home.owner, json!({ "body": "mudou" })).await;
+    ana.until("message.updated", |event| event["message"]["body"] == "mudou").await;
+
+    home.deny("role", 1, 0, VIEW).await;
+    ana.until("space.changed", |_| true).await;
+    home.say(&home.owner, "segredo").await;
+    // Esta sai depois: se ela chegou, a anterior já teria chegado.
+    home.server.must("POST", &open, &home.owner, json!({ "body": "marco" })).await;
+    ana.message("marco").await;
+    assert!(!ana.events.iter().any(|event| event["message"]["body"] == "segredo"));
+    owner.message("segredo").await;
+}
+
+#[tokio::test]
+async fn live_refuses_strangers_and_ends_with_the_session() {
+    let home = Home::start().await;
+    let address = home.listen().await;
+    for (cookie, origin, status) in [("", None, 401), (home.owner.as_str(), Some("http://outro.test"), 403)] {
+        match Live::open(&address, cookie, origin).await {
+            Err(Error::Http(reply)) => assert_eq!(reply.status().as_u16(), status),
+            _ => panic!("a conexão deveria ser recusada com {status}"),
+        }
+    }
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    home.server.must("POST", "/api/logout", &home.owner, json!({})).await;
+    let closed = timeout(Duration::from_secs(5), owner.socket.next()).await.unwrap().unwrap().unwrap();
+    assert!(matches!(closed, Message::Close(Some(frame)) if u16::from(frame.code) == 4001));
+}
+
+#[tokio::test]
+async fn closing_one_of_two_connections_keeps_the_person_online() {
+    let home = Home::start().await;
+    let address = home.listen().await;
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    let mut first = Live::open(&address, &home.ana, None).await.unwrap();
+    owner.until("presence", |event| event["userId"] == 2 && event["online"] == true).await;
+    let mut second = Live::open(&address, &home.ana, None).await.unwrap();
+    let mut online: Vec<i64> = second.events[0]["online"].as_array().unwrap().iter().map(|id| id.as_i64().unwrap()).collect();
+    online.sort();
+    assert_eq!(online, [1, 2]);
+
+    first.socket.close(None).await.unwrap();
+    while first.socket.next().await.is_some() {}
+    home.server.must("POST", "/api/channels/1/typing", &home.ana, json!({})).await;
+    owner.until("typing", |event| event["userId"] == 2 && event["name"] == "ana").await;
+    assert!(!owner.events.iter().any(|event| event["online"] == false));
+
+    second.socket.close(None).await.unwrap();
+    owner.until("presence", |event| event["userId"] == 2 && event["online"] == false).await;
+}

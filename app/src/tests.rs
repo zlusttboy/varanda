@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::fs::{File, create_dir_all};
 use std::rc::Rc;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -34,12 +35,16 @@ fn write(app: &AppWindow, text: &str) {
 /// Salva a tela em `target/telas`, que o GitHub guarda para conferência.
 fn photo(window: &MinimalSoftwareWindow, name: &str, width: u32, height: u32) {
     window.set_size(PhysicalSize::new(width, height));
-    slint::platform::update_timers_and_animations();
-    window.request_redraw();
     let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
-    assert!(window.draw_if_needed(|renderer| {
-        renderer.render(&mut pixels, width as usize);
-    }));
+    // O primeiro desenho começa as trocas de cor (120 ms); a foto vale depois delas.
+    for wait in [0, 200] {
+        sleep(Duration::from_millis(wait));
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        assert!(window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, width as usize);
+        }));
+    }
     assert!(pixels.iter().any(|pixel| *pixel != pixels[0]), "a tela {name} saiu vazia");
 
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");

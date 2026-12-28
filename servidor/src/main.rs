@@ -2,6 +2,13 @@ mod app;
 mod auth;
 mod db;
 mod errors;
+mod manage;
+mod messages;
+mod permissions;
+mod realtime;
+mod spaces;
+#[cfg(test)]
+mod tests;
 
 use std::env;
 use std::sync::Arc;
@@ -9,6 +16,7 @@ use std::sync::Arc;
 use app::App;
 use auth::Attempts;
 use db::{Db, Place};
+use realtime::Hub;
 
 /// Variável de ambiente preenchida.
 fn setting(name: &str) -> Option<String> {
@@ -48,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(place, Place::Memory) {
         println!("Só para experimentar: contas e mensagens somem quando ele fecha.");
     }
-    let app = Arc::new(App { db: Db::open(place).await?, origin, attempts: Attempts::default() });
+    let app = Arc::new(App { db: Db::open(place).await?, origin, attempts: Attempts::default(), hub: Hub::default() });
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Varanda aberto em {}", app.origin);
     axum::serve(listener, app::router(app)).with_graceful_shutdown(stop()).await?;

@@ -29,15 +29,12 @@ jobs:
             ~/.cargo/git
             target
           key: servidor-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
-      - run: cargo test -p varanda-servidor
-      # Versões exatas das bibliotecas, para guardar no projeto.
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: versoes
-          path: Cargo.lock
+          restore-keys: servidor-
+      - run: cargo test --locked -p varanda-servidor
 
   app:
+    # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -52,13 +49,14 @@ jobs:
             ~/.cargo/git
             target
           key: app-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
-      - run: cargo test --release -p varanda
+          restore-keys: app-
+      - run: cargo test --locked --release -p varanda
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: telas
           path: target/telas
-      - run: cargo build --release -p varanda
+      - run: cargo build --locked --release -p varanda
       - name: Abrir o programa e medir o peso
         shell: pwsh
         run: |

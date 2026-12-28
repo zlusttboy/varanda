@@ -14,7 +14,7 @@ use crate::db::{Db, Row, args, begin, number, one, run};
 use crate::errors::{Result, fail, internal, text};
 
 const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode";
-const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)";
+pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)";
 const COOKIE: &str = "varanda_sid";
 const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS: i64 = 24 * 60 * 60 * 1000;
@@ -40,6 +40,11 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 
 fn new_token() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(random::<32>()?))
+}
+
+/// Código de convite: curto o bastante para copiar à mão.
+pub fn new_code() -> Result<String> {
+    Ok(URL_SAFE_NO_PAD.encode(random::<9>()?))
 }
 
 async fn derive(password: String, salt: Vec<u8>) -> Result<[u8; 64]> {
@@ -187,7 +192,7 @@ pub async fn login(db: &Db, attempts: &Attempts, body: &Row) -> Result<Row> {
 }
 
 /// Identifica a sessão sem expor o token.
-fn session_key(headers: &HeaderMap) -> Option<String> {
+pub fn session_key(headers: &HeaderMap) -> Option<String> {
     let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
     cookies.split(';').find_map(|part| part.trim().strip_prefix(COOKIE)?.strip_prefix('=')).map(hash_token)
 }
@@ -217,8 +222,13 @@ pub async fn end_session(db: &Db, headers: &HeaderMap, secure: bool) -> Result<S
 pub async fn require_user(db: &Db, headers: &HeaderMap) -> Result<Row> {
     let refuse = || fail(StatusCode::UNAUTHORIZED, "Entre na sua conta para continuar.");
     let key = session_key(headers).ok_or_else(refuse)?;
+    session_user(db, &key).await?.ok_or_else(refuse)
+}
+
+/// Dono de uma sessão que ainda vale.
+pub async fn session_user(db: &Db, key: &str) -> Result<Option<Row>> {
     let sql = format!("SELECT {USER} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?");
-    one(&*db.lease().await?, &sql, args![key, now()]).await?.ok_or_else(refuse)
+    Ok(one(&*db.lease().await?, &sql, args![key, now()]).await?)
 }
 
 /// Troca a senha e encerra todas as sessões, menos `keep`.
