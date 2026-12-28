@@ -285,9 +285,11 @@ async fn permissions_follow_owner_roles_everyone_role_override_and_person() {
     home.deny("user", 2, 0, VIEW).await;
     assert_eq!(home.perms(2).await, 0);
 
-    // Administração ignora as exceções, e o silêncio deixa só ver.
+    // Administração ignora as exceções.
     home.server.must("PATCH", &format!("/api/roles/{role}"), &home.owner, json!({ "perms": ADMIN })).await;
     assert_eq!(home.perms(2).await, ALL);
+    // Em silêncio, a pessoa só vê o que já podia ver sem administrar.
+    home.deny("user", 2, 0, 0).await;
     home.server.sql("UPDATE members SET muted_until = 9999999999999").await;
     assert_eq!((home.perms(2).await, home.perms(1).await), (VIEW, ALL));
 }
@@ -578,8 +580,14 @@ async fn live_refuses_strangers_and_ends_with_the_session() {
     }
     let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
     home.server.must("POST", "/api/logout", &home.owner, json!({})).await;
-    let closed = timeout(Duration::from_secs(5), owner.socket.next()).await.unwrap().unwrap().unwrap();
-    assert!(matches!(closed, Message::Close(Some(frame)) if u16::from(frame.code) == 4001));
+    // Antes do fim ainda chega o aviso de que ela mesma está online.
+    let closed = loop {
+        match timeout(Duration::from_secs(5), owner.socket.next()).await.unwrap().unwrap().unwrap() {
+            Message::Close(frame) => break frame,
+            _ => continue,
+        }
+    };
+    assert_eq!(closed.map(|frame| u16::from(frame.code)), Some(4001));
 }
 
 #[tokio::test]
