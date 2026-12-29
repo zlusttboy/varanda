@@ -57,14 +57,22 @@ struct Client {
     user: i64,
     session: String,
     events: Sender<Utf8Bytes>,
-    call: Option<InCall>,
     sounded: Option<Instant>,
+}
+
+impl Client {
+    /// Com a fila cheia, a conexão já vai cair.
+    fn send(&self, event: &Json) {
+        let _ = self.events.try_send(event.to_string().into());
+    }
 }
 
 #[derive(Default)]
 struct Board {
     count: u64,
     clients: HashMap<u64, Client>,
+    /// Pessoa e chamada de cada conexão. Fica até a conexão terminar de fechar, mesmo que ela já não receba nada.
+    calls: HashMap<u64, (i64, InCall)>,
     passes: Passes,
 }
 
@@ -98,70 +106,62 @@ impl Hub {
     /// Tira o passe e avisa a própria pessoa, se ela estava nesta chamada.
     pub fn expel(&self, channel: i64, user: i64) {
         let mut board = self.board();
-        if let Some(people) = board.passes.get_mut(&channel) {
+        let Board { clients, calls, passes, .. } = &mut *board;
+        if let Some(people) = passes.get_mut(&channel) {
             people.remove(&user);
         }
-        board.passes.retain(|_, people| !people.is_empty());
-        let there = board.clients.values_mut().filter(|client| client.user == user);
-        for client in there.filter(|client| client.call.as_ref().is_some_and(|call| call.channel == channel)) {
-            client.call = None;
-            // Com a fila cheia, a conexão já vai cair.
-            let _ = client.events.try_send(json!({ "type": "call.lost" }).to_string().into());
+        passes.retain(|_, people| !people.is_empty());
+        for (id, _) in calls.extract_if(|_, (person, call)| *person == user && call.channel == channel) {
+            if let Some(client) = clients.get(&id) {
+                client.send(&json!({ "type": "call.lost" }));
+            }
         }
     }
 
     /// Quem está em chamada em cada canal.
     pub fn calls(&self) -> HashMap<i64, Vec<Json>> {
-        let mut calls: HashMap<i64, Vec<Json>> = HashMap::new();
-        for client in self.board().clients.values() {
-            if let Some(call) = &client.call {
-                calls.entry(call.channel).or_default().push(call.event(client.user));
-            }
+        let mut found: HashMap<i64, Vec<Json>> = HashMap::new();
+        for (user, call) in self.board().calls.values() {
+            found.entry(call.channel).or_default().push(call.event(*user));
         }
-        calls
+        found
     }
 
-    /// Muda a chamada da conexão. Devolve os canais de onde a pessoa saiu e se algo mudou.
+    /// Muda a chamada da conexão. Devolve os canais de onde a pessoa saiu e se há algo novo a contar.
     fn set_call(&self, id: u64, user: i64, next: Option<InCall>) -> (Vec<i64>, bool) {
         let mut board = self.board();
-        let mut left = Vec::new();
-        // A pessoa fica em uma chamada só, mesmo com o app aberto em dois lugares.
-        for (other, client) in board.clients.iter_mut().filter(|(_, client)| client.user == user) {
-            if (*other == id || next.is_some())
-                && let Some(old) = client.call.take_if(|call| *other != id || next.as_ref() != Some(&*call))
-                && next.as_ref().is_none_or(|next| next.channel != old.channel)
-            {
-                left.push(old.channel);
-            }
+        if next.as_ref() == board.calls.get(&id).map(|(_, call)| call) {
+            return (Vec::new(), false);
         }
-        let Some(client) = board.clients.get_mut(&id) else { return (left, false) };
-        let changed = client.call != next;
-        client.call = next;
-        (left, changed)
+        // A pessoa fica em uma chamada só, mesmo com o app aberto em dois lugares.
+        let old = board.calls.extract_if(|other, (person, _)| *other == id || (*person == user && next.is_some()));
+        let mut from: Vec<i64> = old.map(|(_, (_, call))| call.channel).collect();
+        let Some(next) = next else { return (from, false) };
+        from.retain(|channel| *channel != next.channel);
+        board.calls.insert(id, (user, next));
+        (from, true)
     }
 
     fn call_of(&self, id: u64) -> Option<InCall> {
-        self.board().clients.get(&id)?.call.clone()
+        self.board().calls.get(&id).map(|(_, call)| call.clone())
     }
 
     /// Toca para quem está na mesma chamada.
     fn sound(&self, id: u64, sound: &str) {
         let mut board = self.board();
-        let Some(client) = board.clients.get_mut(&id) else { return };
-        let Some(call) = &client.call else { return };
-        if !SOUNDS.contains(&sound) || client.sounded.is_some_and(|at| at.elapsed() < BETWEEN_SOUNDS) {
+        let Board { clients, calls, passes, .. } = &mut *board;
+        let Some((user, InCall { channel, .. })) = calls.get(&id) else { return };
+        let may = passes.get(channel).and_then(|people| people.get(user)) == Some(&true);
+        let Some(client) = clients.get_mut(&id) else { return };
+        if !may || !SOUNDS.contains(&sound) || client.sounded.is_some_and(|at| at.elapsed() < BETWEEN_SOUNDS) {
             return;
         }
-        let (user, channel) = (client.user, call.channel);
-        if board.passes.get(&channel).and_then(|people| people.get(&user)) != Some(&true) {
-            return;
-        }
-        if let Some(client) = board.clients.get_mut(&id) {
-            client.sounded = Some(Instant::now());
-        }
-        let text = Utf8Bytes::from(json!({ "type": "sound", "userId": user, "sound": sound }).to_string());
-        for client in board.clients.values().filter(|client| client.call.as_ref().is_some_and(|call| call.channel == channel)) {
-            let _ = client.events.try_send(text.clone());
+        client.sounded = Some(Instant::now());
+        let event = json!({ "type": "sound", "userId": user, "sound": sound });
+        for (other, (_, call)) in calls.iter() {
+            if let Some(client) = clients.get(other).filter(|_| call.channel == *channel) {
+                client.send(&event);
+            }
         }
     }
 
@@ -185,7 +185,7 @@ impl Hub {
         let first = !board.clients.values().any(|client| client.user == user);
         board.count += 1;
         let id = board.count;
-        board.clients.insert(id, Client { user, session, events, call: None, sounded: None });
+        board.clients.insert(id, Client { user, session, events, sounded: None });
         (id, first, receiver)
     }
 
