@@ -16,7 +16,35 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
+  # O computador do dono não compila nada: [checar] na mensagem só procura erros, em poucos minutos.
+  checar:
+    if: ${{ contains(github.event.head_commit.message, '[checar]') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable; rustup default stable
+      - uses: actions/cache/restore@v6
+        id: guardado
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: checar-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: checar-
+      - run: cargo check --locked --all-targets
+      - uses: actions/cache/save@v6
+        if: always() && steps.guardado.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: checar-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+
   servidor:
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,7 +65,7 @@ jobs:
 
   app:
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
-    if: ${{ !contains(github.event.head_commit.message, '[servidor]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -54,6 +82,14 @@ jobs:
             target
           key: app-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: app-
+      # As chamadas do teste passam por um LiveKit de verdade, aberto só durante ele.
+      - name: Baixar o LiveKit do teste
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_windows_amd64.zip -OutFile livekit.zip
+          if ((Get-FileHash livekit.zip).Hash -ne 'e97e314cde8907ed0a99aebca43f569f9e1ddb0a04e995c37bd04c4acf202734') { throw 'O arquivo do LiveKit não é o esperado.' }
+          Expand-Archive livekit.zip -DestinationPath livekit
+          "LIVEKIT_SERVER=$PWD\livekit\livekit-server.exe" >> $env:GITHUB_ENV
       # O teste da janela conversa com o servidor de verdade.
       - run: cargo build --locked --release -p varanda-servidor
       - run: cargo test --locked --release -p varanda

@@ -1,7 +1,8 @@
 import { ScrollView } from "std-widgets.slint";
 import { AttachItem, FileItem, Home, MessageItem, OptionItem, Panel, ReactionItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Glyph, Hint, IconButton, RowButton } from "widgets.slint";
+import { Stage } from "call.slint";
+import { Avatar, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
 
 component DayLine inherits HorizontalLayout {
     in property <string> day;
@@ -798,34 +799,6 @@ component Composer inherits VerticalLayout {
     }
 }
 
-component Notice inherits VerticalLayout {
-    in property <string> title;
-    in property <string> text;
-
-    alignment: center;
-    spacing: 8px;
-    padding: 32px;
-
-    Text {
-        text: root.title;
-        color: Theme.text;
-        font-size: 24px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-
-    Text {
-        text: root.text;
-        color: Theme.soft;
-        font-size: 16px;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-
-    @children
-}
-
 component History inherits ScrollView {
     in property <bool> side;
     /// Canal ou tópico que ela mostra.
@@ -1018,7 +991,8 @@ export component Thread inherits Rectangle {
 export component Chat inherits VerticalLayout {
     in property <bool> members-open;
     callback toggle-members();
-    property <bool> voice: Home.channel-kind == "voice";
+    /// Sala da chamada no lugar das mensagens.
+    property <bool> voice: Home.channel-kind == "voice" || Home.stage;
 
     HorizontalLayout {
         height: 60px;
@@ -1042,6 +1016,23 @@ export component Chat inherits VerticalLayout {
             font-size: 16px;
             vertical-alignment: center;
             accessible-live-region: polite;
+        }
+
+        if Home.direct && Home.channel != 0 && (Home.may-connect || Home.busy-line): VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: Home.stage ? @image-url("icones/conversas.svg") : @image-url("icones/ligar.svg");
+                ink: Home.busy-line && !Home.stage ? Theme.action : Theme.soft;
+                label: Home.stage ? "Voltar para as mensagens" : Home.busy-line ? "Ver a chamada" : "Ligar";
+                clicked => {
+                    if (Home.stage || Home.busy-line) {
+                        Home.show-stage(!Home.stage);
+                    } else {
+                        Home.join-call(Home.channel);
+                    }
+                }
+            }
         }
 
         if Home.space-ready: VerticalLayout {
@@ -1115,10 +1106,7 @@ export component Chat inherits VerticalLayout {
         text: Home.may-channels ? "Crie um canal na coluna da esquerda." : "Peça acesso a quem cuida do servidor.";
     }
 
-    if Home.channel != 0 && root.voice: Notice {
-        title: Home.channel-name;
-        text: "As chamadas de voz ainda não funcionam nesta versão.";
-    }
+    if Home.channel != 0 && root.voice: Stage { }
 
     if Home.channel != 0 && !root.voice: History {
         place: Home.channel;

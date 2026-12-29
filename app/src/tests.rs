@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{File, create_dir_all};
 use std::net::TcpListener;
 use std::process::{Child, Command};
@@ -6,15 +7,31 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
+use livekit::options::TrackPublishOptions;
+use livekit::prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
+use livekit::webrtc::video_stream::native::NativeVideoStream;
+use livekit::{Room, RoomEvent, RoomOptions};
 use reqwest::Method;
 use serde_json::{Value, json};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent, set_platform};
 use slint::{ComponentHandle, EventLoopError, Global, LogicalPosition, Model, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::time::interval;
 
 use crate::api::Api;
+use crate::call::{Gadgets, picture, shrink};
 use crate::home::Varanda;
+use crate::settings::Settings;
+use crate::sound::{self, BLOCK, Mixer};
 use crate::{AppWindow, Home, MessageItem, Panel, Theme, files, view};
 
 type Task = Box<dyn FnOnce() + Send>;
@@ -127,6 +144,23 @@ impl Screen {
     }
 }
 
+/// O LiveKit de verdade, só durante o teste.
+struct Media(Child);
+
+impl Media {
+    fn start() -> Self {
+        let file = std::env::var("LIVEKIT_SERVER").expect("LIVEKIT_SERVER precisa apontar para o livekit-server");
+        let child = Command::new(file).args(["--dev", "--bind", "127.0.0.1", "--node-ip", "127.0.0.1"]).spawn();
+        Media(child.expect("o LiveKit não abriu"))
+    }
+}
+
+impl Drop for Media {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
 /// O servidor de verdade, com o banco na memória, só durante o teste.
 struct Server(Child, String);
 
@@ -135,7 +169,11 @@ impl Server {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let base = format!("http://127.0.0.1:{port}");
         let file = format!("{}/../target/release/varanda-servidor{}", env!("CARGO_MANIFEST_DIR"), std::env::consts::EXE_SUFFIX);
-        let child = Command::new(&file).env("PORT", port.to_string()).env("ORIGIN", &base).spawn();
+        let mut command = Command::new(&file);
+        command.env("PORT", port.to_string()).env("ORIGIN", &base);
+        // As chaves do LiveKit aberto com `--dev`.
+        command.env("LIVEKIT_URL", "ws://127.0.0.1:7880").env("LIVEKIT_API_KEY", "devkey").env("LIVEKIT_API_SECRET", "secret");
+        let child = command.spawn();
         Server(child.expect("compile antes o servidor: cargo build --release -p varanda-servidor"), base)
     }
 }
@@ -157,6 +195,112 @@ impl Friend<'_> {
     fn say(&self, channel: i32, body: &str) {
         self.ask(Method::POST, &format!("/api/channels/{channel}/messages"), json!({ "body": body }));
     }
+}
+
+/// O que a amiga recebe na chamada.
+#[derive(Default)]
+struct Seen {
+    /// Telas que chegaram com imagem, por quem mostra.
+    screens: HashSet<String>,
+    out: bool,
+}
+
+/// A amiga na chamada, com voz e vídeo inventados.
+struct Guest {
+    room: Room,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Friend<'_> {
+    /// Conexão ao vivo dela: conta em que chamada está.
+    fn wire(&self) -> UnboundedSender<String> {
+        let (signals, mut heard) = unbounded_channel();
+        let (sayings, wire) = unbounded_channel();
+        self.1.spawn(self.0.clone().listen(signals, wire));
+        self.1.block_on(heard.recv()).expect("a conexão ao vivo não abriu");
+        self.1.spawn(async move { while heard.recv().await.is_some() {} });
+        sayings
+    }
+
+    fn join_call(&self, channel: i32) -> Guest {
+        let pass = self.ask(Method::POST, &format!("/api/channels/{channel}/call"), Value::Null);
+        let (url, token) = (pass["url"].as_str().unwrap().to_owned(), pass["token"].as_str().unwrap().to_owned());
+        let (room, mut events) = self.1.block_on(Room::connect(&url, &token, RoomOptions::default())).expect("a amiga não entrou na chamada");
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let notes = seen.clone();
+        self.1.spawn(async move {
+            while let Some(event) = events.recv().await {
+                match event {
+                    RoomEvent::TrackSubscribed { track: RemoteTrack::Video(track), publication, participant } if publication.source() == TrackSource::Screenshare => {
+                        let notes = notes.clone();
+                        tokio::spawn(async move {
+                            let mut video = NativeVideoStream::new(track.rtc_track());
+                            while let Some(frame) = video.next().await {
+                                if frame.buffer.width() > 16 {
+                                    notes.lock().unwrap().screens.insert(participant.identity().0);
+                                }
+                            }
+                        });
+                    }
+                    RoomEvent::Disconnected { .. } => notes.lock().unwrap().out = true,
+                    _ => {}
+                }
+            }
+        });
+        Guest { room, seen }
+    }
+
+    fn talk(&self, guest: &Guest) {
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), sound::RATE, 1, 0);
+        let track = LocalAudioTrack::create_audio_track("voz", RtcAudioSource::Native(source.clone()));
+        let options = TrackPublishOptions { source: TrackSource::Microphone, dtx: false, ..Default::default() };
+        self.1.block_on(guest.room.local_participant().publish_track(LocalTrack::Audio(track), options)).unwrap();
+        self.1.spawn(async move {
+            let voice = sound::tones("corneta", 0.8);
+            let mut clock = interval(Duration::from_millis(10));
+            for block in voice.chunks_exact(BLOCK).cycle() {
+                clock.tick().await;
+                let frame = AudioFrame { data: block.into(), sample_rate: sound::RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
+                source.capture_frame(&frame).await.unwrap();
+            }
+        });
+    }
+
+    /// Um vídeo com uma faixa que anda, para dar para ver que chegou certo.
+    fn film(&self, guest: &Guest, kind: TrackSource, width: u32, height: u32) {
+        let source = NativeVideoSource::new(VideoResolution { width, height }, kind == TrackSource::Screenshare);
+        let track = LocalVideoTrack::create_video_track("video", RtcVideoSource::Native(source.clone()));
+        let options = TrackPublishOptions { source: kind, simulcast: false, ..Default::default() };
+        self.1.block_on(guest.room.local_participant().publish_track(LocalTrack::Video(track), options)).unwrap();
+        self.1.spawn(async move {
+            let mut clock = interval(Duration::from_millis(66));
+            for step in 0u32.. {
+                clock.tick().await;
+                source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, stripes(width, height, step)));
+            }
+        });
+    }
+}
+
+/// Metade esquerda clara e metade direita escura, com uma faixa que anda.
+fn stripes(width: u32, height: u32, step: u32) -> I420Buffer {
+    let mut image = I420Buffer::new(width, height);
+    let line = image.strides().0 as usize;
+    let (y, u, v) = image.data_mut();
+    for row in y.chunks_exact_mut(line) {
+        for (x, light) in row.iter_mut().enumerate() {
+            let x = x as u32;
+            *light = if (x + step * 4) % width < width / 16 { 235 } else if x < width / 2 { 170 } else { 60 };
+        }
+    }
+    u.fill(150);
+    v.fill(100);
+    image
+}
+
+/// Quem está na sala da chamada: nome, se é uma tela e se há imagem.
+fn seats(home: &Home) -> Vec<(String, bool, bool)> {
+    home.get_seats().iter().map(|seat| (seat.name.into(), seat.screen, seat.video)).collect()
 }
 
 fn last_message(home: &Home) -> String {
@@ -186,6 +330,7 @@ fn tie(name: &str, tie: &str) -> (String, String) {
 #[test]
 fn two_friends_use_the_app_from_sign_up_to_roles() {
     let tasks = Runtime::new().unwrap();
+    let _media = Media::start();
     let mut server = Server::start();
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let queue = Queue::default();
@@ -564,6 +709,114 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_save("Praia".into(), 0);
     screen.until("mudar o nome do grupo", |home| home.get_channel_name() == "Praia" && home.get_panel() == Panel::None);
 
+    // Chamada no canal de voz. Aqui não há microfone nem câmera, e ela segue assim mesmo.
+    screen.home().invoke_open_space(1);
+    screen.until("voltar ao servidor", |home| home.get_space_ready() && !home.get_direct());
+    let (geral, sala) = (channel(&screen.home(), "geral").unwrap().id, channel(&screen.home(), "Sala").unwrap().id);
+    screen.home().invoke_open_channel(sala);
+    screen.until("abrir o canal de voz", |home| home.get_channel() == sala && home.get_may_connect());
+    screen.photo("chamada-vazia", 1100, 720);
+    let hers = ana.wire();
+    let guest = ana.join_call(sala);
+    let on = |channel: i32| json!({ "type": "voice", "state": { "channelId": channel, "camera": true, "screen": true } }).to_string();
+    hers.send(on(sala)).unwrap();
+    screen.until("ver a amiga na chamada", |home| seats(home) == [("Ana Clara".into(), false, false)]);
+    assert!(screen.home().get_channels().iter().any(|item| item.kind == "person" && item.name == "Ana Clara"));
+    screen.photo("chamada-de-fora", 1100, 720);
+    screen.home().invoke_join_call(sala);
+    screen.until("entrar na chamada", |home| home.get_call_status() == 1 && seats(home).iter().any(|seat| seat.0 == "dona"));
+    screen.until("avisar que falta microfone", |home| home.get_told().starts_with("Nenhum microfone"));
+    ana.talk(&guest);
+    ana.film(&guest, TrackSource::Camera, 640, 360);
+    let hears = |home: &Home| home.get_seats().iter().any(|seat| seat.person == 2 && seat.video && seat.speaking);
+    screen.until("ver e ouvir a amiga", hears);
+    screen.photo("chamada", 1100, 720);
+    screen.photo("chamada-estreita", 720, 660);
+    ana.film(&guest, TrackSource::Screenshare, 1280, 720);
+    screen.until("ver a tela dela", |home| seats(home).first() == Some(&("Ana Clara".into(), true, true)));
+    screen.photo("chamada-tela", 1100, 720);
+    screen.photo("chamada-tela-estreita", 720, 660);
+    app.global::<Theme>().set_light(true);
+    screen.photo("chamada-tela-clara", 1100, 720);
+    app.global::<Theme>().set_light(false);
+    // Vista grande, a imagem vem maior.
+    let small = screen.home().get_seats().row_data(0).unwrap().picture.size().width;
+    screen.home().invoke_watch(2, true);
+    screen.photo("chamada-video-grande", 1100, 720);
+    screen.until("receber a tela maior", |home| home.get_watched().size().width > small);
+    screen.photo("chamada-video-grande", 1100, 720);
+    screen.press(Key::Escape);
+    assert_eq!(screen.home().get_panel(), Panel::None);
+
+    // Volume, ajustes e sons.
+    screen.home().invoke_open_panel(Panel::Volume, 2);
+    screen.turn();
+    screen.press(Key::RightArrow);
+    assert_eq!(screen.home().get_volume(), 110);
+    screen.photo("volume", 1100, 720);
+    screen.press(Key::LeftArrow);
+    screen.home().invoke_open_panel(Panel::Voice, 0);
+    screen.turn();
+    screen.photo("ajustes-de-voz", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Sounds, 0);
+    screen.home().invoke_play_sound(0);
+    screen.photo("sons", 1100, 720);
+    screen.home().invoke_close_panel();
+
+    // Desligar o microfone chega aos outros.
+    let muted = |wanted: bool| {
+        let voice = ana.ask(Method::GET, "/api/spaces/1", Value::Null)["voice"].clone();
+        voice.as_array().unwrap().iter().any(|event| event["userId"] == 1 && event["state"]["muted"] == wanted)
+    };
+    screen.until("chegar com o microfone ligado", |_| muted(false));
+    screen.home().invoke_toggle_microphone();
+    screen.until("desligar o microfone", |home| home.get_muted() && muted(true));
+    screen.home().invoke_toggle_camera();
+    screen.until("avisar que falta câmera", |home| home.get_told().starts_with("Nenhuma câmera") && !home.get_camera_on());
+
+    // A própria tela chega à amiga.
+    screen.home().invoke_toggle_screen();
+    screen.until("listar as telas", |home| home.get_sources().row_count() > 0);
+    screen.photo("mostrar-tela", 1100, 720);
+    screen.home().invoke_pick_screen(0);
+    screen.until("mostrar a tela para a amiga", |home| home.get_screen_on() && guest.seen.lock().unwrap().screens.contains("1"));
+    screen.photo("mostrando-a-tela", 1100, 720);
+    screen.home().invoke_toggle_screen();
+    screen.until("parar de mostrar a tela", |home| !home.get_screen_on());
+
+    // A chamada continua enquanto a pessoa lê outro canal.
+    screen.home().invoke_open_channel(geral);
+    screen.until("ler outro canal", |home| home.get_channel() == geral && home.get_loaded());
+    screen.photo("barra-da-chamada", 1100, 720);
+    screen.home().invoke_go_to_call();
+    screen.until("voltar à chamada", |home| home.get_channel() == sala && hears(home));
+
+    // Quem perde o acesso sai também do LiveKit.
+    screen.home().invoke_open_panel(Panel::Channel, sala);
+    let target = screen.home().get_rule_targets().iter().position(|name| name == "Ana Clara").unwrap();
+    screen.home().invoke_pick_rule_target(target as i32);
+    screen.home().invoke_set_rule(1, 2);
+    screen.until("tirar a amiga da chamada", |home| guest.seen.lock().unwrap().out && seats(home).len() == 1);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_leave_call();
+    screen.until("sair da chamada", |home| home.get_call() == 0 && seats(home).is_empty());
+
+    // Uma amiga liga na conversa a dois.
+    hers.send(on(private)).unwrap();
+    screen.until("tocar", |home| home.get_ringing() == private && home.get_ringer_name() == "Ana Clara");
+    screen.photo("amiga-ligando", 1100, 720);
+    screen.photo("amiga-ligando-estreita", 720, 660);
+    screen.home().invoke_answer(true);
+    screen.until("atender", |home| home.get_call() == private && home.get_stage() && home.get_call_status() == 1 && seats(home).len() == 2);
+    screen.photo("chamada-direta", 1100, 720);
+    screen.home().invoke_show_stage(false);
+    screen.until("voltar às mensagens", |home| !home.get_stage() && home.get_loaded());
+    screen.photo("chamada-direta-mensagens", 1100, 720);
+    screen.home().invoke_leave_call();
+    drop(hers);
+    screen.home().invoke_open_direct(group);
+    screen.until("voltar ao grupo", |home| home.get_channel_name() == "Praia" && home.get_loaded());
+
     // Bloqueio: volta para o painel da pessoa e fecha a conversa a dois, sem apagar nada.
     screen.home().invoke_open_panel(Panel::Person, 2);
     screen.photo("pessoa", 1100, 720);
@@ -657,4 +910,68 @@ fn photos_shrink_to_fit_and_other_files_have_no_preview() {
     let icon = files::from_pixels(2, 1, vec![9; 8]).unwrap();
     assert_eq!(files::picture(&icon, files::SMALL).unwrap().width(), 2);
     assert!(files::preview(b"texto").is_none());
+}
+
+#[test]
+fn voices_mix_with_their_own_volume_and_late_ones_catch_up() {
+    let mut mixer = Mixer::default();
+    // Um bloco só ainda espera: a internet pode atrasar o próximo.
+    mixer.voice("a", 1, &[1000; BLOCK]);
+    assert_eq!(mixer.block(), [0; BLOCK]);
+    mixer.voice("a", 1, &[1000; BLOCK]);
+    mixer.voice("b", 2, &[2000; 2 * BLOCK]);
+    mixer.volume(2, 0.5);
+    assert_eq!(mixer.block(), [2000; BLOCK]);
+    // Somar não estoura, e quem não quer ouvir não ouve.
+    mixer.volume(1, 2.0);
+    mixer.voice("a", 1, &[30_000; BLOCK]);
+    mixer.block();
+    assert_eq!(mixer.block()[0], i16::MAX);
+    mixer.voice("a", 1, &[1000; 2 * BLOCK]);
+    mixer.deaf = true;
+    assert_eq!(mixer.block(), [0; BLOCK]);
+    mixer.deaf = false;
+    // Uma voz muito atrasada pula para o presente.
+    mixer.voice("a", 1, &[1; 20 * BLOCK]);
+    mixer.hang_up("b");
+    assert_eq!((0..5).filter(|_| mixer.block()[0] != 0).count(), 2);
+}
+
+#[test]
+fn every_sound_of_the_panel_is_heard_and_ends() {
+    let extra = ["entrar", "sair", "chamar"];
+    for name in sound::SOUNDS.iter().map(|(name, _)| *name).chain(extra) {
+        let samples = sound::tones(name, 0.2);
+        let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+        assert!((1500..20_000).contains(&peak), "{name}: {peak}");
+        assert!(samples.len() < 2 * sound::RATE as usize, "{name}");
+        let mut mixer = Mixer::default();
+        mixer.effect(samples.clone());
+        (0..=samples.len() / BLOCK).for_each(|_| drop(mixer.block()));
+        assert_eq!(mixer.block(), [0; BLOCK], "{name}");
+    }
+}
+
+#[test]
+fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
+    assert_eq!(shrink((1920, 1080), (640, 640)), (640, 360));
+    assert_eq!(shrink((320, 180), (640, 640)), (320, 180));
+    assert_eq!(shrink((1080, 1920), (300, 200)), (112, 200));
+    let mut image = stripes(640, 360, 8);
+    let plain = picture(&mut image, (320, 320), false);
+    let mirror = picture(&mut image, (320, 320), true);
+    assert_eq!((plain.width(), plain.height()), (320, 180));
+    // O lado claro é o esquerdo; no espelho, o direito.
+    let light = |pixels: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, x: usize| pixels.as_slice()[90 * 320 + x].g;
+    assert!(light(&plain, 40) > light(&plain, 200) + 50);
+    assert!(light(&mirror, 279) > light(&mirror, 119) + 50);
+}
+
+#[test]
+fn voice_settings_survive_a_restart_and_a_broken_file() {
+    let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
+    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into() };
+    assert_eq!(Settings::read(&settings.text()), settings);
+    assert_eq!(Settings::read("{quebrado"), Settings::default());
+    assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
 }

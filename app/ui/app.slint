@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
+import { Ringing } from "call.slint";
 import { Chat, Thread } from "chat.slint";
 import {
     AttachItem, ChannelItem, CheckItem, DirectItem, FileItem, Home, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
-    ReactionItem, ResultItem, RuleItem, SpaceItem, Tile
+    ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem, Tile
 } from "home.slint";
 import { Panels } from "panels.slint";
 import { Members, Sidebar } from "sidebar.slint";
@@ -10,7 +11,7 @@ import { Button, Field } from "widgets.slint";
 
 export {
     AttachItem, ChannelItem, CheckItem, DirectItem, FileItem, Home, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
-    ReactionItem, ResultItem, RuleItem, SpaceItem, Theme, Tile
+    ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem, Theme, Tile
 }
 
 /// Piso de ladrilho hidráulico: dois desenhos em xadrez.
@@ -191,7 +192,7 @@ component Inside inherits Rectangle {
     // Por cima dos painéis, para aparecer também com a foto aberta.
     if Home.told != "": Rectangle {
         x: 256px + (root.width - 256px - self.width) / 2;
-        y: 76px;
+        y: Home.ringing != 0 ? 164px : 76px;
         width: min(root.width - 304px, told.preferred-width + 32px);
         height: 44px;
         border-radius: 8px;
@@ -210,6 +211,12 @@ component Inside inherits Rectangle {
             overflow: elide;
             accessible-live-region: polite;
         }
+    }
+
+    if Home.ringing != 0: Ringing {
+        x: 256px + (root.width - 256px - self.width) / 2;
+        y: 76px;
+        width: min(root.width - 288px, 480px);
     }
 }
 

@@ -1,5 +1,7 @@
 //! O que acontece dentro do app: guarda o estado, faz os pedidos e atualiza a tela.
 
+mod call;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -15,15 +17,18 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel, Weak};
 use tokio::runtime::Handle;
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::api::{Api, Signal, query};
+use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
+use crate::settings::Settings;
 use crate::view::{self, ADMIN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
+use call::{Calling, Shelf};
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
@@ -168,6 +173,18 @@ struct State {
     query: String,
     results: Vec<Value>,
     results_more: bool,
+    /// Chamada em que a pessoa está.
+    call: Option<Calling>,
+    /// Só a última chamada pedida vale.
+    turns: u64,
+    /// Quem está em chamada, em todos os canais que a pessoa vê.
+    calls: view::Calls,
+    /// Na conversa direta, mostra a chamada no lugar das mensagens.
+    stage: bool,
+    /// Canal que está chamando, ou 0, e quem ligou.
+    ringing: i64,
+    ringer: i64,
+    shelf: Shelf,
 }
 
 impl State {
@@ -180,6 +197,14 @@ impl State {
         self.channel = 0;
         self.main = Talk::default();
         self.typing.clear();
+        self.stage = false;
+    }
+
+    /// Junta o que o servidor contou sobre quem está em chamada.
+    fn note_calls(&mut self, voice: &[Value]) {
+        for event in voice {
+            self.calls.insert(int(event, "userId"), (int(event, "channelId"), event["state"].clone()));
+        }
     }
 
     fn talk(&self, side: bool) -> &Talk {
@@ -362,6 +387,7 @@ struct Lists {
     perms: Rc<VecModel<CheckItem>>,
     holders: Rc<VecModel<CheckItem>>,
     rules: Rc<VecModel<RuleItem>>,
+    seats: Rc<VecModel<SeatItem>>,
 }
 
 #[derive(Clone)]
@@ -372,6 +398,9 @@ pub struct Varanda {
     state: Rc<RefCell<State>>,
     lists: Rc<Lists>,
     live: Rc<RefCell<Option<JoinHandle<()>>>>,
+    /// O que vai pela conexão ao vivo.
+    wire: Rc<RefCell<Option<UnboundedSender<String>>>>,
+    settings: Rc<RefCell<Settings>>,
 }
 
 fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
@@ -407,7 +436,16 @@ async fn upload(api: Api, path: String, file: Attachment) -> Result<String, Stri
 
 impl Varanda {
     pub fn connect(app: &AppWindow, api: Api, tasks: Handle) -> Self {
-        let this = Self { window: app.as_weak(), api, tasks, state: Rc::default(), lists: Rc::default(), live: Rc::default() };
+        let this = Self {
+            window: app.as_weak(),
+            api,
+            tasks,
+            state: Rc::default(),
+            lists: Rc::default(),
+            live: Rc::default(),
+            wire: Rc::default(),
+            settings: Rc::new(RefCell::new(Settings::load())),
+        };
         this.bind(app);
         this
     }
@@ -430,6 +468,8 @@ impl Varanda {
         home.set_role_perms(self.lists.perms.clone().into());
         home.set_role_members(self.lists.holders.clone().into());
         home.set_rules(self.lists.rules.clone().into());
+        home.set_seats(self.lists.seats.clone().into());
+        home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         home.on_tile(view::tile);
         home.on_glaze(view::glaze);
@@ -600,6 +640,31 @@ impl Varanda {
         on!(home.on_set_rule, |this, index, value| this.set_rule(index as usize, value));
         on!(home.on_ask, |this, what, target| this.ask(&what, target.into()));
         on!(home.on_confirm, |this| this.confirm());
+        on!(home.on_join_call, |this, channel| this.join_call(channel.into()));
+        on!(home.on_leave_call, |this| this.end_call(""));
+        on!(home.on_toggle_microphone, |this| this.toggle_microphone());
+        on!(home.on_toggle_deaf, |this| this.toggle_deaf());
+        on!(home.on_toggle_camera, |this| this.toggle_camera());
+        on!(home.on_toggle_screen, |this| this.toggle_screen());
+        on!(home.on_pick_screen, |this, index| this.pick_screen(index as usize));
+        on!(home.on_go_to_call, |this| this.go_to_call());
+        on!(home.on_show_stage, |this, on| {
+            this.state.borrow_mut().stage = on;
+            this.paint();
+        });
+        on!(home.on_play_sound, |this, index| this.play_sound(index as usize));
+        on!(home.on_answer, |this, yes| this.answer(yes));
+        on!(home.on_fit, |this, person, screen, width, height| this.fit(Key { person: person.into(), screen }, width, height));
+        on!(home.on_watch, |this, person, screen| this.watch(Key { person: person.into(), screen }));
+        on!(home.on_toggle_fullscreen, |this| {
+            if let Some(app) = this.window.upgrade() {
+                app.window().set_fullscreen(!app.window().is_fullscreen());
+            }
+        });
+        on!(home.on_pick_gadget, |this, kind, index| this.pick_gadget(kind as usize, index as usize));
+        on!(home.on_choose_key, |this| this.choose_key());
+        on!(home.on_clear_key, |this| this.clear_key());
+        on!(home.on_change_volume, |this, volume| this.set_volume(volume));
         on!(home.on_copied, |this, text| {
             if let Some(app) = this.window.upgrade() {
                 app.invoke_copy(text);
@@ -699,6 +764,7 @@ impl Varanda {
     }
 
     fn signed_out(&self, message: &str) {
+        self.end_call("");
         if let Some(live) = self.live.borrow_mut().take() {
             live.abort();
         }
@@ -715,7 +781,9 @@ impl Varanda {
 
     fn start_live(&self) {
         let (sender, mut signals) = unbounded_channel();
-        let task = self.tasks.spawn(self.api.clone().listen(sender));
+        let (wire, sayings) = unbounded_channel();
+        *self.wire.borrow_mut() = Some(wire);
+        let task = self.tasks.spawn(self.api.clone().listen(sender, sayings));
         if let Some(old) = self.live.borrow_mut().replace(task) {
             old.abort();
         }
@@ -737,8 +805,11 @@ impl Varanda {
         match text(&event, "type") {
             "ready" => {
                 state.online = list(&event, "online").iter().filter_map(Value::as_i64).collect();
+                state.calls.clear();
+                state.note_calls(list(&event, "voice"));
                 drop(state);
                 self.home(|home| home.set_connected(true));
+                self.report();
                 self.reload();
                 return;
             }
@@ -754,6 +825,18 @@ impl Varanda {
                     self.refresh_space();
                 }
                 return;
+            }
+            "voice" => {
+                drop(state);
+                return self.heard_voice(&event);
+            }
+            "sound" => {
+                drop(state);
+                return self.heard_sound(text(&event, "sound"));
+            }
+            "call.lost" => {
+                drop(state);
+                return self.end_call("Seu acesso a esta chamada mudou.");
             }
             "people.changed" | "direct.changed" => {
                 drop(state);
@@ -949,6 +1032,7 @@ impl Varanda {
             if state.detail_asked != asked {
                 return;
             }
+            state.note_calls(list(&detail, "voice"));
             state.detail = detail;
             let current = state.channel;
             let next = if state.channel_row(current).is_some() {
@@ -1703,6 +1787,9 @@ impl Varanda {
         if panel == Panel::Channel && self.state.borrow().space_perm(MANAGE_ROLES) {
             self.load_rules();
         }
+        if panel == Panel::Voice {
+            self.load_gadgets();
+        }
     }
 
     fn close_panel(&self) {
@@ -1710,7 +1797,9 @@ impl Varanda {
             home.set_panel(Panel::None);
             home.set_error(Default::default());
             home.set_picture(Default::default());
+            home.set_watched(Default::default());
         });
+        self.stop_watching();
         self.state.borrow_mut().shown = Default::default();
     }
 
@@ -1961,8 +2050,9 @@ impl Varanda {
                 unread: space["unread"] == true && id(space) != state.space,
             });
             view::sync(&self.lists.spaces, spaces.collect());
-            view::sync(&self.lists.channels, if state.direct { Vec::new() } else { view::channels(&state.detail) });
-            view::sync(&self.lists.directs, view::directs(&state.directs, state.me));
+            let speaking = state.call.as_ref().map(|call| call.speaking.clone()).unwrap_or_default();
+            view::sync(&self.lists.channels, if state.direct { Vec::new() } else { view::channels(&state.detail, &state.calls, &speaking) });
+            view::sync(&self.lists.directs, view::directs(&state.directs, state.me, &state.calls));
             let news = |rows: &[Value]| rows.iter().any(|row| row["unread"] == true && id(row) != state.space);
             let requests = list(&state.people, "incoming").len();
             home.set_direct(state.direct);
@@ -2025,6 +2115,7 @@ impl Varanda {
             typing.sort_by_key(|(_, since)| *since);
             home.set_typing(view::typing_line(&typing.into_iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()).into());
         });
+        self.paint_call();
         self.home(|home| self.paint_panel(home, home.get_panel()));
         self.fetch_pictures();
     }
@@ -2077,7 +2168,7 @@ impl Varanda {
                 home.set_outside(names_after("Escolha uma pessoa", state.outside().map(|friend| text(friend, "display_name"))));
                 view::sync(&self.lists.persons, view::group(group, state.me, &state.online));
             }
-            _ => {}
+            _ => self.paint_call_panel(home, panel, &state),
         }
         home.set_target(state.target as i32);
         if let (Panel::Channel, Some(channel)) = (panel, state.channel_row(state.target)) {

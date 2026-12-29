@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
+import { CallBar } from "call.slint";
 import { Avatar, Glyph, IconButton, RowButton, SpaceTile } from "widgets.slint";
 
 component News inherits Text {
@@ -50,7 +51,7 @@ component DirectRow inherits HorizontalLayout {
     row := RowButton {
         horizontal-stretch: 1;
         height: 44px;
-        label: root.direct.name + (root.fresh ? ", mensagens novas" : "");
+        label: root.direct.name + (root.fresh ? ", mensagens novas" : "") + (root.direct.calling ? ", em chamada" : "");
         selected: root.current;
         clicked => { Home.open-direct(root.direct.id); }
 
@@ -88,6 +89,11 @@ component DirectRow inherits HorizontalLayout {
 
             if root.fresh: News {
                 text: "Novas";
+            }
+
+            if root.direct.calling: Glyph {
+                source: @image-url("icones/ligar.svg");
+                ink: Theme.action;
             }
         }
     }
@@ -148,6 +154,53 @@ component ChannelRow inherits HorizontalLayout {
             label: "Configurar " + root.channel.name;
             clicked => { Home.open-panel(Panel.channel, root.channel.id); }
         }
+    }
+}
+
+/// Quem está no canal de voz acima.
+component VoiceRow inherits HorizontalLayout {
+    in property <ChannelItem> person;
+
+    height: 32px;
+    padding-left: 38px;
+    padding-right: 10px;
+    spacing: 8px;
+    accessible-role: text;
+    accessible-label: root.person.name + (root.person.deafened ? ", não está ouvindo" : root.person.muted ? ", microfone desligado" : "") + (root.person.speaking ? ", falando" : "");
+
+    VerticalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            border-width: root.person.speaking ? 2px : 0px;
+            border-color: Theme.unread;
+
+            Avatar {
+                width: 20px;
+                height: 20px;
+                person: root.person.id;
+                name: root.person.name;
+            }
+        }
+    }
+
+    Text {
+        text: root.person.name;
+        color: root.person.speaking ? Theme.text : Theme.soft;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    if root.person.muted || root.person.deafened: Glyph {
+        size: 16px;
+        source: root.person.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/microfone-mudo.svg");
     }
 }
 
@@ -369,7 +422,11 @@ export component Sidebar inherits Rectangle {
                         }
                     }
 
-                    if item.kind != "category": ChannelRow {
+                    if item.kind == "person": VoiceRow {
+                        person: item;
+                    }
+
+                    if item.kind != "category" && item.kind != "person": ChannelRow {
                         channel: item;
                     }
                 }
@@ -381,6 +438,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
+
+        if Home.call != 0: CallBar { }
 
         Rectangle {
             height: 1px;

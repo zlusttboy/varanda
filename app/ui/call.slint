@@ -1,0 +1,427 @@
+import { Home, Panel, SeatItem } from "home.slint";
+import { Theme } from "theme.slint";
+import { Avatar, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
+
+/// Botão da chamada. `lit`: a câmera ou a tela está saindo. `off`: a pessoa se calou ou não ouve.
+component Control inherits FocusScope {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> lit;
+    in property <bool> off;
+    callback clicked();
+
+    property <color> fill: root.lit ? Theme.action : root.off ? transparent : Theme.raised;
+
+    width: 44px;
+    height: 44px;
+    enabled: !Home.covered;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 22px;
+        border-width: root.has-focus ? 2px : root.lit ? 0px : 1px;
+        border-color: root.has-focus ? Theme.text : root.off ? Theme.error : Theme.line;
+        background: touch.pressed ? root.fill.darker(12%) : touch.has-hover ? (root.off ? Theme.error.transparentize(85%) : root.fill.brighter(8%)) : root.fill;
+        animate background { duration: 120ms; easing: ease-out; }
+    }
+
+    Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: root.lit ? Theme.on-action : root.off ? Theme.error : Theme.text;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        Hint {
+            text: root.label;
+        }
+    }
+}
+
+/// Uma pessoa ou uma tela na chamada.
+component Seat inherits Rectangle {
+    in property <SeatItem> seat;
+    in property <bool> here;
+    property <int> person: root.seat.person;
+    property <string> title: root.seat.screen ? "Tela de " + root.seat.name : root.seat.name;
+    property <bool> near: touch.has-hover || volume.hovered || volume.has-focus || bigger.hovered || bigger.has-focus;
+    property <length> face: max(36px, min(96px, root.height * 0.45));
+
+    function measure() {
+        Home.fit(root.seat.person, root.seat.screen, root.width / 1px, root.height / 1px);
+    }
+
+    init => { root.measure(); }
+    changed width => { root.measure(); }
+    changed height => { root.measure(); }
+    changed person => { root.measure(); }
+
+    border-radius: 12px;
+    clip: true;
+    background: Theme.shutter;
+    accessible-role: groupbox;
+    accessible-label: root.title + (root.seat.deafened ? ", não está ouvindo" : root.seat.muted && !root.seat.screen ? ", microfone desligado" : "") + (root.seat.speaking ? ", falando" : "");
+
+    if !root.seat.video && !root.seat.screen: Avatar {
+        width: root.face;
+        height: root.face;
+        person: root.seat.person;
+        name: root.seat.name;
+    }
+
+    if !root.seat.video && root.seat.screen: Text {
+        text: "Abrindo a tela…";
+        color: Theme.soft;
+        font-size: 16px;
+    }
+
+    if root.seat.video: Image {
+        width: 100%;
+        height: 100%;
+        source: root.seat.picture;
+        image-fit: root.seat.screen ? contain : cover;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.seat.video && !Home.covered;
+        mouse-cursor: root.seat.video ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { Home.watch(root.seat.person, root.seat.screen); }
+    }
+
+    Rectangle {
+        x: 8px;
+        y: root.height - self.height - 8px;
+        width: min(root.width - 16px, tag.preferred-width);
+        height: 28px;
+        border-radius: 6px;
+        background: Theme.shutter.transparentize(root.seat.video ? 15% : 100%);
+
+        tag := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+
+            if !root.seat.screen && (root.seat.muted || root.seat.deafened): Glyph {
+                size: 16px;
+                source: root.seat.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/microfone-mudo.svg");
+                ink: Theme.error;
+            }
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.width - self.width - 8px;
+        y: 8px;
+        width: buttons.preferred-width;
+        height: 36px;
+        border-radius: 8px;
+        opacity: root.near ? 1 : 0;
+        background: Theme.shutter;
+
+        buttons := HorizontalLayout {
+            volume := IconButton {
+                visible: root.here && !root.seat.mine && !root.seat.screen;
+                size: self.visible ? 36px : 0px;
+                icon: @image-url("icones/voz.svg");
+                label: "Volume de " + root.seat.name;
+                clicked => { Home.open-panel(Panel.volume, root.seat.person); }
+            }
+
+            bigger := IconButton {
+                visible: root.seat.video;
+                size: self.visible ? 36px : 0px;
+                icon: @image-url("icones/maximizar.svg");
+                label: "Ver maior";
+                clicked => { Home.watch(root.seat.person, root.seat.screen); }
+            }
+        }
+    }
+
+    // Quem fala ganha um contorno, por cima do vídeo.
+    Rectangle {
+        border-radius: 12px;
+        border-width: root.seat.speaking ? 3px : 0px;
+        border-color: Theme.unread;
+    }
+}
+
+/// Todos na chamada. Com uma tela sendo mostrada, ela fica grande e as pessoas vão para uma faixa embaixo.
+component Room inherits Rectangle {
+    in property <bool> here;
+    property <length> gap: 12px;
+    property <int> people: Home.seats.length - Home.screens;
+    property <int> main: Home.screens > 0 ? Home.screens : root.people;
+    property <length> strip: Home.screens > 0 && root.people > 0 ? min(120px, root.height * 0.25) : 0px;
+    property <length> tall: root.height - (root.strip > 0px ? root.strip + root.gap : 0px);
+    property <int> columns: root.main <= 1 || (root.main == 2 && root.width < 480px) ? 1 : root.main <= 4 ? 2 : root.main <= 9 ? 3 : 4;
+    property <int> rows: max(1, ceil(root.main / root.columns));
+    property <length> wide: (root.width - root.gap * (root.columns - 1)) / root.columns;
+    property <length> cell-width: Home.screens > 0 ? root.wide : min(root.wide, 640px);
+    property <length> cell-height: min((root.tall - root.gap * (root.rows - 1)) / root.rows, Home.screens > 0 ? 9999px : root.cell-width * 0.7);
+    property <length> left: (root.width - root.columns * (root.cell-width + root.gap) + root.gap) / 2;
+    property <length> top: (root.tall - root.rows * (root.cell-height + root.gap) + root.gap) / 2;
+    property <length> slim: min(168px, (root.width - root.gap * (root.people - 1)) / max(1, root.people));
+
+    for item[index] in Home.seats: Seat {
+        property <bool> big: index < root.main;
+        property <int> row: floor(index / root.columns);
+        property <int> spot: index - root.main;
+        // A última linha incompleta fica no meio.
+        property <int> missing: self.row == root.rows - 1 ? root.rows * root.columns - root.main : 0;
+
+        seat: item;
+        here: root.here;
+        x: self.big ? root.left + (mod(index, root.columns) + self.missing / 2) * (root.cell-width + root.gap)
+            : (root.width - root.people * (root.slim + root.gap) + root.gap) / 2 + self.spot * (root.slim + root.gap);
+        y: self.big ? root.top + self.row * (root.cell-height + root.gap) : root.height - root.strip;
+        width: self.big ? root.cell-width : root.slim;
+        height: self.big ? root.cell-height : root.strip;
+    }
+}
+
+component Status inherits Text {
+    color: Theme.soft;
+    font-size: 16px;
+    horizontal-alignment: center;
+    overflow: elide;
+    accessible-live-region: polite;
+}
+
+/// Sala da chamada: quem está nela e os botões.
+export component Stage inherits VerticalLayout {
+    property <bool> here: Home.call != 0 && Home.call == Home.channel;
+
+    vertical-stretch: 1;
+    padding: 20px;
+    spacing: 16px;
+
+    if Home.seats.length == 0: Notice {
+        vertical-stretch: 1;
+        title: root.here ? "Conectando…" : "Ninguém na chamada";
+    }
+
+    if Home.seats.length > 0: Room {
+        vertical-stretch: 1;
+        here: root.here;
+    }
+
+    if root.here && Home.seats.length > 0 && (Home.call-status != 1 || !Home.call-speak || Home.screen-on): Status {
+        text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…"
+            : !Home.call-speak ? "Você pode ouvir, mas não falar aqui." : "Sua tela está aparecendo para todos.";
+    }
+
+    if root.here: HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        if Home.call-speak: Control {
+            icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
+            label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
+            off: Home.muted || Home.deafened;
+            clicked => { Home.toggle-microphone(); }
+        }
+
+        Control {
+            icon: Home.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/fone.svg");
+            label: Home.deafened ? "Voltar a ouvir" : "Parar de ouvir";
+            off: Home.deafened;
+            clicked => { Home.toggle-deaf(); }
+        }
+
+        if Home.call-speak: Control {
+            icon: Home.camera-on ? @image-url("icones/camera.svg") : @image-url("icones/camera-fechada.svg");
+            label: Home.camera-on ? "Desligar câmera" : "Ligar câmera";
+            lit: Home.camera-on;
+            clicked => { Home.toggle-camera(); }
+        }
+
+        if Home.call-speak: Control {
+            icon: Home.screen-on ? @image-url("icones/tela-fechada.svg") : @image-url("icones/tela.svg");
+            label: Home.screen-on ? "Parar de mostrar a tela" : "Mostrar a tela";
+            lit: Home.screen-on;
+            clicked => { Home.toggle-screen(); }
+        }
+
+        if Home.call-speak: Control {
+            icon: @image-url("icones/sons.svg");
+            label: "Painel de sons";
+            clicked => { Home.open-panel(Panel.sounds, 0); }
+        }
+
+        Control {
+            icon: @image-url("icones/ajustes.svg");
+            label: "Ajustes de voz";
+            clicked => { Home.open-panel(Panel.voice, 0); }
+        }
+
+        Button {
+            danger: true;
+            text: "Sair";
+            enabled: !Home.covered;
+            clicked => { Home.leave-call(); }
+        }
+    }
+
+    if !root.here && Home.may-connect: HorizontalLayout {
+        alignment: center;
+
+        Button {
+            text: Home.call != 0 ? "Trocar para esta chamada" : Home.direct && !Home.busy-line ? "Ligar" : "Entrar na chamada";
+            enabled: !Home.covered;
+            clicked => { Home.join-call(Home.channel); }
+        }
+    }
+
+    if !root.here && !Home.may-connect: Status {
+        height: 44px;
+        vertical-alignment: center;
+        text: "Você pode ver quem está aqui, mas não entrar.";
+    }
+}
+
+/// Fica na coluna de canais enquanto a pessoa passeia por outras telas.
+export component CallBar inherits VerticalLayout {
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        height: 56px;
+        padding: 8px;
+        spacing: 2px;
+
+        RowButton {
+            horizontal-stretch: 1;
+            label: "Ir para a chamada em " + Home.call-title;
+            clicked => { Home.go-to-call(); }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 8px;
+
+                Glyph {
+                    source: @image-url("icones/voz.svg");
+                    ink: Theme.action;
+                }
+
+                Text {
+                    text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…" : Home.call-title;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        if Home.call-speak: VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
+                ink: Home.muted || Home.deafened ? Theme.error : Theme.soft;
+                label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
+                clicked => { Home.toggle-microphone(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: @image-url("icones/desligar.svg");
+                label: "Sair da chamada";
+                clicked => { Home.leave-call(); }
+            }
+        }
+    }
+}
+
+/// Um amigo está ligando. Dá para atender mesmo com um painel aberto.
+export component Ringing inherits Rectangle {
+    height: 76px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.raised;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000066;
+    accessible-role: groupbox;
+    accessible-label: Home.ringer-name + " está ligando";
+
+    TouchArea { }
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Avatar {
+                person: Home.ringer;
+                name: Home.ringer-name;
+            }
+        }
+
+        Text {
+            text: Home.ringer-name + " está ligando";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            accessible-live-region: assertive;
+        }
+
+        Button {
+            horizontal-stretch: 0;
+            plain: true;
+            text: "Agora não";
+            clicked => { Home.answer(false); }
+        }
+
+        Button {
+            horizontal-stretch: 0;
+            text: "Atender";
+            clicked => { Home.answer(true); }
+        }
+    }
+}

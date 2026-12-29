@@ -1,11 +1,24 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch }
 
 export struct Tile { first: color, second: color, corners: string, center: string }
 
 export struct SpaceItem { id: int, name: string, unread: bool }
 
-/// Linha da coluna de canais. `kind`: category, text, news ou voice.
-export struct ChannelItem { id: int, name: string, kind: string, unread: bool }
+/// Linha da coluna de canais. `kind`: category, text, news, voice ou person, que é quem está no canal de voz acima.
+export struct ChannelItem { id: int, name: string, kind: string, unread: bool, speaking: bool, muted: bool, deafened: bool }
+
+/// Pessoa ou tela na sala da chamada.
+export struct SeatItem {
+    person: int,
+    name: string,
+    screen: bool,
+    mine: bool,
+    video: bool,
+    picture: image,
+    speaking: bool,
+    muted: bool,
+    deafened: bool,
+}
 
 /// `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
 export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image }
@@ -54,7 +67,7 @@ export struct MemberItem { id: int, name: string, detail: string, color: color, 
 export struct CheckItem { id: int, label: string, on: bool }
 
 /// Conversa a dois ou grupo. `person` é a outra pessoa, ou 0 em grupo.
-export struct DirectItem { id: int, name: string, person: int, unread: bool }
+export struct DirectItem { id: int, name: string, person: int, unread: bool, calling: bool }
 
 /// `tie`: friends, incoming, outgoing, blocked, member (dá para tirar do grupo) ou vazio.
 export struct PersonItem { id: int, name: string, detail: string, tie: string, online: bool, heading: string }
@@ -132,6 +145,44 @@ export global Home {
     in property <string> told;
     /// Há um arquivo sendo arrastado sobre a janela.
     in property <bool> dropping;
+
+    // Chamada
+    /// Canal da chamada em que a pessoa está, ou 0.
+    in property <int> call;
+    in property <string> call-title;
+    /// 0 conectando, 1 ligada, 2 voltando.
+    in property <int> call-status;
+    in property <bool> call-speak;
+    in property <bool> muted;
+    in property <bool> deafened;
+    in property <bool> camera-on;
+    in property <bool> screen-on;
+    in property <bool> may-connect;
+    /// Há alguém em chamada no canal aberto.
+    in property <bool> busy-line;
+    /// Na conversa direta, a chamada está no lugar das mensagens.
+    in property <bool> stage;
+    /// Primeiro as telas, depois as pessoas.
+    in property <[SeatItem]> seats;
+    in property <int> screens;
+    /// Canal que está chamando, ou 0.
+    in property <int> ringing;
+    in property <int> ringer;
+    in property <string> ringer-name;
+    in property <image> watched;
+    in property <bool> watched-screen;
+    in property <[CheckItem]> sources;
+    in property <[string]> sounds;
+    in property <[string]> microphones;
+    in property <int> microphone;
+    in property <[string]> speakers;
+    in property <int> speaker;
+    in property <[string]> cameras;
+    in property <int> camera;
+    /// Nome da tecla de falar; vazio com o microfone sempre aberto.
+    in property <string> talk-key;
+    in-out property <bool> choosing-key;
+    in property <int> volume;
 
     // Painéis
     in property <bool> busy;
@@ -243,5 +294,27 @@ export global Home {
     /// unfriend, block, kick ou leave-group.
     callback ask(what: string, id: int);
     callback confirm();
+
+    callback join-call(channel: int);
+    callback leave-call();
+    callback toggle-microphone();
+    callback toggle-deaf();
+    callback toggle-camera();
+    /// Abre a escolha da tela ou, se já há uma saindo, para.
+    callback toggle-screen();
+    callback pick-screen(index: int);
+    callback go-to-call();
+    callback show-stage(on: bool);
+    callback play-sound(index: int);
+    callback answer(yes: bool);
+    /// Tamanho em que um vídeo aparece.
+    callback fit(person: int, screen: bool, width: float, height: float);
+    callback watch(person: int, screen: bool);
+    callback toggle-fullscreen();
+    /// `kind`: 0 microfone, 1 saída de som, 2 câmera.
+    callback pick-gadget(kind: int, index: int);
+    callback choose-key();
+    callback clear-key();
+    callback change-volume(volume: int);
     callback copied(text: string);
 }

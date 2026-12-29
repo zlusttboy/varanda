@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Check, Choice, Field, IconButton, RowButton } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -1186,6 +1186,240 @@ component Picture inherits Rectangle {
     }
 }
 
+/// Escolha da tela ou da janela que os outros vão ver.
+component Screens inherits Frame {
+    title: "Mostrar a tela";
+    wide: 520px;
+
+    if Home.sources.length == 0 && Home.error == "": Text {
+        text: "Procurando telas e janelas…";
+        color: Theme.soft;
+        font-size: 16px;
+    }
+
+    if Home.sources.length > 0: VerticalLayout {
+        for item[index] in Home.sources: RowButton {
+            inside: true;
+            height: 44px;
+            label: item.label;
+            clicked => { Home.pick-screen(index); }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+
+                Glyph {
+                    source: item.on ? @image-url("icones/maximizar.svg") : @image-url("icones/tela.svg");
+                }
+
+                Text {
+                    text: item.label;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+component Sounds inherits Frame {
+    title: "Painel de sons";
+
+    for row in ceil(Home.sounds.length / 2): HorizontalLayout {
+        spacing: 12px;
+
+        for column in 2: Button {
+            horizontal-stretch: 1;
+            plain: true;
+            text: Home.sounds[row * 2 + column];
+            clicked => { Home.play-sound(row * 2 + column); }
+        }
+    }
+}
+
+component Volume inherits Frame {
+    title: "Volume de " + Home.target-name;
+    init => { bar.focus(); }
+
+    HorizontalLayout {
+        spacing: 16px;
+
+        bar := Slider {
+            horizontal-stretch: 1;
+            label: "Volume";
+            value: Home.volume;
+            moved(value) => { Home.change-volume(value); }
+        }
+
+        Text {
+            width: 56px;
+            text: Home.volume + "%";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    Text {
+        text: "Só muda para você.";
+        color: Theme.soft;
+        font-size: 14px;
+    }
+}
+
+component VoiceSettings inherits Frame {
+    title: "Ajustes de voz";
+    init => { first.focus(); }
+
+    first := Choice {
+        label: "Microfone";
+        options: Home.microphones;
+        index: Home.microphone;
+        picked(index) => { Home.pick-gadget(0, index); }
+    }
+
+    Choice {
+        label: "Saída de som";
+        options: Home.speakers;
+        index: Home.speaker;
+        picked(index) => { Home.pick-gadget(1, index); }
+    }
+
+    Choice {
+        label: "Câmera";
+        options: Home.cameras;
+        index: Home.camera;
+        picked(index) => { Home.pick-gadget(2, index); }
+    }
+
+    Line { }
+
+    Heading {
+        text: "Apertar para falar";
+    }
+
+    Text {
+        text: Home.talk-key == "" ? "O microfone fica aberto a chamada toda." : "O microfone só abre enquanto você segura " + Home.talk-key + ", mesmo com outro programa na frente.";
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    Actions {
+        if Home.talk-key != "" && !Home.choosing-key: Button {
+            plain: true;
+            text: "Deixar sempre aberto";
+            clicked => { Home.clear-key(); }
+        }
+
+        Button {
+            text: Home.choosing-key ? "Aperte uma tecla" : "Escolher tecla";
+            clicked => { Home.choose-key(); }
+        }
+    }
+}
+
+/// Um vídeo da chamada na janela inteira.
+component Watch inherits Rectangle {
+    background: #000000;
+
+    function measure() {
+        Home.fit(Home.target, Home.watched-screen, view.width / 1px, view.height / 1px);
+    }
+
+    init => {
+        root.measure();
+        whole.focus();
+    }
+    changed width => { root.measure(); }
+    changed height => { root.measure(); }
+
+    TouchArea { }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                Home.close-panel();
+                return accept;
+            }
+            reject
+        }
+
+        view := Rectangle {
+            y: 60px;
+            height: parent.height - 60px;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: Home.watched;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: title.text;
+            }
+
+            TouchArea {
+                double-clicked => { Home.toggle-fullscreen(); }
+            }
+        }
+
+        Rectangle {
+            y: 0px;
+            height: 60px;
+            background: Theme.wall;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 12px;
+                spacing: 4px;
+
+                title := Text {
+                    text: Home.watched-screen ? "Tela de " + Home.target-name : Home.target-name;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    whole := IconButton {
+                        inside: true;
+                        icon: @image-url("icones/maximizar.svg");
+                        label: "Tela cheia";
+                        clicked => { Home.toggle-fullscreen(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        inside: true;
+                        icon: @image-url("icones/fechar.svg");
+                        label: "Fechar";
+                        clicked => { Home.close-panel(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component Confirm inherits Frame {
     title: Home.confirm-title;
     init => { cancel.focus(); }
@@ -1230,4 +1464,9 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.person: Person { }
     if Home.panel == Panel.new-group: NewGroup { }
     if Home.panel == Panel.group: EditGroup { }
+    if Home.panel == Panel.voice: VoiceSettings { }
+    if Home.panel == Panel.screens: Screens { }
+    if Home.panel == Panel.sounds: Sounds { }
+    if Home.panel == Panel.volume: Volume { }
+    if Home.panel == Panel.watch: Watch { }
 }

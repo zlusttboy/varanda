@@ -2,8 +2,14 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod api;
+mod call;
+mod camera;
 mod files;
 mod home;
+mod keys;
+mod screen;
+mod settings;
+mod sound;
 #[cfg(test)]
 mod tests;
 mod view;

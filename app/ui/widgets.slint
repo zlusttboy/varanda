@@ -140,6 +140,35 @@ export component Button inherits FocusScope {
     }
 }
 
+/// Texto grande no meio de uma área sem conteúdo.
+export component Notice inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+
+    alignment: center;
+    spacing: 8px;
+    padding: 32px;
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 24px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.text != "": Text {
+        text: root.text;
+        color: Theme.soft;
+        font-size: 16px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
 /// Desenho no meio da altura de uma linha.
 export component Glyph inherits VerticalLayout {
     in property <image> source;
@@ -183,6 +212,7 @@ export component IconButton inherits FocusScope {
     in property <string> label;
     in property <bool> inside;
     in property <length> size: 36px;
+    in property <color> ink: Theme.soft;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
 
@@ -212,7 +242,7 @@ export component IconButton inherits FocusScope {
         width: 20px;
         height: 20px;
         source: root.icon;
-        colorize: touch.has-hover ? Theme.text : Theme.soft;
+        colorize: touch.has-hover ? Theme.text : root.ink;
         accessible-role: none;
     }
 
@@ -299,7 +329,7 @@ export component Avatar inherits Rectangle {
     Text {
         text: Home.initial(root.name);
         color: #12312d;
-        font-size: 16px;
+        font-size: max(16px, root.width * 0.42);
         font-weight: 700;
         accessible-role: none;
     }
@@ -441,6 +471,75 @@ export component Choice inherits VerticalLayout {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Barra de volume. Arrastar, clicar ou usar as setas; quem usa guarda o valor.
+export component Slider inherits FocusScope {
+    in property <string> label;
+    in property <int> value;
+    in property <int> maximum: 200;
+    in property <int> step: 10;
+    callback moved(value: int);
+
+    function set(value: float) {
+        root.moved(clamp(round(value / root.step) * root.step, 0, root.maximum));
+    }
+
+    height: 36px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-action-increment => { root.set(root.value + root.step); }
+    accessible-action-decrement => { root.set(root.value - root.step); }
+
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+            root.set(root.value + root.step);
+            return accept;
+        }
+        if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+            root.set(root.value - root.step);
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.line;
+
+        Rectangle {
+            x: 0px;
+            width: knob.x + knob.width / 2;
+            border-radius: 3px;
+            background: Theme.action;
+        }
+    }
+
+    knob := Rectangle {
+        x: (root.width - self.width) * root.value / root.maximum;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        background: Theme.action;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        moved => { root.set((self.mouse-x - 10px) / (root.width - 20px) * root.maximum); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.focus();
+                root.set((self.mouse-x - 10px) / (root.width - 20px) * root.maximum);
             }
         }
     }

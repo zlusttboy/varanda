@@ -154,17 +154,33 @@ fn name_color(detail: &Value, person: i64) -> Option<Color> {
     list(detail, "roles").iter().find(|role| role["color"].is_string() && has(id(role))).map(|role| color(text(role, "color")))
 }
 
-/// Canais soltos primeiro, depois cada categoria com os seus.
-pub fn channels(detail: &Value) -> Vec<ChannelItem> {
+/// Em que canal cada pessoa está em chamada, e como.
+pub type Calls = HashMap<i64, (i64, Value)>;
+
+/// Canais soltos primeiro, depois cada categoria com os seus. Embaixo do canal de voz vem quem está nele.
+pub fn channels(detail: &Value, calls: &Calls, speaking: &HashSet<i64>) -> Vec<ChannelItem> {
     let item = |row: &Value, kind: &str| ChannelItem {
         id: id(row) as i32,
         name: text(row, "name").into(),
         kind: kind.into(),
         unread: row["unread"] == true,
+        ..ChannelItem::default()
+    };
+    let talking = |channel: i64| {
+        let there = list(detail, "members").iter().filter_map(move |member| Some((member, calls.get(&id(member)).filter(|(place, _)| *place == channel)?)));
+        there.map(|(member, (_, how))| ChannelItem {
+            id: id(member) as i32,
+            name: text(member, "display_name").into(),
+            kind: "person".into(),
+            unread: false,
+            speaking: speaking.contains(&id(member)),
+            muted: how["muted"] == true,
+            deafened: how["deafened"] == true,
+        })
     };
     let inside = |category: Option<i64>| {
         let rows = list(detail, "channels").iter().filter(move |row| row["category_id"].as_i64() == category);
-        rows.map(|row| item(row, text(row, "kind"))).collect::<Vec<_>>()
+        rows.flat_map(|row| std::iter::once(item(row, text(row, "kind"))).chain(talking(id(row)))).collect::<Vec<_>>()
     };
     let mut items = inside(None);
     for category in list(detail, "categories") {
@@ -180,7 +196,7 @@ fn others(direct: &Value, me: i64) -> impl Iterator<Item = &Value> {
 }
 
 /// Nome do grupo ou, sem ele, de quem está na conversa.
-fn direct_name(direct: &Value, me: i64) -> String {
+pub fn direct_name(direct: &Value, me: i64) -> String {
     let names: Vec<_> = others(direct, me).map(|member| text(member, "display_name")).collect();
     match (text(direct, "name"), names.is_empty()) {
         ("", true) => "Grupo só com você".into(),
@@ -197,12 +213,13 @@ pub fn conversation(direct: &Value, me: i64) -> Value {
     json!({ "space": { "id": id(direct), "name": name, "owner_id": owner }, "direct": true, "channels": [channel], "members": direct["members"] })
 }
 
-pub fn directs(rows: &[Value], me: i64) -> Vec<DirectItem> {
+pub fn directs(rows: &[Value], me: i64, calls: &Calls) -> Vec<DirectItem> {
     let item = |row: &Value| DirectItem {
         id: id(row) as i32,
         name: direct_name(row, me).into(),
         person: others(row, me).next().filter(|_| row["group"] != true).map_or(0, id) as i32,
         unread: row["unread"] == true,
+        calling: calls.values().any(|(channel, _)| *channel == int(row, "channel_id")),
     };
     rows.iter().map(item).collect()
 }

@@ -5,7 +5,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::cookie::{CookieStore, Jar};
 use reqwest::{Client, Method, RequestBuilder, Response, Url};
 use serde_json::Value;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -87,10 +87,11 @@ impl Api {
     }
 
     /// Mantém a conexão ao vivo e tenta de novo quando cai, até a sessão acabar ou ninguém mais ouvir.
-    pub async fn listen(self, signals: UnboundedSender<Signal>) {
+    /// `sayings` vai para o servidor; o que foi dito sem conexão se perde, e a janela conta de novo ao voltar.
+    pub async fn listen(self, signals: UnboundedSender<Signal>, mut sayings: UnboundedReceiver<String>) {
         let mut wait = Duration::from_secs(1);
         loop {
-            let (ended, worked) = self.connection(&signals).await;
+            let (ended, worked) = self.connection(&signals, &mut sayings).await;
             let signal = if ended { Signal::Ended } else { Signal::Down };
             if signals.send(signal).is_err() || ended {
                 return;
@@ -101,7 +102,7 @@ impl Api {
     }
 
     /// Uma conexão, do começo ao fim. Devolve se a sessão acabou e se ela chegou a funcionar.
-    async fn connection(&self, signals: &UnboundedSender<Signal>) -> (bool, bool) {
+    async fn connection(&self, signals: &UnboundedSender<Signal>, sayings: &mut UnboundedReceiver<String>) -> (bool, bool) {
         // http vira ws, e https vira wss.
         let Ok(mut request) = self.url("/ws").replacen("http", "ws", 1).into_client_request() else { return (false, false) };
         if let Some(cookie) = self.cookies.cookies(&self.base) {
@@ -112,7 +113,18 @@ impl Api {
             Ok(Err(Error::Http(reply))) => return (reply.status().as_u16() == 401, false),
             _ => return (false, false),
         };
-        while let Ok(Some(Ok(message))) = timeout(SILENCE, socket.next()).await {
+        while sayings.try_recv().is_ok() {}
+        loop {
+            let message = tokio::select! {
+                message = timeout(SILENCE, socket.next()) => message,
+                Some(saying) = sayings.recv() => {
+                    if socket.send(Message::text(saying)).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            let Ok(Some(Ok(message))) = message else { break };
             match message {
                 Message::Text(text) => {
                     let Ok(event) = serde_json::from_str(&text) else { continue };

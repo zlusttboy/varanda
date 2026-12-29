@@ -1,0 +1,570 @@
+//! A chamada vista pela janela: entrar, sair, botões, vídeos e quem está ligando.
+
+use std::sync::Arc;
+
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::*;
+use crate::call::{self, Key, News, Order, Setup, Sight};
+use crate::screen::{self, Source};
+use crate::sound::{self, Gadget};
+use crate::{SeatItem, camera, keys};
+
+/// Uma ligação toca por 30 segundos.
+const RINGS: u32 = 10;
+const RING: Duration = Duration::from_secs(3);
+const ESCAPE: i32 = 27;
+
+#[derive(Default)]
+pub(super) struct Calling {
+    pub channel: i64,
+    /// Servidor ou conversa direta do canal.
+    place: i64,
+    direct: bool,
+    title: String,
+    /// 0 conectando, 1 ligada, 2 voltando.
+    status: i32,
+    speak: bool,
+    muted: bool,
+    deafened: bool,
+    camera: bool,
+    screen: bool,
+    pub speaking: HashSet<i64>,
+    pictures: HashMap<Key, Image>,
+    /// Tamanho de cada vídeo na sala, para voltar a ele depois de ver um maior.
+    fits: HashMap<Key, (u32, u32)>,
+    watched: Option<Key>,
+    watching: bool,
+    orders: Option<UnboundedSender<Order>>,
+    sight: Arc<Sight>,
+    turn: u64,
+}
+
+impl Calling {
+    fn order(&self, order: Order) {
+        if let Some(orders) = &self.orders {
+            // Falha só se a chamada acabou agora mesmo, e o aviso já está a caminho.
+            let _ = orders.send(order);
+        }
+    }
+}
+
+/// Microfones, saídas de som e câmeras ligados ao computador.
+#[derive(Default)]
+pub(super) struct Shelf {
+    gadgets: [Vec<Gadget>; 3],
+    sources: Vec<Source>,
+}
+
+impl Varanda {
+    /// Muda a chamada, se ela existe, e redesenha.
+    fn with_call(&self, change: impl FnOnce(&mut Calling)) {
+        if let Some(call) = &mut self.state.borrow_mut().call {
+            change(call);
+        }
+        self.paint();
+    }
+
+    /// Conta ao servidor em que chamada a pessoa está.
+    pub(super) fn report(&self) {
+        let state = match &self.state.borrow().call {
+            Some(call) if call.status == 0 => return,
+            Some(Calling { channel, muted, deafened, camera, screen, .. }) => {
+                json!({ "channelId": channel, "muted": muted, "deafened": deafened, "camera": camera, "screen": screen })
+            }
+            None => Value::Null,
+        };
+        self.say(json!({ "type": "voice", "state": state }));
+    }
+
+    fn say(&self, message: Value) {
+        if let Some(wire) = &*self.wire.borrow() {
+            // Sem conexão, a janela conta de novo quando ela volta.
+            let _ = wire.send(message.to_string());
+        }
+    }
+
+    pub(super) fn join_call(&self, channel: i64) {
+        self.end_call("");
+        let turn = {
+            let mut state = self.state.borrow_mut();
+            let direct = state.directs.iter().find(|direct| int(direct, "channel_id") == channel);
+            let (place, title) = match direct {
+                Some(direct) => (id(direct), view::direct_name(direct, state.me)),
+                None => (state.space, state.channel_row(channel).map(|row| text(row, "name").to_owned()).unwrap_or_default()),
+            };
+            let direct = direct.is_some();
+            state.turns += 1;
+            state.stage = true;
+            state.ringing = 0;
+            let turn = state.turns;
+            state.call = Some(Calling { channel, place, direct, title, turn, watching: true, ..Calling::default() });
+            turn
+        };
+        self.paint();
+        let this = self.clone();
+        self.spawn(async move {
+            let pass = this.call(Method::POST, format!("/api/channels/{channel}/call"), Value::Null).await;
+            let (setup, orders, news, sight) = {
+                let settings = this.settings.borrow().clone();
+                let mut state = this.state.borrow_mut();
+                let me = state.me;
+                let Some(call) = state.call.as_mut().filter(|call| call.turn == turn) else { return };
+                let pass = match pass {
+                    Ok(pass) => pass,
+                    Err(problem) => {
+                        drop(state);
+                        return this.end_call(&problem);
+                    }
+                };
+                call.speak = pass["speak"] == true;
+                call.muted = !call.speak;
+                let (orders, wanted) = unbounded_channel();
+                call.orders = Some(orders);
+                let setup = Setup {
+                    me,
+                    url: text(&pass, "url").into(),
+                    token: text(&pass, "token").into(),
+                    speak: call.speak,
+                    muted: call.muted,
+                    talk_key: settings.talk_key,
+                    volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
+                    gadgets: settings.gadgets,
+                };
+                let (sender, news) = unbounded_channel();
+                (setup, (wanted, sender), news, call.sight.clone())
+            };
+            let mut news = news;
+            this.tasks.spawn(call::run(setup, orders.0, orders.1, sight));
+            while let Some(news) = news.recv().await {
+                if this.state.borrow().call.as_ref().is_none_or(|call| call.turn != turn) {
+                    return;
+                }
+                this.call_news(news);
+            }
+        });
+    }
+
+    fn call_news(&self, news: News) {
+        match news {
+            News::On | News::Back => self.with_call(|call| call.status = 1),
+            News::Reconnecting => self.with_call(|call| call.status = 2),
+            News::Speaking(people) => return self.with_call(|call| call.speaking = people),
+            News::Frame(key) => return self.show_frame(key),
+            News::Gone(key) => {
+                self.with_call(|call| drop(call.pictures.remove(&key)));
+                if self.state.borrow().call.as_ref().is_some_and(|call| call.watched == Some(key)) {
+                    self.close_panel();
+                }
+                return;
+            }
+            News::Camera(on) => self.with_call(|call| call.camera = on),
+            News::Screen(on) => self.with_call(|call| call.screen = on),
+            News::Trouble(problem) => return self.tell(&problem),
+            News::Over(reason) => return self.end_call(&reason),
+        }
+        self.report();
+    }
+
+    /// Troca só a imagem que chegou, sem redesenhar o resto.
+    fn show_frame(&self, key: Key) {
+        let (picture, watched) = {
+            let mut state = self.state.borrow_mut();
+            let Some(call) = &mut state.call else { return };
+            let Some(pixels) = call.sight.take(key) else { return };
+            let picture = Image::from_rgba8(pixels);
+            call.pictures.insert(key, picture.clone());
+            (picture, call.watched == Some(key))
+        };
+        let seats = &self.lists.seats;
+        let seat = seats.iter().position(|seat| seat.person as i64 == key.person && seat.screen == key.screen);
+        if let Some(index) = seat
+            && let Some(old) = seats.row_data(index)
+        {
+            seats.set_row_data(index, SeatItem { picture: picture.clone(), video: true, ..old });
+        }
+        if watched {
+            self.home(|home| home.set_watched(picture));
+        }
+    }
+
+    /// Sai da chamada, se há uma. O motivo aparece na tela.
+    pub(super) fn end_call(&self, reason: &str) {
+        let Some(call) = self.state.borrow_mut().call.take() else { return };
+        self.report();
+        // Um painel da chamada não faz sentido sem ela.
+        self.home(|home| {
+            if matches!(home.get_panel(), Panel::Watch | Panel::Screens | Panel::Sounds | Panel::Volume) {
+                self.close_panel();
+            }
+        });
+        if call.status != 0 {
+            sound::play("sair", self.settings.borrow().gadgets.speaker.clone());
+        }
+        if !reason.is_empty() {
+            self.tell(reason);
+        }
+        // Descartar `call` fecha os pedidos, e é isso que desliga a chamada.
+        drop(call);
+        self.paint();
+    }
+
+    pub(super) fn toggle_microphone(&self) {
+        self.with_call(|call| {
+            // Voltar a falar também volta a ouvir.
+            call.muted = !call.deafened && !call.muted;
+            call.deafened = false;
+            call.order(Order::Deafened(false));
+            call.order(Order::Muted(call.muted));
+        });
+        self.report();
+    }
+
+    pub(super) fn toggle_deaf(&self) {
+        self.with_call(|call| {
+            call.deafened = !call.deafened;
+            call.order(Order::Deafened(call.deafened));
+            if call.speak {
+                call.order(Order::Muted(call.muted || call.deafened));
+            }
+        });
+        self.report();
+    }
+
+    pub(super) fn toggle_camera(&self) {
+        self.with_call(|call| call.order(Order::Camera(!call.camera)));
+    }
+
+    pub(super) fn toggle_screen(&self) {
+        let on = self.state.borrow().call.as_ref().is_some_and(|call| call.screen);
+        if on {
+            return self.with_call(|call| call.order(Order::Screen(None)));
+        }
+        self.state.borrow_mut().shelf.sources.clear();
+        self.open_panel(Panel::Screens, 0);
+        let this = self.clone();
+        self.spawn(async move {
+            let sources = this.run(heavy(screen::sources)).await.unwrap_or_default();
+            this.home(|home| {
+                home.set_error(if sources.is_empty() { "Nenhuma tela ou janela para mostrar." } else { "" }.into());
+            });
+            this.state.borrow_mut().shelf.sources = sources;
+            this.paint();
+        });
+    }
+
+    pub(super) fn pick_screen(&self, index: usize) {
+        let source = self.state.borrow().shelf.sources.get(index).cloned();
+        self.close_panel();
+        self.with_call(|call| call.order(Order::Screen(source)));
+    }
+
+    /// Vai para onde a chamada está.
+    pub(super) fn go_to_call(&self) {
+        let Some((channel, place, direct)) = self.state.borrow().call.as_ref().map(|call| (call.channel, call.place, call.direct)) else { return };
+        if direct {
+            self.open_direct(place);
+            self.state.borrow_mut().stage = true;
+        } else {
+            self.state.borrow_mut().visited.insert(place, channel);
+            self.open_space(place);
+            if self.state.borrow().channel_row(channel).is_some() {
+                self.open_channel(channel);
+            }
+        }
+        self.paint();
+    }
+
+    pub(super) fn play_sound(&self, index: usize) {
+        if let Some((name, _)) = sound::SOUNDS.get(index) {
+            self.say(json!({ "type": "sound", "sound": name }));
+        }
+    }
+
+    // O que chega do servidor
+
+    /// `voice`: alguém entrou, mudou ou saiu de uma chamada.
+    pub(super) fn heard_voice(&self, event: &Value) {
+        let (person, channel) = (int(event, "userId"), int(event, "channelId"));
+        let ring = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let empty = !state.calls.values().any(|(place, _)| *place == channel);
+            if event["state"].is_null() {
+                if state.calls.get(&person).is_some_and(|(place, _)| *place == channel) {
+                    state.calls.remove(&person);
+                }
+            } else {
+                state.calls.insert(person, (channel, event["state"].clone()));
+            }
+            if !state.calls.values().any(|(place, _)| *place == state.ringing) {
+                state.ringing = 0;
+            }
+            let direct = state.directs.iter().any(|direct| int(direct, "channel_id") == channel);
+            let busy = state.call.as_ref().is_some_and(|call| call.channel == channel);
+            let ring = empty && direct && !busy && person != state.me && !event["state"].is_null();
+            if ring {
+                state.ringing = channel;
+                state.ringer = person;
+            }
+            ring
+        };
+        if ring {
+            self.ring(channel, RINGS);
+        }
+        self.paint();
+    }
+
+    fn ring(&self, channel: i64, left: u32) {
+        if self.state.borrow().ringing != channel {
+            return;
+        }
+        if left == 0 {
+            self.state.borrow_mut().ringing = 0;
+            return self.paint();
+        }
+        sound::play("chamar", self.settings.borrow().gadgets.speaker.clone());
+        let this = self.clone();
+        Timer::single_shot(RING, move || this.ring(channel, left - 1));
+    }
+
+    pub(super) fn answer(&self, yes: bool) {
+        let channel = std::mem::take(&mut self.state.borrow_mut().ringing);
+        self.paint();
+        if !yes || channel == 0 {
+            return;
+        }
+        let direct = self.state.borrow().directs.iter().find(|direct| int(direct, "channel_id") == channel).map(id);
+        if let Some(direct) = direct {
+            self.open_direct(direct);
+            self.join_call(channel);
+        }
+    }
+
+    pub(super) fn heard_sound(&self, name: &str) {
+        if let Some(call) = &self.state.borrow().call {
+            call.order(Order::Sound(name.to_owned()));
+        }
+    }
+
+    // Vídeos
+
+    /// A tela conta o tamanho de cada vídeo, para ele não ser preparado maior do que aparece.
+    pub(super) fn fit(&self, key: Key, width: f32, height: f32) {
+        let scale = self.window.upgrade().map_or(1.0, |app| app.window().scale_factor());
+        let size = ((width * scale) as u32, (height * scale) as u32);
+        if let Ok(mut state) = self.state.try_borrow_mut()
+            && let Some(call) = &mut state.call
+            && size.0 > 0
+            && size.1 > 0
+        {
+            if call.watched != Some(key) {
+                call.fits.insert(key, size);
+            }
+            call.sight.fit(key, size);
+        }
+    }
+
+    pub(super) fn watch(&self, key: Key) {
+        let picture = {
+            let mut state = self.state.borrow_mut();
+            let Some(call) = &mut state.call else { return };
+            call.watched = Some(key);
+            call.pictures.get(&key).cloned().unwrap_or_default()
+        };
+        self.open_panel(Panel::Watch, key.person);
+        self.home(|home| {
+            home.set_watched(picture);
+            home.set_watched_screen(key.screen);
+        });
+    }
+
+    /// Ao fechar, o vídeo volta ao tamanho da sala.
+    pub(super) fn stop_watching(&self) {
+        if let Some(app) = self.window.upgrade() {
+            app.window().set_fullscreen(false);
+        }
+        if let Some(call) = &mut self.state.borrow_mut().call
+            && let Some(key) = call.watched.take()
+            && let Some(size) = call.fits.get(&key)
+        {
+            call.sight.fit(key, *size);
+        }
+    }
+
+    // Ajustes
+
+    pub(super) fn load_gadgets(&self) {
+        let this = self.clone();
+        self.spawn(async move {
+            let list = || [sound::microphones(), sound::speakers(), camera::cameras()];
+            let Ok(gadgets) = this.run(heavy(list)).await else { return };
+            this.state.borrow_mut().shelf.gadgets = gadgets;
+            this.paint();
+        });
+    }
+
+    /// `kind`: 0 microfone, 1 saída de som, 2 câmera. A posição 0 é o padrão do Windows.
+    pub(super) fn pick_gadget(&self, kind: usize, index: usize) {
+        let id = {
+            let state = self.state.borrow();
+            let gadget = index.checked_sub(1).and_then(|index| state.shelf.gadgets.get(kind)?.get(index));
+            gadget.map(|gadget| gadget.id.clone()).unwrap_or_default()
+        };
+        let gadgets = {
+            let mut settings = self.settings.borrow_mut();
+            let gadgets = &mut settings.gadgets;
+            *[&mut gadgets.microphone, &mut gadgets.speaker, &mut gadgets.camera][kind.min(2)] = id;
+            let gadgets = gadgets.clone();
+            settings.save();
+            gadgets
+        };
+        self.with_call(|call| call.order(Order::Gadgets(gadgets)));
+    }
+
+    fn set_talk_key(&self, key: i32) {
+        {
+            let mut settings = self.settings.borrow_mut();
+            settings.talk_key = key;
+            settings.save();
+        }
+        self.with_call(|call| call.order(Order::TalkKey(key)));
+    }
+
+    /// Espera a próxima tecla. Se já estava escolhendo, desiste.
+    pub(super) fn choose_key(&self) {
+        let mut choosing = false;
+        self.home(|home| {
+            choosing = !home.get_choosing_key();
+            home.set_choosing_key(choosing);
+        });
+        if choosing {
+            self.await_key(false);
+        }
+    }
+
+    /// `ready`: a tecla ou o clique que abriu a escolha já foi solto.
+    fn await_key(&self, ready: bool) {
+        let this = self.clone();
+        Timer::single_shot(Duration::from_millis(30), move || {
+            let mut choosing = false;
+            this.home(|home| choosing = home.get_choosing_key() && home.get_panel() == Panel::Voice);
+            match (choosing, keys::pressed()) {
+                (false, _) => {}
+                (true, None) => return this.await_key(true),
+                (true, Some(_)) if !ready => return this.await_key(false),
+                (true, Some(ESCAPE)) => {}
+                (true, Some(key)) => this.set_talk_key(key),
+            }
+            this.home(|home| home.set_choosing_key(false));
+        });
+    }
+
+    pub(super) fn clear_key(&self) {
+        self.set_talk_key(0);
+    }
+
+    pub(super) fn set_volume(&self, volume: i32) {
+        let person = self.state.borrow().target;
+        let volume = volume.clamp(0, 200);
+        {
+            let mut settings = self.settings.borrow_mut();
+            if volume == 100 { settings.volumes.remove(&person) } else { settings.volumes.insert(person, volume) };
+            settings.save();
+        }
+        self.with_call(|call| call.order(Order::Volume(person, volume as f32 / 100.0)));
+    }
+
+    // Tela
+
+    pub(super) fn paint_call(&self) {
+        let watching = {
+            let mut state = self.state.borrow_mut();
+            let on_stage = !state.direct || state.stage;
+            let channel = state.channel;
+            match &mut state.call {
+                Some(call) => {
+                    let watching = call.watched.is_some() || (on_stage && call.channel == channel);
+                    if call.watching != watching {
+                        call.watching = watching;
+                        call.order(Order::Watching(watching));
+                    }
+                    watching
+                }
+                None => false,
+            }
+        };
+        let state = self.state.borrow();
+        let none = Calling::default();
+        let call = state.call.as_ref().unwrap_or(&none);
+        let here = |channel: i64| channel != 0 && state.calls.values().any(|(place, _)| *place == channel);
+        self.home(|home| {
+            home.set_call(call.channel as i32);
+            home.set_call_title(call.title.as_str().into());
+            home.set_call_status(call.status);
+            home.set_call_speak(call.speak);
+            home.set_muted(call.muted);
+            home.set_deafened(call.deafened);
+            home.set_camera_on(call.camera);
+            home.set_screen_on(call.screen);
+            home.set_may_connect(state.channel_perms() & view::CONNECT != 0);
+            home.set_busy_line(here(state.channel));
+            home.set_stage(state.direct && state.stage);
+            home.set_ringing(state.ringing as i32);
+            home.set_ringer(state.ringer as i32);
+            home.set_ringer_name(state.person(state.ringer).map_or("", |person| text(person, "display_name")).into());
+        });
+        let mut seats = Vec::new();
+        for screen in [true, false] {
+            for member in list(&state.detail, "members") {
+                let person = id(member);
+                let Some((_, how)) = state.calls.get(&person).filter(|(channel, _)| *channel == state.channel) else { continue };
+                let key = Key { person, screen };
+                let picture = call.pictures.get(&key).filter(|_| watching);
+                // A própria tela não volta para quem a mostra, e só quem está na chamada recebe vídeo.
+                if screen && (how["screen"] != true || person == state.me || call.channel != state.channel) {
+                    continue;
+                }
+                seats.push(SeatItem {
+                    person: person as i32,
+                    name: text(member, "display_name").into(),
+                    screen,
+                    mine: person == state.me,
+                    video: picture.is_some() && (screen || how["camera"] == true),
+                    picture: picture.cloned().unwrap_or_default(),
+                    speaking: !screen && call.speaking.contains(&person),
+                    muted: how["muted"] == true,
+                    deafened: how["deafened"] == true,
+                });
+            }
+        }
+        self.home(|home| home.set_screens(seats.iter().filter(|seat| seat.screen).count() as i32));
+        view::sync(&self.lists.seats, seats);
+    }
+
+    pub(super) fn paint_call_panel(&self, home: &Home, panel: Panel, state: &State) {
+        let settings = self.settings.borrow();
+        match panel {
+            Panel::Voice => {
+                let chosen = [&settings.gadgets.microphone, &settings.gadgets.speaker, &settings.gadgets.camera];
+                let options = |kind: usize| names_after("Padrão do Windows", state.shelf.gadgets[kind].iter().map(|gadget| gadget.name.as_str()));
+                let index = |kind: usize| state.shelf.gadgets[kind].iter().position(|gadget| gadget.id == *chosen[kind]).map_or(0, |at| at as i32 + 1);
+                home.set_microphones(options(0));
+                home.set_microphone(index(0));
+                home.set_speakers(options(1));
+                home.set_speaker(index(1));
+                home.set_cameras(options(2));
+                home.set_camera(index(2));
+                home.set_talk_key(if settings.talk_key == 0 { String::new() } else { keys::name(settings.talk_key) }.into());
+            }
+            Panel::Screens => home.set_sources(ModelRc::new(
+                state.shelf.sources.iter().map(|source| CheckItem { id: 0, label: source.name.as_str().into(), on: source.window }).collect::<VecModel<_>>(),
+            )),
+            Panel::Volume | Panel::Watch => {
+                home.set_target_name(state.person(state.target).map_or("", |person| text(person, "display_name")).into());
+                home.set_volume(settings.volumes.get(&state.target).copied().unwrap_or(100));
+            }
+            _ => {}
+        }
+    }
+}
