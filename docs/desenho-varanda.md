@@ -83,6 +83,8 @@ Regras:
   - Turso grátis guarda o banco e os arquivos enviados: 5 GB no total.
   - LiveKit Cloud grátis faz as chamadas: 5.000 minutos por mês, somando cada pessoa. Ao acabar, a chamada para e nada é cobrado.
 - O app usa o kit oficial do LiveKit em Rust para voz, câmera e tela. O servidor confere a permissão e emite um passe curto para cada entrada em chamada. A chave do LiveKit nunca vai para o app.
+- O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit. A tela é mostrada sem o som do computador.
+- Os ajustes de voz (aparelhos, tecla de falar e volumes) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
 - Senhas com `scrypt`, com no máximo dois cálculos ao mesmo tempo, para caber na memória do Render. Limite de tentativas de login e validação de toda entrada.
 - Arquivos que não são mídia são baixados, nunca abertos dentro do app.
 - Cores, ladrilhos e textos vêm da primeira versão. O [React Bits](https://reactbits.dev/get-started/index) é só referência visual: nada dele é instalado nem copiado.
