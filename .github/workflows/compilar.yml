@@ -86,3 +86,24 @@ jobs:
         with:
           name: varanda-windows
           path: target/release/varanda.exe
+
+  # As fotos vão para o ramo `telas`, sempre só as últimas, para conferir sem baixar pelo navegador.
+  # Trabalho separado: só ele pode escrever no repositório, e ele não executa o código do projeto.
+  fotos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: 52407544937
+    steps:
+      - run: |
+          gh run download "$RUN" -n telas -D telas
+          cd telas
+          git init -q -b telas
+          git add .
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Fotos da execução $RUN"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" telas
