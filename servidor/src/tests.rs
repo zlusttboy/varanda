@@ -4,8 +4,12 @@ use std::time::Duration;
 use axum::body::{Body as Payload, to_bytes};
 use axum::extract::Request;
 use axum::http::{Request as Call, header};
-use futures_util::StreamExt;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::{SinkExt, StreamExt};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -17,8 +21,9 @@ use crate::app::{App, MAX_BODY, router};
 use crate::auth::Attempts;
 use crate::db::{Db, Place, args, int, one, run};
 use crate::files::MAX_FILE;
-use crate::permissions::{ADMIN, ALL, Access, MANAGE_MESSAGES, MANAGE_ROLES, SEND, VIEW};
+use crate::permissions::{ADMIN, ALL, Access, CONNECT, MANAGE_MESSAGES, MANAGE_ROLES, SEND, SPEAK, VIEW};
 use crate::realtime::Hub;
+use crate::voice::Voice;
 
 const ORIGIN: &str = "http://varanda.test";
 const PASSWORD: &str = "senha-de-teste";
@@ -39,8 +44,12 @@ impl Reply {
 
 impl Server {
     async fn start() -> Self {
+        Server::with(None).await
+    }
+
+    async fn with(voice: Option<Voice>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Attempts::default(), hub: Hub::default() }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Attempts::default(), hub: Hub::default(), voice }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -227,7 +236,10 @@ const GERAL: &str = "/api/channels/1/messages";
 
 impl Home {
     async fn start() -> Self {
-        let server = Server::start().await;
+        Home::on(Server::start().await).await
+    }
+
+    async fn on(server: Server) -> Self {
         let owner = server.join("dona", "").await.cookie().to_owned();
         server.must("POST", "/api/spaces", &owner, json!({ "name": "Quintal" })).await;
         let invite = server.must("POST", "/api/spaces/1/invites", &owner, json!({ "maxUses": 1 })).await;
@@ -826,7 +838,10 @@ struct Circle {
 
 impl Circle {
     async fn start() -> Self {
-        let home = Home::start().await;
+        Circle::around(Home::start().await).await
+    }
+
+    async fn around(home: Home) -> Self {
         let mut cookies = Vec::new();
         for name in ["leo", "bia"] {
             let invite = home.server.must("POST", "/api/spaces/1/invites", &home.owner, json!({})).await;
@@ -1024,4 +1039,199 @@ async fn presence_starts_with_the_friendship_and_direct_messages_stay_between_th
     circle.home.say(ana, "para todos").await;
     other.message("para todos").await;
     assert!(!other.events.iter().any(|event| event["message"]["body"] == "oi" || event["type"] == "direct.changed"));
+}
+
+const SECRET: &str = "segredo-de-teste";
+const SALA: &str = "/api/channels/2/call";
+
+/// LiveKit de mentira: anota o que o servidor pede e o que o passe do pedido permite.
+#[derive(Clone, Default)]
+struct Media(Arc<std::sync::Mutex<Vec<(String, Value, Value)>>>);
+
+impl Media {
+    async fn start() -> (Media, Server) {
+        let media = Media::default();
+        let notes = media.clone();
+        let note = move |req: Request| async move {
+            let (parts, body) = req.into_parts();
+            let body = serde_json::from_slice(&to_bytes(body, usize::MAX).await.unwrap()).unwrap();
+            let grant = claims(parts.headers[header::AUTHORIZATION].to_str().unwrap().strip_prefix("Bearer ").unwrap());
+            notes.0.lock().unwrap().push((parts.uri.path().to_owned(), body, grant["video"].clone()));
+            "{}"
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().fallback(note)).await });
+        (media, Server::with(Some(Voice::new(url, "chave".into(), SECRET.into()))).await)
+    }
+
+    async fn removed(&self, channel: &Value, person: i64) {
+        let room = format!("canal-{channel}");
+        let wanted = (
+            "/twirp/livekit.RoomService/RemoveParticipant".to_owned(),
+            json!({ "room": room, "identity": person.to_string() }),
+            json!({ "room": room, "roomAdmin": true }),
+        );
+        for _ in 0..200 {
+            if self.0.lock().unwrap().contains(&wanted) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("ninguém saiu: {:?}", self.0.lock().unwrap());
+    }
+}
+
+/// Confere a assinatura do passe e devolve o que ele diz.
+fn claims(token: &str) -> Value {
+    let (text, signature) = token.rsplit_once('.').unwrap();
+    let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(text.as_bytes());
+    mac.verify_slice(&URL_SAFE_NO_PAD.decode(signature).unwrap()).unwrap();
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text.split_once('.').unwrap().1).unwrap()).unwrap()
+}
+
+impl Live {
+    async fn say(&mut self, message: Value) {
+        self.socket.send(Message::text(message.to_string())).await.unwrap();
+    }
+
+    async fn enter(&mut self, channel: &Value) {
+        self.say(json!({ "type": "voice", "state": { "channelId": channel } })).await;
+        self.until("voice", |event| event["channelId"] == *channel && !event["state"].is_null()).await;
+    }
+}
+
+impl Home {
+    async fn sala(&self, deny: i64) {
+        let everyone = self.space(&self.owner).await["roles"].as_array().unwrap().last().unwrap()["id"].clone();
+        let body = json!({ "target": "role", "targetId": everyone, "allow": 0, "deny": deny });
+        self.server.must("PUT", "/api/channels/2/overrides", &self.owner, body).await;
+    }
+}
+
+#[tokio::test]
+async fn a_call_pass_is_short_fits_one_channel_and_follows_the_permissions() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let pass = home.server.must("POST", SALA, &home.ana, json!({})).await;
+    let says = claims(pass["token"].as_str().unwrap());
+    assert_eq!((&says["iss"], &says["sub"], &says["name"]), (&json!("chave"), &json!("2"), &json!("ana")));
+    let video = json!({ "room": "canal-2", "roomJoin": true, "canPublish": true, "canSubscribe": true, "canPublishData": false });
+    assert_eq!((&says["video"], &pass["speak"]), (&video, &json!(true)));
+    assert!(says["exp"].as_i64().unwrap() - crate::auth::now() / 1000 <= 60);
+    assert!(!pass.to_string().contains(SECRET));
+
+    // Canal de texto não tem chamada.
+    assert_eq!(home.server.status("POST", "/api/channels/1/call", &home.ana, json!({})).await, 403);
+    home.sala(SPEAK).await;
+    let pass = home.server.must("POST", SALA, &home.ana, json!({})).await;
+    assert_eq!((&claims(pass["token"].as_str().unwrap())["video"]["canPublish"], &pass["speak"]), (&json!(false), &json!(false)));
+    home.sala(CONNECT).await;
+    assert_eq!(home.server.status("POST", SALA, &home.ana, json!({})).await, 403);
+    home.sala(VIEW).await;
+    assert_eq!(home.server.status("POST", SALA, &home.ana, json!({})).await, 404);
+}
+
+#[tokio::test]
+async fn without_livekit_the_call_says_why() {
+    let home = Home::start().await;
+    let reply = home.server.call("POST", SALA, &home.ana, json!({})).await;
+    assert_eq!((reply.status, &reply.body["error"]), (503, &json!("As chamadas ainda não estão ligadas neste Varanda.")));
+}
+
+#[tokio::test]
+async fn who_is_in_a_call_shows_up_for_who_sees_the_channel_and_leaves_with_the_connection() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let address = home.listen().await;
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    let mut ana = Live::open(&address, &home.ana, None).await.unwrap();
+    // Canal de texto, texto solto e campos a mais não valem.
+    ana.say(json!({ "type": "voice", "state": { "channelId": 1 } })).await;
+    ana.socket.send(Message::text("isto não é json")).await.unwrap();
+    ana.say(json!({ "type": "voice", "state": { "channelId": 2, "camera": true, "extra": "x" } })).await;
+    owner.until("voice", |_| true).await;
+    let there = json!({ "type": "voice", "userId": 2, "channelId": 2, "state": { "muted": false, "deafened": false, "camera": true, "screen": false } });
+    assert_eq!(owner.events.last(), Some(&there));
+    // Quem chega depois também vê, pela conexão e pelo servidor.
+    let late = Live::open(&address, &home.owner, None).await.unwrap();
+    assert_eq!(late.events[0]["voice"], json!([there]));
+    assert_eq!(home.space(&home.owner).await["voice"], json!([there]));
+
+    // Em outro lugar, a pessoa sai de onde estava.
+    let other = home.server.must("POST", "/api/spaces/1/channels", &home.owner, json!({ "name": "Jogos", "kind": "voice" })).await["channel"]["id"].clone();
+    let mut second = Live::open(&address, &home.ana, None).await.unwrap();
+    second.enter(&other).await;
+    owner.until("voice", |event| event["channelId"] == 2 && event["state"].is_null()).await;
+    owner.until("voice", |event| event["channelId"] == other && !event["state"].is_null()).await;
+    drop(second);
+    owner.until("voice", |event| event["channelId"] == other && event["state"].is_null()).await;
+    assert_eq!(home.space(&home.owner).await["voice"], json!([]));
+}
+
+#[tokio::test]
+async fn losing_access_or_the_session_ends_the_call_in_the_media_server_too() {
+    let (media, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let address = home.listen().await;
+    let sala = json!(2);
+    let mut ana = Live::open(&address, &home.ana, None).await.unwrap();
+    home.server.must("POST", SALA, &home.ana, json!({})).await;
+    ana.enter(&sala).await;
+    // Sem poder falar, o passe antigo não serve mais.
+    home.sala(SPEAK).await;
+    ana.until("call.lost", |_| true).await;
+    media.removed(&sala, 2).await;
+
+    media.0.lock().unwrap().clear();
+    ana.enter(&sala).await;
+    assert_eq!(ana.events.last().unwrap()["state"]["muted"], true);
+    home.server.must("DELETE", "/api/channels/2", &home.owner, json!({})).await;
+    ana.until("call.lost", |_| true).await;
+    media.removed(&sala, 2).await;
+
+    let other = home.server.must("POST", "/api/spaces/1/channels", &home.owner, json!({ "name": "Jogos", "kind": "voice" })).await["channel"]["id"].clone();
+    ana.enter(&other).await;
+    home.server.must("POST", "/api/logout", &home.ana, json!({})).await;
+    media.removed(&other, 2).await;
+}
+
+#[tokio::test]
+async fn a_sound_plays_only_inside_the_call_and_once_a_second() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let address = home.listen().await;
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    let mut ana = Live::open(&address, &home.ana, None).await.unwrap();
+    let sound = |name: &str| json!({ "type": "sound", "sound": name });
+    ana.say(sound("sino")).await;
+    ana.enter(&json!(2)).await;
+    for name in ["inventado", "grilo", "tambor"] {
+        ana.say(sound(name)).await;
+    }
+    ana.say(json!({ "type": "voice", "state": { "channelId": 2, "muted": true } })).await;
+    for live in [&mut ana, &mut owner] {
+        live.until("voice", |event| event["state"]["muted"] == true).await;
+    }
+    let heard = |live: &Live| live.events.iter().filter(|event| event["type"] == "sound").map(|event| event["sound"].clone()).collect::<Vec<_>>();
+    assert_eq!((heard(&ana), heard(&owner)), (vec![json!("grilo")], vec![]));
+}
+
+#[tokio::test]
+async fn direct_chats_take_calls_until_someone_blocks() {
+    let (media, server) = Media::start().await;
+    let circle = Circle::around(Home::on(server).await).await;
+    let (ana, leo) = (circle.home.ana.as_str(), circle.leo.as_str());
+    circle.befriend((ana, "ana"), (leo, "leo")).await;
+    let channel = circle.open(ana, json!([3])).await.body["channelId"].clone();
+    let call = format!("/api/channels/{channel}/call");
+    assert_eq!((circle.status("POST", &call, leo, json!({})).await, circle.status("POST", &call, &circle.bia, json!({})).await), (200, 404));
+    let address = circle.home.listen().await;
+    let mut his = Live::open(&address, leo, None).await.unwrap();
+    his.enter(&channel).await;
+    circle.home.server.must("PUT", "/api/blocks/3", ana, json!({})).await;
+    his.until("call.lost", |_| true).await;
+    media.removed(&channel, 3).await;
+    assert_eq!(circle.status("POST", &call, leo, json!({})).await, 403);
 }

@@ -105,9 +105,14 @@ impl Access {
             .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Conversa não encontrada."))
     }
 
+    /// Servidor ou conversa do canal, sem conferir ninguém. Nulo se o canal não existe mais.
+    pub async fn around(connection: &Connection, channel: i64) -> Result<Option<Access>> {
+        Access::load(connection, "(SELECT space_id FROM channels WHERE id = ?)", channel).await
+    }
+
     /// Servidor de um canal que a pessoa pode ver. Sem acesso, a resposta é igual à de canal inexistente.
     pub async fn of_channel(connection: &Connection, user: i64, channel: i64) -> Result<Access> {
-        Access::load(connection, "(SELECT space_id FROM channels WHERE id = ?)", channel)
+        Access::around(connection, channel)
             .await?
             .filter(|access| access.can(user, channel, VIEW))
             .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Canal não encontrado."))

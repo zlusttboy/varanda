@@ -18,6 +18,7 @@ use crate::errors::{HttpError, Result, fail};
 use crate::files;
 use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
+use crate::voice::{self, Voice};
 use crate::{manage, people, spaces};
 
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -27,6 +28,8 @@ pub struct App {
     pub origin: String,
     pub attempts: Attempts,
     pub hub: Hub,
+    /// Sem LiveKit configurado, não há chamadas.
+    pub voice: Option<Voice>,
 }
 
 impl App {
@@ -165,7 +168,12 @@ async fn create_space(State(app): Shared, user: User, Body(body): Body) -> Resul
 }
 
 async fn get_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
-    Ok(Json(spaces::get_space(&*app.db.lease().await?, user.id(), id).await?))
+    let mut detail = spaces::get_space(&*app.db.lease().await?, user.id(), id).await?;
+    // Só os canais que a pessoa vê vêm em `channels`.
+    let seen = |channel: i64| detail["channels"].as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == channel));
+    let voice: Vec<Value> = app.hub.calls().into_iter().filter(|(channel, _)| seen(*channel)).flat_map(|(_, people)| people).collect();
+    detail["voice"] = voice.into();
+    Ok(Json(detail))
 }
 
 async fn create_invite(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
@@ -460,6 +468,15 @@ async fn typing(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<J
     Ok(done())
 }
 
+async fn join_call(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    Ok(Json(voice::join(&app, &user.0, id).await?))
+}
+
+/// Pedidos que não mudam quem pode o quê.
+fn only_talk(path: &str) -> bool {
+    path.starts_with("/api/messages/") || path.starts_with("/api/files/") || ["/messages", "/read", "/typing", "/files"].iter().any(|end| path.ends_with(end))
+}
+
 async fn live(State(app): Shared, user: User, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let session = auth::session_key(&headers).unwrap_or_default();
     upgrade.max_message_size(1024).on_upgrade(move |socket| realtime::serve(app, socket, user.id(), session))
@@ -470,11 +487,15 @@ async fn guard(State(app): Shared, req: Request, next: Next) -> Response {
     // A conexão ao vivo começa com GET, mas também usa a sessão da pessoa.
     let writes = !matches!(*req.method(), Method::GET | Method::HEAD) || req.uri().path() == "/ws";
     let elsewhere = req.headers().get(header::ORIGIN).is_some_and(|origin| origin.as_bytes() != app.origin.as_bytes());
+    let recheck = writes && !only_talk(req.uri().path());
     let mut response = if writes && elsewhere {
         fail(StatusCode::FORBIDDEN, "Pedido recusado: veio de outro endereço.").into_response()
     } else {
         next.run(req).await
     };
+    if recheck && response.status().is_success() {
+        tokio::spawn(voice::recheck(app));
+    }
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     response
@@ -514,6 +535,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/channels/{id}/messages", get(list_messages).post(send_message))
         .route("/api/channels/{id}/read", post(mark_read))
         .route("/api/channels/{id}/typing", post(typing))
+        .route("/api/channels/{id}/call", post(join_call))
         .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/api/messages/{id}/reactions", put(react).delete(unreact))
         .route("/api/messages/{id}/vote", put(vote))

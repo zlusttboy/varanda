@@ -11,6 +11,7 @@ mod realtime;
 mod spaces;
 #[cfg(test)]
 mod tests;
+mod voice;
 
 use std::env;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use app::App;
 use auth::Attempts;
 use db::{Db, Place};
 use realtime::Hub;
+use voice::Voice;
 
 /// Variável de ambiente preenchida.
 fn setting(name: &str) -> Option<String> {
@@ -31,6 +33,14 @@ fn place() -> Result<Place, String> {
         (Some(url), Some(token)) => Ok(Place::Turso { url, token }),
         (None, None) => Ok(Place::Memory),
         _ => Err("Preencha TURSO_URL e TURSO_TOKEN juntos.".into()),
+    }
+}
+
+fn voice() -> Result<Option<Voice>, String> {
+    match (setting("LIVEKIT_URL"), setting("LIVEKIT_API_KEY"), setting("LIVEKIT_API_SECRET")) {
+        (Some(url), Some(key), Some(secret)) => Ok(Some(Voice::new(url.trim_end_matches('/').into(), key, secret))),
+        (None, None, None) => Ok(None),
+        _ => Err("Preencha LIVEKIT_URL, LIVEKIT_API_KEY e LIVEKIT_API_SECRET juntos.".into()),
     }
 }
 
@@ -58,7 +68,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(place, Place::Memory) {
         println!("Só para experimentar: contas e mensagens somem quando ele fecha.");
     }
-    let app = Arc::new(App { db: Db::open(place).await?, origin, attempts: Attempts::default(), hub: Hub::default() });
+    let app = App { db: Db::open(place).await?, origin, attempts: Attempts::default(), hub: Hub::default(), voice: voice()? };
+    let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Varanda aberto em {}", app.origin);
     axum::serve(listener, app::router(app)).with_graceful_shutdown(stop()).await?;

@@ -21,6 +21,7 @@ Configurado por variáveis de ambiente:
 |---|---|
 | `TURSO_URL` e `TURSO_TOKEN` | Banco. Sem as duas, tudo fica na memória e some ao fechar. |
 | `ORIGIN` | Endereço público, com `https://`. |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET` | Chamadas, com os dados do projeto no LiveKit. Sem as três, o resto funciona e a chamada avisa que está desligada. |
 | `HOST` e `PORT` | Onde escuta. O padrão é `127.0.0.1` e `4310`. |
 
 A primeira conta criada administra o Varanda. As outras precisam de um código de convite.
