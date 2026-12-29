@@ -249,7 +249,7 @@ fn recipe(name: &str) -> Vec<Tone> {
                 Tone(Noise, pitch, pitch, i as f32 * 0.13 + (i % 2) as f32 * 0.02, 0.07, 1.6)
             })
             .collect(),
-        "grilo" => (0..9).map(|i| Tone(Sine, 4300.0, 4300.0, (i / 3) as f32 * 0.45 + (i % 3) as f32 * 0.06, 0.045, 0.5)).collect(),
+        "grilo" => (0..9).map(|i| Tone(Sine, 4300.0, 4300.0, (i / 3) as f32 * 0.45 + (i % 3) as f32 * 0.06, 0.045, 1.4)).collect(),
         "corneta" => vec![Tone(Saw, 392.0, 392.0, 0.0, 0.18, 0.4), Tone(Saw, 392.0, 392.0, 0.22, 0.18, 0.4), Tone(Saw, 523.0, 523.0, 0.44, 0.6, 0.4)],
         "vitoria" => notes(Triangle, 0.12, 0.35, &[523.0, 659.0, 784.0, 1047.0]),
         "queda" => vec![Tone(Triangle, 620.0, 90.0, 0.0, 0.9, 1.0)],

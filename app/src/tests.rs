@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs::{File, create_dir_all};
 use std::net::TcpListener;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -150,7 +150,9 @@ struct Media(Child);
 impl Media {
     fn start() -> Self {
         let file = std::env::var("LIVEKIT_SERVER").expect("LIVEKIT_SERVER precisa apontar para o livekit-server");
-        let child = Command::new(file).args(["--dev", "--bind", "127.0.0.1", "--node-ip", "127.0.0.1"]).spawn();
+        let mut command = Command::new(file);
+        command.args(["--dev", "--bind", "127.0.0.1", "--node-ip", "127.0.0.1"]).stdout(Stdio::null()).stderr(Stdio::null());
+        let child = command.spawn();
         Media(child.expect("o LiveKit não abriu"))
     }
 }
@@ -268,6 +270,7 @@ impl Friend<'_> {
 
     /// Um vídeo com uma faixa que anda, para dar para ver que chegou certo.
     fn film(&self, guest: &Guest, kind: TrackSource, width: u32, height: u32) {
+        let _inside = self.1.enter();
         let source = NativeVideoSource::new(VideoResolution { width, height }, kind == TrackSource::Screenshare);
         let track = LocalVideoTrack::create_video_track("video", RtcVideoSource::Native(source.clone()));
         let options = TrackPublishOptions { source: kind, simulcast: false, ..Default::default() };
