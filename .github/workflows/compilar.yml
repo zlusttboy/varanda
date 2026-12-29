@@ -33,7 +33,16 @@ jobs:
             target
           key: checar-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: checar-
-      - run: cargo check --locked --all-targets
+      - shell: bash
+        run: |
+          mkdir -p target/saida
+          set -o pipefail
+          cargo check --locked --all-targets 2>&1 | tee target/saida/checar.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida
+          path: target/saida
       - uses: actions/cache/save@v6
         if: always() && steps.guardado.outputs.cache-hit != 'true'
         with:
@@ -92,7 +101,16 @@ jobs:
           "LIVEKIT_SERVER=$PWD\livekit\livekit-server.exe" >> $env:GITHUB_ENV
       # O teste da janela conversa com o servidor de verdade.
       - run: cargo build --locked --release -p varanda-servidor
-      - run: cargo test --locked --release -p varanda
+      - shell: bash
+        run: |
+          mkdir -p target/saida
+          set -o pipefail
+          cargo test --locked --release -p varanda 2>&1 | tee target/saida/teste.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida
+          path: target/saida
       # Guarda mesmo quando um teste falha, para a próxima compilação não começar do zero.
       - uses: actions/cache/save@v6
         if: always() && steps.guardado.outputs.cache-hit != 'true'
@@ -123,12 +141,13 @@ jobs:
           name: varanda-windows
           path: target/release/varanda.exe
 
-  # As fotos vão para o ramo `telas`, sempre só as últimas, para conferir sem baixar pelo navegador.
-  # Trabalho separado: só ele pode escrever no repositório, e ele não executa o código do projeto.
-  fotos:
-    needs: app
+  # As fotos e o que a compilação disse vão para os ramos `telas` e `saida`, sempre só os últimos,
+  # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
+  # e ele não executa o código do projeto.
+  guardar:
+    needs: [app, checar]
     # Também quando um teste falha: a foto ajuda a achar o motivo.
-    if: ${{ !cancelled() && needs.app.result != 'skipped' }}
+    if: ${{ !cancelled() && (needs.app.result != 'skipped' || needs.checar.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -140,9 +159,13 @@ jobs:
       RUN: ${{ github.run_id }}
     steps:
       - run: |
-          gh run download "$RUN" -n telas -D telas
-          cd telas
-          git init -q -b telas
-          git add .
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Fotos da execução $RUN"
-          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" telas
+          for nome in telas saida; do
+            gh run download "$RUN" -n "$nome" -D "$nome" || continue
+            (
+              cd "$nome"
+              git init -q -b "$nome"
+              git add .
+              git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Execução $RUN"
+              git push -f "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "$nome"
+            )
+          done
