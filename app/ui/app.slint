@@ -139,7 +139,7 @@ component Inside inherits Rectangle {
         leave => { root.leave(); }
     }
 
-    Chat {
+    chat := Chat {
         x: 256px;
         width: root.width - 256px - (!root.roomy ? 0px : root.thread-open ? root.thread-width : root.members-open ? 232px : 0px);
         members-open: root.members-open;
@@ -191,10 +191,10 @@ component Inside inherits Rectangle {
 
     // Por cima dos painéis, para aparecer também com a foto aberta.
     if Home.told != "": Rectangle {
-        x: 256px + (root.width - 256px - self.width) / 2;
+        x: chat.x + (chat.width - self.width) / 2;
         y: Home.ringing != 0 ? 164px : 76px;
-        width: min(root.width - 304px, told.preferred-width + 32px);
-        height: 44px;
+        width: min(chat.width - 40px, told.preferred-width + 32px);
+        height: told.preferred-height + 24px;
         border-radius: 8px;
         border-width: 1px;
         border-color: Theme.line;
@@ -203,20 +203,18 @@ component Inside inherits Rectangle {
         told := Text {
             x: 16px;
             width: parent.width - 32px;
-            height: 100%;
             text: Home.told;
             color: Theme.text;
             font-size: 16px;
-            vertical-alignment: center;
-            overflow: elide;
+            wrap: word-wrap;
             accessible-live-region: polite;
         }
     }
 
     if Home.ringing != 0: Ringing {
-        x: 256px + (root.width - 256px - self.width) / 2;
+        x: chat.x + (chat.width - self.width) / 2;
         y: 76px;
-        width: min(root.width - 288px, 480px);
+        width: min(chat.width - 32px, 440px);
     }
 }
 

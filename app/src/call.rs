@@ -73,6 +73,8 @@ pub enum News {
     Gone(Key),
     Camera(bool),
     Screen(bool),
+    /// O microfone não abriu: a pessoa está calada.
+    Muted,
     /// Algo não deu certo, mas a chamada continua.
     Trouble(String),
     Over(String),
@@ -241,6 +243,8 @@ impl Call {
             }
             Err(problem) => {
                 publication.mute();
+                self.muted = true;
+                self.tell(News::Muted);
                 self.tell(News::Trouble(problem));
             }
         }

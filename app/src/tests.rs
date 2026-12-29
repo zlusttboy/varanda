@@ -728,7 +728,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("chamada-de-fora", 1100, 720);
     screen.home().invoke_join_call(sala);
     screen.until("entrar na chamada", |home| home.get_call_status() == 1 && seats(home).iter().any(|seat| seat.0 == "dona"));
-    screen.until("avisar que falta microfone", |home| home.get_told().starts_with("Nenhum microfone"));
+    screen.until("avisar que falta microfone", |home| home.get_told().starts_with("Nenhum microfone") && home.get_muted());
     ana.talk(&guest);
     ana.film(&guest, TrackSource::Camera, 640, 360);
     let hears = |home: &Home| home.get_seats().iter().any(|seat| seat.person == 2 && seat.video && seat.speaking);
@@ -766,14 +766,17 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("sons", 1100, 720);
     screen.home().invoke_close_panel();
 
-    // Desligar o microfone chega aos outros.
-    let muted = |wanted: bool| {
+    // Os outros sabem que ela está sem microfone e que parou de ouvir.
+    let told = |field: &str, wanted: bool| {
         let voice = ana.ask(Method::GET, "/api/spaces/1", Value::Null)["voice"].clone();
-        voice.as_array().unwrap().iter().any(|event| event["userId"] == 1 && event["state"]["muted"] == wanted)
+        voice.as_array().unwrap().iter().any(|event| event["userId"] == 1 && event["state"][field] == wanted)
     };
-    screen.until("chegar com o microfone ligado", |_| muted(false));
+    screen.until("contar que está sem microfone", |_| told("muted", true));
+    screen.home().invoke_toggle_deaf();
+    screen.until("parar de ouvir", |home| home.get_deafened() && told("deafened", true));
+    screen.photo("sem-ouvir", 1100, 720);
     screen.home().invoke_toggle_microphone();
-    screen.until("desligar o microfone", |home| home.get_muted() && muted(true));
+    screen.until("tentar falar de novo", |home| !home.get_deafened() && home.get_muted() && told("deafened", false));
     screen.home().invoke_toggle_camera();
     screen.until("avisar que falta câmera", |home| home.get_told().starts_with("Nenhuma câmera") && !home.get_camera_on());
 
@@ -803,6 +806,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_close_panel();
     screen.home().invoke_leave_call();
     screen.until("sair da chamada", |home| home.get_call() == 0 && seats(home).is_empty());
+    screen.home().invoke_open_channel(geral);
+    screen.until("deixar o canal de voz", |home| home.get_channel() == geral && home.get_loaded());
 
     // Uma amiga liga na conversa a dois.
     hers.send(on(private)).unwrap();

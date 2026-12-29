@@ -384,6 +384,7 @@ export component Ringing inherits Rectangle {
     drop-shadow-color: #00000066;
     accessible-role: groupbox;
     accessible-label: Home.ringer-name + " está ligando";
+    accessible-live-region: assertive;
 
     TouchArea { }
 
@@ -400,15 +401,25 @@ export component Ringing inherits Rectangle {
             }
         }
 
-        Text {
-            text: Home.ringer-name + " está ligando";
-            color: Theme.text;
-            font-size: 16px;
-            font-weight: 600;
-            vertical-alignment: center;
+        VerticalLayout {
+            alignment: center;
             horizontal-stretch: 1;
-            overflow: elide;
-            accessible-live-region: assertive;
+
+            Text {
+                text: Home.ringer-name;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Está ligando";
+                color: Theme.soft;
+                font-size: 14px;
+                accessible-role: none;
+            }
         }
 
         Button {

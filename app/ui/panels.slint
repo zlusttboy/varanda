@@ -1210,7 +1210,7 @@ component Screens inherits Frame {
                 spacing: 10px;
 
                 Glyph {
-                    source: item.on ? @image-url("icones/maximizar.svg") : @image-url("icones/tela.svg");
+                    source: item.on ? @image-url("icones/janela.svg") : @image-url("icones/tela.svg");
                 }
 
                 Text {
@@ -1235,7 +1235,8 @@ component Sounds inherits Frame {
         spacing: 12px;
 
         for column in 2: Button {
-            horizontal-stretch: 1;
+            // A margem do painel e o vão do meio.
+            width: (root.wide - 60px) / 2;
             plain: true;
             text: Home.sounds[row * 2 + column];
             clicked => { Home.play-sound(row * 2 + column); }

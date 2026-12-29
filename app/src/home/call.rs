@@ -159,6 +159,7 @@ impl Varanda {
                 }
                 return;
             }
+            News::Muted => self.with_call(|call| call.muted = true),
             News::Camera(on) => self.with_call(|call| call.camera = on),
             News::Screen(on) => self.with_call(|call| call.screen = on),
             News::Trouble(problem) => return self.tell(&problem),
