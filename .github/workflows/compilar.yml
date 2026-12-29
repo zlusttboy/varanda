@@ -90,6 +90,9 @@ jobs:
   # As fotos vão para o ramo `telas`, sempre só as últimas, para conferir sem baixar pelo navegador.
   # Trabalho separado: só ele pode escrever no repositório, e ele não executa o código do projeto.
   fotos:
+    needs: app
+    # Também quando um teste falha: a foto ajuda a achar o motivo.
+    if: ${{ !cancelled() && needs.app.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -98,7 +101,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN: 52407544937
+      RUN: ${{ github.run_id }}
     steps:
       - run: |
           gh run download "$RUN" -n telas -D telas

@@ -526,6 +526,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_panel(Panel::Search, 0);
     screen.home().invoke_search("sobremesa".into(), 0, 0, false);
     screen.until("buscar na conversa a dois", |home| home.get_results().row_count() == 1);
+    assert_eq!(screen.home().get_results().row_data(0).unwrap().place, "");
     screen.photo("busca-direta", 1100, 720);
     screen.home().invoke_close_panel();
     screen.home().invoke_open_space(1);

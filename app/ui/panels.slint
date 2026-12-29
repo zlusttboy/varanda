@@ -678,7 +678,7 @@ component Result inherits RowButton {
             }
 
             Text {
-                text: root.result.place + ", " + root.result.time;
+                text: (root.result.place == "" ? "" : root.result.place + ", ") + root.result.time;
                 color: Theme.soft;
                 font-size: 14px;
                 vertical-alignment: bottom;
@@ -790,6 +790,7 @@ component PersonButton inherits VerticalLayout {
     callback clicked();
 
     alignment: center;
+    horizontal-stretch: 0;
 
     Button {
         plain: root.plain;
@@ -953,7 +954,7 @@ component Person inherits Frame {
         }
 
         Text {
-            text: root.blocked ? Home.target-detail + ". Você bloqueou esta pessoa, e nenhum dos dois consegue escrever na conversa." : Home.target-detail;
+            text: root.blocked ? Home.target-detail + "\nVocê bloqueou esta pessoa, e nenhum dos dois consegue escrever na conversa." : Home.target-detail;
             color: Theme.soft;
             font-size: 16px;
             vertical-alignment: center;

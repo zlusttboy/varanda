@@ -401,7 +401,14 @@ pub fn result(row: &Value, detail: &Value) -> ResultItem {
     let files: Vec<_> = list(row, "files").iter().map(|file| text(file, "name")).collect();
     ResultItem {
         author: text(row, "author_name").into(),
-        place: if int(row, "thread_id") == 0 { channel.to_owned() } else { format!("tópico em {channel}") }.into(),
+        // Conversa direta tem um canal só, com o nome que já está no topo da tela.
+        place: match (int(row, "thread_id") != 0, detail["direct"] == true) {
+            (false, true) => String::new(),
+            (true, true) => "tópico".into(),
+            (false, false) => channel.to_owned(),
+            (true, false) => format!("tópico em {channel}"),
+        }
+        .into(),
         time: when(int(row, "created_at")).format("%d/%m/%Y às %H:%M").to_string().into(),
         body: text(row, "body").chars().take(300).collect::<String>().into(),
         files: files.join(", ").into(),
