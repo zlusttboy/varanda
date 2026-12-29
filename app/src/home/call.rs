@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use slint::Model;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
