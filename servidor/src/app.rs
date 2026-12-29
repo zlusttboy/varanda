@@ -113,7 +113,7 @@ async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
     let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
     let connection = app.db.lease().await?;
     for space in all(&connection, "SELECT space_id FROM members WHERE user_id = ?", args![int(&user, "id")]).await? {
-        changed(&app, &connection, int(&space, "space_id")).await?;
+        let _ = changed(&app, &connection, int(&space, "space_id")).await?;
     }
     Ok(with_cookie(StatusCode::CREATED, cookie, json!({ "user": user })))
 }
@@ -176,7 +176,7 @@ async fn create_invite(State(app): Shared, user: User, Path(id): Path<i64>, Body
 async fn accept_invite(State(app): Shared, user: User, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     let space = spaces::accept_invite(&connection, user.id(), &body).await?;
-    changed(&app, &connection, space).await?;
+    let _ = changed(&app, &connection, space).await?;
     app.hub.meet(&members_of(&connection, space).await?);
     Ok(Json(json!({ "spaceId": space })))
 }
@@ -210,7 +210,7 @@ async fn leave_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Res
 async fn create_category(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
     let connection = app.db.lease().await?;
     let category = manage::create_category(&connection, user.id(), id, &body).await?;
-    changed(&app, &connection, id).await?;
+    let _ = changed(&app, &connection, id).await?;
     Ok(created(json!({ "category": category })))
 }
 
@@ -229,7 +229,7 @@ async fn delete_category(State(app): Shared, user: User, Path(id): Path<i64>) ->
 async fn create_channel(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
     let connection = app.db.lease().await?;
     let channel = manage::create_channel(&connection, user.id(), id, &body).await?;
-    changed(&app, &connection, id).await?;
+    let _ = changed(&app, &connection, id).await?;
     Ok(created(json!({ "channel": channel })))
 }
 
@@ -259,7 +259,7 @@ async fn set_override(State(app): Shared, user: User, Path(id): Path<i64>, Body(
 async fn create_role(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
     let connection = app.db.lease().await?;
     let role = manage::create_role(&connection, user.id(), id, &body).await?;
-    changed(&app, &connection, id).await?;
+    let _ = changed(&app, &connection, id).await?;
     Ok(created(json!({ "role": role })))
 }
 
@@ -303,7 +303,7 @@ async fn request_friend(State(app): Shared, user: User, Body(body): Body) -> Res
     if accepted {
         app.hub.meet(&[user.id(), other]);
     }
-    people_changed(&app, [user.id(), other]);
+    let _ = people_changed(&app, [user.id(), other]);
     Ok(Json(json!({ "accepted": accepted })))
 }
 
@@ -343,7 +343,7 @@ async fn open_direct(State(app): Shared, user: User, Body(body): Body) -> Result
     let (space, channel) = people::open_direct(&connection, user.id(), &body).await?;
     let members = members_of(&connection, space).await?;
     app.hub.meet(&members);
-    direct_changed(&app, &members, space);
+    let _ = direct_changed(&app, &members, space);
     Ok(Json(json!({ "id": space, "channelId": channel })))
 }
 
