@@ -194,16 +194,16 @@ component Room inherits Rectangle {
 
     for item[index] in Home.seats: Seat {
         property <bool> big: index < root.main;
-        property <int> row: floor(index / root.columns);
+        property <int> across: floor(index / root.columns);
         property <int> spot: index - root.main;
         // A última linha incompleta fica no meio.
-        property <int> missing: self.row == root.rows - 1 ? root.rows * root.columns - root.main : 0;
+        property <int> missing: self.across == root.rows - 1 ? root.rows * root.columns - root.main : 0;
 
         seat: item;
         here: root.here;
         x: self.big ? root.left + (mod(index, root.columns) + self.missing / 2) * (root.cell-width + root.gap)
             : (root.width - root.people * (root.slim + root.gap) + root.gap) / 2 + self.spot * (root.slim + root.gap);
-        y: self.big ? root.top + self.row * (root.cell-height + root.gap) : root.height - root.strip;
+        y: self.big ? root.top + self.across * (root.cell-height + root.gap) : root.height - root.strip;
         width: self.big ? root.cell-width : root.slim;
         height: self.big ? root.cell-height : root.strip;
     }
