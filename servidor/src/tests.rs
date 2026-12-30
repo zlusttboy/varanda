@@ -1171,7 +1171,8 @@ async fn a_call_pass_is_short_fits_one_channel_and_follows_the_permissions() {
     // Vazia, a chamada volta a ser direta.
     home.sala(0).await;
     owner.say(json!({ "type": "voice", "state": null })).await;
-    owner.until("voice", |event| event["state"].is_null()).await;
+    // Ana também saiu antes, ao perder o acesso: espera a saída da dona.
+    owner.until("voice", |event| event["userId"] == 1 && event["state"].is_null()).await;
     assert_eq!(home.server.must("POST", SALA, &home.ana, json!({})).await, json!({ "speak": true }));
 }
 

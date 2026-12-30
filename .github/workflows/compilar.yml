@@ -124,7 +124,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      VARANDA_URL: ${{ vars.VARANDA_URL }}
+      VARANDA_URL: ${{ vars.VARANDA_URL || 'https://varanda.onrender.com' }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable; rustup default stable
@@ -218,7 +218,9 @@ jobs:
     steps:
       - run: |
           for parte in saida-servidor saida-peso saida-imagem saida-falhas; do gh run download "$RUN" -n "$parte" -D saida || true; done
-          for nome in telas saida; do
+          # O programa pronto, só quando tudo do app passou.
+          gh run download "$RUN" -n varanda-windows -D programa || true
+          for nome in telas saida programa; do
             gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
             (
               cd "$nome"
