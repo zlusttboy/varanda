@@ -141,6 +141,8 @@ component Rail inherits Rectangle {
 
     near := TouchArea {
         Flickable {
+            x: 0px;
+            y: 0px;
             height: parent.height - root.foot;
             content-width: self.width;
             content-height: list.preferred-height;
@@ -349,6 +351,7 @@ component ChannelRow inherits HorizontalLayout {
 
     row := RowButton {
         horizontal-stretch: 1;
+        height: 34px;
         label: root.channel.name + (root.fresh ? ", mensagens novas" : "");
         clicked => { Home.open-channel(root.channel.id); }
 

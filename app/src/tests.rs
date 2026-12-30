@@ -420,6 +420,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let window = windows.borrow()[0].clone();
     app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
     let mesinha = Mesinha::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
+    // O Windows do GitHub pede menos movimento; as fotos mostram como é nos outros.
+    app.global::<Home>().set_still(false);
     let screen = Screen { app, window, queue };
     // Avisos que o Windows mostraria.
     let alerts: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
@@ -635,7 +637,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     // Ferramentas da última mensagem e a lista de reações.
     screen.point(500.0, 860.0);
     screen.photo("ferramentas", 1100, 1000);
-    screen.click(720.0, 856.0);
+    screen.click(957.0, 855.0);
     screen.photo("reagir", 1100, 1000);
     screen.click(400.0, 30.0);
 

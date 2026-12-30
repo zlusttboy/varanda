@@ -234,7 +234,9 @@ component Inside inherits Rectangle {
     /// O tópico toma o lugar dos membros.
     property <bool> thread-open: Home.space-ready && Home.thread != 0;
     property <length> side: min(375px, root.width * 0.4);
-    property <length> thread-width: root.roomy ? 420px : min(420px, root.width - root.side);
+    /// Com espaço para os dois, o tópico fica ao lado da conversa; sem ele, toma o lugar dela.
+    property <bool> thread-beside: root.width >= 1040px;
+    property <length> thread-width: root.roomy ? 420px : root.thread-beside ? 370px : root.width - root.side;
     property <length> members-width: Home.with-peer ? 336px : 264px;
     /// Na chamada, a sala usa a largura toda.
     property <bool> calling: Home.channel-kind == "voice" || Home.stage;
@@ -260,7 +262,7 @@ component Inside inherits Rectangle {
 
     chat := Chat {
         x: root.side;
-        width: root.width - root.side - (root.roomy && root.thread-open ? root.thread-width : 0px);
+        width: root.width - root.side - (root.thread-beside && root.thread-open ? root.thread-width : 0px);
         aside: root.roomy && root.members-open ? root.members-width : 0px;
         members-open: root.members-open;
         toggle-members => {

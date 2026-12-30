@@ -9,6 +9,8 @@ use crate::art;
 const FRAME: Duration = Duration::from_millis(33);
 /// Lugares lembrados pelas setas da barra de título.
 const STEPS: usize = 50;
+/// O primeiro servidor não sai com a mesma arte da primeira pessoa.
+const SPACES: i32 = 6;
 
 /// Por onde a pessoa passou: conversa direta ou não, servidor e canal.
 #[derive(Default)]
@@ -66,8 +68,8 @@ impl Mesinha {
         home.set_still(still());
         home.set_scenes(ModelRc::new(art::SCENES.iter().map(|name| SharedString::from(*name)).collect::<VecModel<_>>()));
         home.on_portrait(|person, size| art::portrait(person, size, true));
-        home.on_badge(|space, size| art::portrait(space, size, false));
-        home.on_cover(|seed, width, height, radius, both| art::cover(seed, width, height, radius, both));
+        home.on_badge(|space, size| art::portrait(space + SPACES, size, false));
+        home.on_cover(|seed, width, height, radius, both| art::cover(if both { seed } else { seed + SPACES }, width, height, radius, both));
         home.on_thumb(|scene, width, height, radius| art::thumb(scene, width, height, radius));
         home.on_card(|scene, width, height, x, y, scale| art::card(scene.max(0) as usize, width, height, (x, y), scale));
         home.on_tint(art::tint);
