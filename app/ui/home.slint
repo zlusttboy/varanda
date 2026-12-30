@@ -1,9 +1,9 @@
 export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks }
 
-export struct SpaceItem { id: int, name: string, unread: bool }
+export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
 /// Linha da coluna de canais. `kind`: category, text, news, voice ou person, que é quem está no canal de voz acima.
-export struct ChannelItem { id: int, name: string, kind: string, unread: bool, speaking: bool, muted: bool, deafened: bool }
+export struct ChannelItem { id: int, name: string, kind: string, unread: bool, mentions: int, speaking: bool, muted: bool, deafened: bool }
 
 /// Pessoa ou tela na sala da chamada.
 export struct SeatItem {
@@ -43,6 +43,10 @@ export struct MessageItem {
     time: string,
     day: string,
     body: string,
+    /// O mesmo texto, já com a formatação.
+    rich: styled-text,
+    /// Chama a própria pessoa.
+    called: bool,
     grouped: bool,
     edited: bool,
     can-edit: bool,
@@ -65,6 +69,9 @@ export struct MessageItem {
 /// `heading` só vem na primeira pessoa de cada grupo.
 export struct MemberItem { id: int, name: string, detail: string, color: color, colored: bool, online: bool, heading: string }
 
+/// Sugestão de quem chamar. `person` é 0 em cargo e em "todos".
+export struct HintItem { person: int, name: string, detail: string, color: color }
+
 export struct CheckItem { id: int, label: string, on: bool }
 
 /// Conversa a dois ou grupo. `person` é a outra pessoa, ou 0 em grupo.
@@ -82,6 +89,7 @@ export struct RuleItem { label: string, value: int }
 /// O que o Rust mostra e o que a pessoa pede.
 export global Home {
     in property <int> me;
+    in property <string> my-name;
     in property <bool> connected: true;
     in-out property <Panel> panel;
     /// Com um painel aberto, a tela de trás não recebe o teclado.
@@ -141,6 +149,10 @@ export global Home {
 
     /// Problema com o que foi escrito, no lugar de quem está digitando.
     in property <string> notice;
+    in property <[HintItem]> hints;
+    in property <bool> hint-side;
+    /// Onde fica o cursor depois de aceitar uma sugestão.
+    in property <int> hint-cursor;
     in property <bool> notice-side;
     /// Mensagem em edição, ou 0.
     in property <int> editing;
@@ -277,9 +289,16 @@ export global Home {
     in property <MemberItem> peer;
 
     // Medidas em pontos da tela.
-    pure callback portrait(person: int, size: float) -> image;
-    pure callback badge(space: int, size: float) -> image;
-    pure callback cover(seed: int, width: float, height: float, radius: float, both: bool) -> image;
+    // `faces` muda quando chega uma foto nova, e a tela pede todas de novo.
+    in property <int> faces;
+    pure callback portrait(person: int, size: float, faces: int) -> image;
+    pure callback badge(space: int, size: float, faces: int) -> image;
+    pure callback cover(seed: int, width: float, height: float, radius: float, both: bool, faces: int) -> image;
+    /// Se há imagem escolhida. `kind`: 0 pessoa, 1 ícone, 2 capa.
+    pure callback pictured(kind: int, id: int, faces: int) -> bool;
+    /// `what`: avatar, icon ou cover.
+    callback pick-image(what: string);
+    callback drop-image(what: string);
     pure callback thumb(scene: int, width: float, height: float, radius: float) -> image;
     pure callback card(scene: int, width: float, height: float, x: float, y: float, scale: float) -> image;
     pure callback tint(person: int) -> color;
@@ -314,6 +333,13 @@ export global Home {
     callback write(side: bool);
     /// Devolve se o campo pode ser limpo.
     callback send(side: bool, text: string) -> bool;
+    /// O texto mudou: procura quem a pessoa pode estar chamando.
+    callback look-up(side: bool, text: string, cursor: int);
+    /// Aceita a sugestão e devolve o texto inteiro.
+    callback complete(index: int, text: string) -> string;
+    callback close-hints();
+    /// Clique em link, nome ou spoiler.
+    callback follow(link: string);
     callback retry(nonce: string);
     callback discard(nonce: string);
     callback edit(side: bool, id: int);

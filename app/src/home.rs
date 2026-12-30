@@ -2,10 +2,12 @@
 
 mod alerts;
 mod call;
+mod faces;
 mod looks;
 mod moderation;
 mod overlay;
 pub mod update;
+mod words;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -28,16 +30,19 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use crate::api::{Api, Signal, query};
 use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
+use crate::markup;
 use crate::settings::Settings;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, LedgerItem, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, HintItem, Home, LedgerItem, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
+use faces::Faces;
 use looks::Trail;
 use overlay::Over;
+use words::Offer;
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
@@ -124,6 +129,8 @@ struct Draft {
 #[derive(Default)]
 struct State {
     me: i64,
+    /// A própria conta, como o servidor mandou.
+    mine: Value,
     spaces: Vec<Value>,
     spaces_loaded: bool,
     /// Conversas diretas, da mais recente para a mais antiga.
@@ -170,6 +177,10 @@ struct State {
     drafts: HashMap<(i64, i64), Draft>,
     editing: i64,
     editing_side: bool,
+    /// Sugestões de quem chamar com `@`.
+    offer: Offer,
+    /// Mensagens com o spoiler à vista.
+    revealed: HashSet<i64>,
     /// Canal, categoria, pessoa ou grupo do painel aberto.
     target: i64,
     role: i64,
@@ -205,6 +216,16 @@ struct State {
 impl State {
     /// Troca de servidor ou de conversa direta. O que ainda vinha do anterior não vale mais.
     fn settle_in(&mut self, direct: bool, space: i64) {
+        // A lista de servidores ainda conta o que já foi lido neste.
+        let channels = list(&self.detail, "channels");
+        let (news, mentions) = (channels.iter().any(|row| row["unread"] == true), self.mentions());
+        if !self.direct
+            && !self.detail.is_null()
+            && let Some(row) = self.spaces.iter_mut().find(|row| id(row) == self.space)
+        {
+            row["unread"] = news.into();
+            row["mentions"] = mentions.into();
+        }
         self.direct = direct;
         self.space = space;
         self.detail = Value::Null;
@@ -327,16 +348,27 @@ impl State {
         }
     }
 
-    /// Marca ou desmarca a novidade no canal. Devolve se ele é deste servidor ou de uma conversa direta.
-    fn set_unread(&mut self, channel: i64, unread: bool) -> bool {
-        let unread = unread && !self.quiet(channel);
-        if let Some(direct) = self.directs.iter_mut().find(|direct| int(direct, "channel_id") == channel) {
-            direct["unread"] = unread.into();
-            return true;
-        }
+    /// Linha do canal, se ele é deste servidor ou de uma conversa direta.
+    fn row_mut(&mut self, channel: i64) -> Option<&mut Value> {
+        let direct = self.directs.iter_mut().find(|direct| int(direct, "channel_id") == channel);
         let rows = self.detail.get_mut("channels").and_then(Value::as_array_mut);
-        let row = rows.and_then(|rows| rows.iter_mut().find(|row| id(row) == channel));
-        row.map(|row| row["unread"] = unread.into()).is_some()
+        direct.or_else(|| rows.and_then(|rows| rows.iter_mut().find(|row| id(row) == channel)))
+    }
+
+    /// Mensagem nova em outro canal. Devolve se ele está à vista; se não, é a lista de servidores que muda.
+    fn note(&mut self, message: &Value) -> bool {
+        let (channel, called) = (int(message, "channel_id"), holds(&message["mentions"], self.me));
+        let level = self.level(channel);
+        let fresh = int(message, "thread_id") == 0 && (level == "all" || level == "mentions" && called);
+        let Some(row) = self.row_mut(channel) else { return false };
+        row["unread"] = (fresh || row["unread"] == true).into();
+        row["mentions"] = (int(row, "mentions") + i64::from(called)).into();
+        true
+    }
+
+    /// Menções ainda não vistas no servidor aberto.
+    fn mentions(&self) -> i64 {
+        list(&self.detail, "channels").iter().map(|row| int(row, "mentions")).sum()
     }
 
     /// Tira das que esperam a que o servidor confirmou.
@@ -406,6 +438,7 @@ struct Lists {
     seats: Rc<VecModel<SeatItem>>,
     ledger: Rc<VecModel<LedgerItem>>,
     programs: Rc<VecModel<CheckItem>>,
+    hints: Rc<VecModel<HintItem>>,
 }
 
 type Bell = Box<dyn Fn(&str, &str)>;
@@ -428,6 +461,7 @@ pub struct Mesinha {
     backdrop: Rc<Cell<bool>>,
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
+    faces: Rc<RefCell<Faces>>,
     /// Versão nova que o servidor oferece, e o número desta.
     news: Rc<RefCell<Option<News>>>,
     pub build: Rc<Cell<i64>>,
@@ -480,6 +514,7 @@ impl Mesinha {
             opened: Instant::now(),
             backdrop: Rc::default(),
             over: Rc::default(),
+            faces: Rc::default(),
             news: Rc::default(),
             build: Rc::new(Cell::new(BUILD)),
         };
@@ -508,6 +543,7 @@ impl Mesinha {
         home.set_seats(self.lists.seats.clone().into());
         home.set_ledger(self.lists.ledger.clone().into());
         home.set_programs(self.lists.programs.clone().into());
+        home.set_hints(self.lists.hints.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         home.on_initial(|name| view::initial(&name).into());
@@ -542,6 +578,12 @@ impl Mesinha {
         on!(home.on_read, |this| this.read());
         on!(home.on_write, |this, side| this.write(side));
         on!(home.on_send, |this, side, body| this.send(side, &body));
+        on!(home.on_look_up, |this, side, body, cursor| this.offer(side, &body, cursor.max(0) as usize));
+        on!(home.on_complete, |this, index, body| this.complete(index as usize, &body).into());
+        on!(home.on_close_hints, |this| this.close_offer());
+        on!(home.on_follow, |this, link| this.follow(&link));
+        on!(home.on_pick_image, |this, what| this.pick_image(&what));
+        on!(home.on_drop_image, |this, what| this.drop_image(&what));
         on!(home.on_retry, |this, nonce| this.retry(&nonce));
         on!(home.on_discard, |this, nonce| {
             let mut state = this.state.borrow_mut();
@@ -779,6 +821,7 @@ impl Mesinha {
     }
 
     fn show_text(&self, side: bool, text: &str) {
+        self.close_offer();
         self.home(|home| if side { home.set_thread_draft(text.into()) } else { home.set_draft(text.into()) });
     }
 
@@ -795,9 +838,10 @@ impl Mesinha {
             app.set_busy(false);
             match reply {
                 Ok(reply) => {
-                    *this.state.borrow_mut() = State { me: id(&reply["user"]), ..State::default() };
+                    *this.state.borrow_mut() = State { me: id(&reply["user"]), mine: reply["user"].clone(), ..State::default() };
                     this.paint();
                     app.global::<Home>().set_me(id(&reply["user"]) as i32);
+                    app.global::<Home>().set_my_name(text(&reply["user"], "display_name").into());
                     app.global::<Home>().set_connected(true);
                     // Se a sessão acabar, a pessoa volta para "Entrar", mesmo que tenha acabado de criar a conta.
                     app.set_creating(false);
@@ -868,6 +912,7 @@ impl Mesinha {
                 self.report();
                 self.share_company();
                 self.look_for_update();
+                self.retry_faces();
                 self.reload();
                 return;
             }
@@ -884,6 +929,7 @@ impl Mesinha {
                 }
                 return;
             }
+            "person.changed" => state.wear(int(&event, "userId"), &event["avatar"]),
             "voice" => {
                 drop(state);
                 return self.heard_voice(&event);
@@ -920,7 +966,7 @@ impl Mesinha {
                 if here(&state, channel) {
                     state.typing.remove(&author);
                     state.upsert(&message);
-                } else if author != state.me && int(&message, "thread_id") == 0 && !state.set_unread(channel, true) {
+                } else if author != state.me && !state.note(&message) && (int(&message, "thread_id") == 0 || holds(&message["mentions"], state.me)) {
                     drop(state);
                     self.refresh_spaces();
                     return;
@@ -1350,7 +1396,10 @@ impl Mesinha {
             }
             state.read = last;
             let channel = state.channel;
-            state.set_unread(channel, false);
+            if let Some(row) = state.row_mut(channel) {
+                row["unread"] = false.into();
+                row["mentions"] = 0.into();
+            }
             (channel, last)
         };
         self.paint();
@@ -1813,13 +1862,18 @@ impl Mesinha {
 
     /// Pedido de um painel: trava os botões e mostra o erro nele.
     fn act(&self, method: Method, path: String, body: Value, done: impl FnOnce(&Self, Value) + 'static) {
+        let this = self.clone();
+        self.work(async move { this.call(method, path, body).await }, done);
+    }
+
+    fn work(&self, work: impl Future<Output = Result<Value, String>> + 'static, done: impl FnOnce(&Self, Value) + 'static) {
         self.home(|home| {
             home.set_busy(true);
             home.set_error(Default::default());
         });
         let this = self.clone();
         self.spawn(async move {
-            let reply = this.call(method, path, body).await;
+            let reply = work.await;
             this.home(|home| home.set_busy(false));
             match reply {
                 Ok(reply) => done(&this, reply),
@@ -2145,6 +2199,7 @@ impl Mesinha {
                 id: id(space) as i32,
                 name: text(space, "name").into(),
                 unread: space["unread"] == true && id(space) != state.space,
+                mentions: if id(space) == state.space && !state.detail.is_null() { state.mentions() } else { int(space, "mentions") } as i32,
             });
             view::sync(&self.lists.spaces, spaces.collect());
             let speaking = state.call.as_ref().map(|call| call.speaking.clone()).unwrap_or_default();
@@ -2171,6 +2226,7 @@ impl Mesinha {
                 may_send: state.may_send(),
                 pictures: &state.pictures,
                 today: Local::now(),
+                revealed: &state.revealed,
             };
             for (side, messages, files) in [(false, &self.lists.messages, &self.lists.files), (true, &self.lists.aside, &self.lists.aside_files)] {
                 let key = state.key(side);
@@ -2197,7 +2253,7 @@ impl Mesinha {
             home.set_may_roles(state.space_perm(MANAGE_ROLES));
             home.set_may_admin(state.space_perm(ADMIN));
             home.set_may_bans(state.space_perm(BAN));
-            home.set_quiet(state.quiet(state.channel));
+            home.set_quiet(state.level(state.channel) == "none");
             home.set_channel(id(channel) as i32);
             home.set_channel_name(text(channel, "name").into());
             home.set_channel_kind(text(channel, "kind").into());
@@ -2226,6 +2282,7 @@ impl Mesinha {
         self.ready_overlay();
         self.paint_overlay();
         self.fetch_pictures();
+        self.fetch_faces();
     }
 
     fn paint_panel(&self, home: &Home, panel: Panel) {

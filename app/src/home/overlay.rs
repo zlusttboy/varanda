@@ -40,6 +40,12 @@ pub(super) struct Over {
     _clock: Timer,
 }
 
+impl Over {
+    pub fn show_faces(&self, version: i32) {
+        self.pane.global::<Home>().set_faces(version);
+    }
+}
+
 impl Mesinha {
     /// As janelas nascem fora da vista quando a chamada começa: criá-las com o jogo na frente tiraria o teclado dele.
     pub(super) fn ready_overlay(&self) {
@@ -55,7 +61,7 @@ impl Mesinha {
         }
         let (Ok(veil), Ok(pane)) = (Veil::new(), Overlay::new()) else { return };
         let home = pane.global::<Home>();
-        home.on_portrait(|person, size| crate::art::portrait(person, size, true));
+        self.bind_faces(&home);
         home.on_initial(|name| view::initial(&name).into());
         macro_rules! on {
             ($target:ident.$event:ident, |$this:ident $(, $arg:ident)*| $body:expr) => {
@@ -206,11 +212,12 @@ impl Mesinha {
             live: how["screen"] == true,
         });
         view::sync(&over.crew, crew.collect());
+        let named = view::named(&state.detail);
         let lines: Vec<_> = self.lists.messages.iter().filter(|message| !message.body.is_empty()).collect();
         let lines = lines.iter().skip(lines.len().saturating_sub(LINES)).map(|message| LineItem {
             author: message.author.clone(),
             color: if message.colored { message.color } else { slint::Color::from_rgb_u8(0xb7, 0xa2, 0xff) },
-            body: message.body.clone(),
+            body: markup::plain(&message.body, &named).into(),
         });
         view::sync(&over.lines, lines.collect());
         let places = self.settings.borrow().places.0;

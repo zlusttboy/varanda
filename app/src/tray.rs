@@ -9,15 +9,15 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    ShellExecuteW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HICON, LR_DEFAULTCOLOR, MF_STRING, MSG, PostMessageW, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_LBUTTONUP,
+    RegisterWindowMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_LBUTTONUP,
     WM_RBUTTONUP, WNDCLASSW,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 /// O mesmo desenho de `icone.svg`, no tamanho que o Windows usa.
 const ICON: &[u8] = include_bytes!("../ui/icone.png");
@@ -185,6 +185,13 @@ impl Tray {
         let long = if balloon { NIN_BALLOONUSERCLICK } else { WM_LBUTTONUP };
         unsafe { PostMessageW(Some(self.window()), FROM_ICON, WPARAM(0), LPARAM(long as isize)) }.unwrap();
     }
+}
+
+/// Abre o endereço no navegador da pessoa. Quem chama garante que ele é da web.
+pub fn browse(address: &str) -> bool {
+    let place = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
+    // Até 32 é código de erro.
+    place.0 as usize > 32
 }
 
 /// Se outra Mesinha está aberta.

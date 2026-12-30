@@ -9,6 +9,10 @@ mod files;
 mod game;
 mod home;
 mod keys;
+mod markup;
+// O mesmo arquivo do servidor, para os dois concordarem sobre quem foi chamado.
+#[path = "../../servidor/src/mentions.rs"]
+mod mentions;
 mod mesh;
 mod programs;
 mod screen;

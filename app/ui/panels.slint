@@ -1,7 +1,7 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider, SpaceTile } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -414,6 +414,43 @@ component Way inherits RowButton {
     }
 }
 
+/// Imagem escolhida e os botões que a trocam. `kind`: 0 pessoa, 1 ícone, 2 capa.
+component ChosenImage inherits HorizontalLayout {
+    in property <string> what;
+    in property <string> label;
+    in property <int> kind;
+    in property <int> id;
+
+    spacing: 12px;
+
+    @children
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+
+        Button {
+            plain: true;
+            text: root.label;
+            enabled: !Home.busy;
+            clicked => { Home.pick-image(root.what); }
+        }
+    }
+
+    if Home.pictured(root.kind, root.id, Home.faces): VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+
+        Button {
+            plain: true;
+            text: "Tirar";
+            label: "Tirar: " + root.label;
+            enabled: !Home.busy;
+            clicked => { Home.drop-image(root.what); }
+        }
+    }
+}
+
 component EditSpace inherits Frame {
     property <int> heir;
 
@@ -442,6 +479,33 @@ component EditSpace inherits Frame {
                 text: "Salvar nome";
                 enabled: !Home.busy;
                 clicked => { Home.save(name.text, 0); }
+            }
+        }
+
+        ChosenImage {
+            what: "icon";
+            label: "Trocar ícone";
+            kind: 1;
+            id: Home.space;
+
+            SpaceTile {
+                width: 60px;
+                space: Home.space;
+                name: Home.space-name;
+            }
+        }
+
+        ChosenImage {
+            what: "cover";
+            label: "Trocar capa";
+            kind: 2;
+            id: Home.space;
+
+            Image {
+                width: 120px;
+                height: 60px;
+                source: Home.cover(Home.space, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 8 * Home.scale, false, Home.faces);
+                accessible-role: none;
             }
         }
 
@@ -1264,7 +1328,7 @@ component Alerts inherits Frame {
 
     first := Choice {
         label: Home.direct ? Home.channel-name : "Canal " + Home.channel-name;
-        options: Home.direct ? ["Avisar", "Silenciar"] : ["Igual ao servidor", "Avisar", "Silenciar"];
+        options: Home.direct ? ["Avisar", "Silenciar"] : ["Igual ao servidor", "Avisar", "Só quando me chamarem", "Silenciar"];
         index: Home.channel-alert;
         enabled: !Home.busy;
         picked(index) => { Home.set-alert(true, index); }
@@ -1272,7 +1336,7 @@ component Alerts inherits Frame {
 
     if !Home.direct: Choice {
         label: "Servidor " + Home.space-name;
-        options: ["Avisar", "Silenciar"];
+        options: ["Avisar", "Só quando me chamarem", "Silenciar"];
         index: Home.space-alert;
         enabled: !Home.busy;
         picked(index) => { Home.set-alert(false, index); }
@@ -1594,6 +1658,20 @@ component Looks inherits Frame {
     title: "Ajustes";
     wide: 620px;
     init => { self.rest(); }
+
+    ChosenImage {
+        what: "avatar";
+        label: "Trocar foto de perfil";
+        kind: 0;
+        id: Home.me;
+
+        Avatar {
+            width: 60px;
+            height: 60px;
+            person: Home.me;
+            name: Home.my-name;
+        }
+    }
 
     Heading {
         text: "Tema";

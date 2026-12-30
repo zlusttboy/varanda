@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { AttachItem, FileItem, Home, MessageItem, OptionItem, Panel, ReactionItem } from "home.slint";
+import { AttachItem, FileItem, HintItem, Home, MessageItem, OptionItem, Panel, ReactionItem } from "home.slint";
 import { Theme } from "theme.slint";
 import { Stage } from "call.slint";
 import { Avatar, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
@@ -309,7 +309,15 @@ component Message inherits Rectangle {
 
     height: content.preferred-height;
     background: root.marked || (root.message.id != 0 && root.message.id == Home.editing) ? Theme.brand.transparentize(80%)
-        : root.hovered ? #00000024 : transparent;
+        : root.message.called ? (root.hovered ? #f0b23229 : #f0b2321a) : root.hovered ? #00000024 : transparent;
+
+    if root.message.called: Rectangle {
+        x: 0px;
+        y: root.top;
+        width: 3px;
+        height: root.height - root.top;
+        background: #f0b232;
+    }
 
     changed marked => {
         if (!root.marked) {
@@ -414,12 +422,27 @@ component Message inherits Rectangle {
                         }
                     }
 
-                    if root.message.body != "": Text {
+                    // Pergunta da enquete.
+                    if root.message.body != "" && root.message.options.length > 0: Text {
                         text: root.message.body;
                         color: root.message.state == 0 ? Theme.text : Theme.soft;
                         font-size: 16px;
-                        font-weight: root.message.options.length > 0 ? 600 : 400;
+                        font-weight: 600;
                         wrap: word-wrap;
+                    }
+
+                    if root.message.body != "" && root.message.options.length == 0: StyledText {
+                        accessible-role: text;
+                        accessible-label: root.message.body;
+                        text: root.message.rich;
+                        default-color: root.message.state == 0 ? Theme.text : Theme.soft;
+                        default-font-size: 16px;
+                        link-color: Theme.accent;
+                        link-clicked(link) => {
+                            if (!Home.covered) {
+                                Home.follow(link);
+                            }
+                        }
                     }
 
                     if root.message.files.length > 0: FlexboxLayout {
@@ -729,6 +752,86 @@ component SendButton inherits FocusScope {
     }
 }
 
+/// Quem a pessoa pode estar chamando, acima do campo.
+component Hints inherits Rectangle {
+    in property <int> chosen;
+    callback picked(index: int);
+    callback pointed(index: int);
+
+    height: rows.preferred-height;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.card;
+    accessible-role: list;
+
+    rows := VerticalLayout {
+        padding: 6px;
+
+        for hint[index] in Home.hints: Rectangle {
+            height: 40px;
+            border-radius: 8px;
+            background: index == root.chosen ? Theme.chosen : transparent;
+            accessible-role: list-item;
+            accessible-label: hint.name + ", " + hint.detail;
+            accessible-item-selected: index == root.chosen;
+            accessible-action-default => { root.picked(index); }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    if hint.person != 0: Avatar {
+                        width: 24px;
+                        height: 24px;
+                        person: hint.person;
+                        name: hint.name;
+                    }
+
+                    if hint.person == 0: Text {
+                        width: 24px;
+                        text: "@";
+                        color: hint.color;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+
+                Text {
+                    text: hint.name;
+                    color: hint.person == 0 ? hint.color : Theme.text;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                Text {
+                    text: hint.detail;
+                    color: Theme.soft;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                moved => { root.pointed(index); }
+                clicked => { root.picked(index); }
+            }
+        }
+    }
+}
+
 component Composer inherits VerticalLayout {
     in property <bool> side;
     in-out property <string> text <=> input.text;
@@ -740,6 +843,14 @@ component Composer inherits VerticalLayout {
     property <int> channel: Home.channel;
     property <int> thread: Home.thread;
     property <bool> covered: Home.covered;
+    property <bool> hinting: Home.hints.length > 0 && Home.hint-side == root.side;
+    property <int> hint;
+
+    function complete(index: int) {
+        input.text = Home.complete(index, input.text);
+        input.set-selection-offsets(Home.hint-cursor, Home.hint-cursor);
+        input.focus();
+    }
 
     init => { root.resume(); }
     changed channel => { root.resume(); }
@@ -770,6 +881,7 @@ component Composer inherits VerticalLayout {
     function submit() {
         if (Home.send(root.side, input.text)) {
             input.text = "";
+            Home.close-hints();
         }
     }
 
@@ -870,13 +982,35 @@ component Composer inherits VerticalLayout {
                 selection-background-color: Theme.brand;
                 selection-foreground-color: #ffffff;
                 accessible-label: root.prompt;
-                edited => { Home.write(root.side); }
+                edited => {
+                    Home.write(root.side);
+                    root.hint = 0;
+                    Home.look-up(root.side, self.text, self.cursor-position-byte-offset);
+                }
                 changed has-focus => {
                     if (self.has-focus) {
                         Home.side = root.side;
                     }
                 }
                 key-pressed(event) => {
+                    if (root.hinting) {
+                        if (event.text == Key.DownArrow) {
+                            root.hint = mod(root.hint + 1, Home.hints.length);
+                            return accept;
+                        }
+                        if (event.text == Key.UpArrow) {
+                            root.hint = mod(root.hint + Home.hints.length - 1, Home.hints.length);
+                            return accept;
+                        }
+                        if (event.text == Key.Tab || (event.text == Key.Return && !event.modifiers.shift)) {
+                            root.complete(root.hint);
+                            return accept;
+                        }
+                        if (event.text == Key.Escape) {
+                            Home.close-hints();
+                            return accept;
+                        }
+                    }
                     if (event.text == Key.Return && !event.modifiers.shift) {
                         root.submit();
                         return accept;
@@ -930,6 +1064,15 @@ component Composer inherits VerticalLayout {
             icon: root.editing ? @image-url("icones/certo.svg") : @image-url("icones/subir.svg");
             label: root.editing ? "Salvar mensagem" : "Enviar mensagem";
             clicked => { root.submit(); }
+        }
+
+        if root.hinting: Hints {
+            x: 0px;
+            y: -self.height - 6px;
+            width: min(parent.width, 420px);
+            chosen: root.hint;
+            pointed(index) => { root.hint = index; }
+            picked(index) => { root.complete(index); }
         }
     }
 }

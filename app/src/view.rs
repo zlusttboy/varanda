@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::files::size_label;
+use crate::markup::{self, Named};
+use crate::mentions::EVERYONE;
 use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, ReactionItem, ResultItem};
 
 pub const VIEW: i64 = 1;
@@ -120,6 +122,7 @@ pub fn channels(detail: &Value, calls: &Calls, speaking: &HashSet<i64>) -> Vec<C
         name: text(row, "name").into(),
         kind: kind.into(),
         unread: row["unread"] == true,
+        mentions: int(row, "mentions") as i32,
         ..ChannelItem::default()
     };
     let talking = |channel: i64| {
@@ -129,6 +132,7 @@ pub fn channels(detail: &Value, calls: &Calls, speaking: &HashSet<i64>) -> Vec<C
             name: text(member, "display_name").into(),
             kind: "person".into(),
             unread: false,
+            mentions: 0,
             speaking: speaking.contains(&id(member)),
             muted: how["muted"] == true,
             deafened: how["deafened"] == true,
@@ -256,6 +260,24 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
     items
 }
 
+/// Quem pode ser chamado com `@`: pessoas, cargos e todos.
+pub fn named(detail: &Value) -> Vec<Named> {
+    const PLAIN: &str = "#b7a2ff";
+    let people = list(detail, "members").iter().map(|member| Named {
+        key: text(member, "username").into(),
+        shown: text(member, "display_name").into(),
+        person: id(member),
+        color: PLAIN.into(),
+    });
+    let roles = list(detail, "roles").iter().filter(|role| int(role, "everyone") == 0).map(|role| Named {
+        key: text(role, "name").into(),
+        shown: text(role, "name").into(),
+        person: 0,
+        color: role["color"].as_str().unwrap_or(PLAIN).into(),
+    });
+    people.chain(roles).chain([Named { key: EVERYONE.into(), shown: EVERYONE.into(), person: 0, color: PLAIN.into() }]).collect()
+}
+
 /// O que as mensagens precisam saber de fora delas.
 pub struct Scene<'a> {
     pub detail: &'a Value,
@@ -264,6 +286,8 @@ pub struct Scene<'a> {
     pub may_send: bool,
     pub pictures: &'a HashMap<String, Option<Image>>,
     pub today: DateTime<Local>,
+    /// Mensagens com o spoiler à vista.
+    pub revealed: &'a HashSet<i64>,
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -291,8 +315,9 @@ fn people(detail: &Value, users: &[Value]) -> String {
 }
 
 /// Uma linha só, para citar a mensagem.
-fn summary(message: &Value) -> String {
-    let body = text(message, "body").split_whitespace().collect::<Vec<_>>().join(" ");
+fn summary(message: &Value, named: &[Named]) -> String {
+    let body = markup::plain(text(message, "body"), named);
+    let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if body.is_empty() { "Arquivo".into() } else { body }
 }
 
@@ -330,6 +355,7 @@ fn poll(row: &Value, me: i64) -> (Vec<OptionItem>, String) {
 pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec<MessageItem> {
     let Scene { detail, me, .. } = *scene;
     let mut items = Vec::new();
+    let named = named(detail);
     let mut last: Option<(i64, i64)> = None;
     for row in rows {
         let (author, at) = (int(row, "author_id"), int(row, "created_at"));
@@ -355,6 +381,8 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             time: when(at).format("%H:%M").to_string().into(),
             day: if new_day { day_label(when(at), scene.today) } else { String::new() }.into(),
             body: text(row, "body").into(),
+            rich: markup::rich(text(row, "body"), &named, id(row), scene.revealed.contains(&id(row))),
+            called: holds(&row["mentions"], me),
             grouped: !new_day && row["reply"].is_null() && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
             edited: row["edited_at"].is_i64(),
             can_edit: mine && scene.may_send && options.is_empty(),
@@ -362,7 +390,7 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             state: int(row, "state") as i32,
             reply_id: id(&row["reply"]) as i32,
             reply_author: text(&row["reply"], "author_name").into(),
-            reply_body: summary(&row["reply"]).into(),
+            reply_body: summary(&row["reply"], &named).into(),
             files: model(list(row, "files").iter().map(|row| file(row, sent, scene.pictures)).collect()),
             reactions: model(reactions.collect()),
             options: model(options),
@@ -390,7 +418,7 @@ pub fn result(row: &Value, detail: &Value) -> ResultItem {
         }
         .into(),
         time: when(int(row, "created_at")).format("%d/%m/%Y às %H:%M").to_string().into(),
-        body: text(row, "body").chars().take(300).collect::<String>().into(),
+        body: markup::plain(text(row, "body"), &named(detail)).chars().take(300).collect::<String>().into(),
         files: files.join(", ").into(),
     }
 }

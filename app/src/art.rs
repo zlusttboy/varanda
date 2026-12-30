@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use image::RgbaImage;
+use image::imageops::{FilterType, crop_imm, resize};
 use slint::{Color, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 pub const SCENES: [&str; 6] = ["Seda", "Brasa", "Aurora", "Tinta", "Retícula", "Fios"];
@@ -318,11 +320,49 @@ pub fn cover(seed: i32, width: f32, height: f32, radius: f32, both: bool) -> Ima
         let (across, down) = (width as f32, height as f32);
         drawn(width, height, |at, x, y| {
             let pixel = wide.as_slice()[at];
-            let dark = if both { 1.0 } else { 1.0 - 0.62 * (1.0 - y / (down * 0.58)).max(0.0) };
-            let beside = if both || x < across / 2.0 { outside(x, y, across, down + radius * 2.0, radius) } else { -1.0 };
-            cut([pixel.r, pixel.g, pixel.b].map(|part| f32::from(part) * dark), (0.5 - beside).clamp(0.0, 1.0))
+            let dark = if both { 1.0 } else { hood(y, down) };
+            cut([pixel.r, pixel.g, pixel.b].map(|part| f32::from(part) * dark), top(x, y, across, down, radius, both))
         })
     })
+}
+
+/// Sombra no alto da capa, para o nome do servidor aparecer sobre qualquer imagem.
+fn hood(y: f32, down: f32) -> f32 {
+    1.0 - 0.62 * (1.0 - y / (down * 0.58)).max(0.0)
+}
+
+/// Capa só com os cantos de cima redondos, ou só o da esquerda.
+fn top(x: f32, y: f32, across: f32, down: f32, radius: f32, both: bool) -> f32 {
+    let beside = if both || x < across / 2.0 { outside(x, y, across, down + radius * 2.0, radius) } else { -1.0 };
+    (0.5 - beside).clamp(0.0, 1.0)
+}
+
+/// Corta no meio e reduz até cobrir o espaço todo.
+fn fill(from: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    let share = (from.width() as f32 / width as f32).min(from.height() as f32 / height as f32);
+    let (across, down) = ((width as f32 * share) as u32, (height as f32 * share) as u32);
+    let (across, down) = (across.clamp(1, from.width()), down.clamp(1, from.height()));
+    let middle = crop_imm(from, (from.width() - across) / 2, (from.height() - down) / 2, across, down);
+    resize(&*middle, width, height, FilterType::Triangle)
+}
+
+fn framed(from: &RgbaImage, width: u32, height: u32, paint: impl Fn(f32, f32) -> (f32, f32)) -> Image {
+    let picture = fill(from, width, height);
+    drawn(width, height, |at, x, y| {
+        let [r, g, b, alpha] = picture.as_raw()[at * 4..at * 4 + 4].try_into().unwrap_or_default();
+        let (light, cover) = paint(x, y);
+        cut([r, g, b].map(|part: u8| f32::from(part) * light), cover * f32::from(alpha) / 255.0)
+    })
+}
+
+/// Foto escolhida, com os mesmos cantos da arte que ela substitui.
+pub fn photo(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Image {
+    framed(from, width, height, |x, y| (1.0, (0.5 - outside(x, y, width as f32, height as f32, radius)).clamp(0.0, 1.0)))
+}
+
+pub fn photo_cover(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Image {
+    let (across, down) = (width as f32, height as f32);
+    framed(from, width, height, |x, y| (hood(y, down), top(x, y, across, down, radius, false)))
 }
 
 /// Miniatura de um fundo, para escolher.
@@ -411,6 +451,18 @@ mod tests {
             assert!(first.as_bytes() != later.as_bytes(), "{name} ficou parado");
             assert!(first.as_slice().iter().any(|pixel| pixel.r > 90 || pixel.b > 90), "{name} saiu escuro");
         }
+    }
+
+    #[test]
+    fn a_chosen_photo_is_cut_in_the_middle() {
+        // Faixas verticais: vermelha, verde no meio e azul.
+        let wide = RgbaImage::from_fn(90, 30, |x, _| image::Rgba([[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][x as usize / 30]));
+        let face = photo(&wide, 20, 20, 10.0).to_rgba8_premultiplied().unwrap();
+        assert_eq!((face.as_slice()[0].a, face.as_slice()[210]), (0, Rgba8Pixel { r: 0, g: 255, b: 0, a: 255 }));
+        let cover = photo_cover(&wide, 60, 40, 8.0).to_rgba8_premultiplied().unwrap();
+        // O alto é mais escuro, e só o canto da esquerda é redondo.
+        assert!(cover.as_slice()[0].a == 0 && cover.as_slice()[59].a == 255);
+        assert!(cover.as_slice()[30].g < cover.as_slice()[60 * 39 + 30].g);
     }
 
     #[test]

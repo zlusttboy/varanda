@@ -5,6 +5,7 @@ use std::io::{self, Cursor, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -12,6 +13,10 @@ use slint::{Rgba8Pixel, SharedPixelBuffer};
 pub const MAX_FILES: usize = 10;
 const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_PREVIEW: usize = 256 * 1024;
+const MAX_EMBLEM: usize = 512 * 1024;
+/// Foto de perfil e ícone, quadrados, e o espaço da capa.
+const FACE: u32 = 256;
+const COVER: (u32, u32) = (900, 500);
 /// Espaço da foto na conversa e na tela inteira.
 pub const SMALL: (u32, u32) = (480, 360);
 pub const LARGE: (u32, u32) = (1600, 1200);
@@ -96,15 +101,30 @@ pub fn picture(data: &[u8], room: (u32, u32)) -> Option<SharedPixelBuffer<Rgba8P
 
 /// Foto reduzida que vai junto com a original. Nada se o arquivo não é foto.
 pub fn preview(data: &[u8]) -> Option<Vec<u8>> {
-    let image = shrink(decode(data)?, SMALL);
+    pack(&shrink(decode(data)?, SMALL), MAX_PREVIEW)
+}
+
+/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon ou cover.
+pub fn emblem(data: &[u8], what: &str) -> Option<Vec<u8>> {
+    let image = decode(data)?;
+    let image = if what == "cover" { shrink(image, COVER) } else { image.resize_to_fill(FACE, FACE, FilterType::Triangle) };
+    pack(&image, MAX_EMBLEM)
+}
+
+pub fn pixels(data: &[u8]) -> Option<RgbaImage> {
+    Some(decode(data)?.into_rgba8())
+}
+
+/// Com transparência, PNG; sem ela, ou se ficar grande, JPEG.
+fn pack(image: &DynamicImage, most: usize) -> Option<Vec<u8>> {
     if image.color().has_alpha()
-        && let Some(small) = png(&image).filter(|small| small.len() <= MAX_PREVIEW)
+        && let Some(small) = png(image).filter(|small| small.len() <= most)
     {
         return Some(small);
     }
     let mut small = Vec::new();
     JpegEncoder::new_with_quality(&mut small, 82).encode_image(&image.to_rgb8()).ok()?;
-    (small.len() <= MAX_PREVIEW).then_some(small)
+    (small.len() <= most).then_some(small)
 }
 
 fn png(image: &DynamicImage) -> Option<Vec<u8>> {

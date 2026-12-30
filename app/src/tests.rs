@@ -744,6 +744,66 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
 
     screen.home().invoke_close_panel();
 
+    // Fotos escolhidas no lugar da arte: a de cada pessoa, o ícone e a capa do servidor.
+    let folder = std::env::temp_dir().join(format!("mesinha-fotos-{}", std::process::id()));
+    create_dir_all(&folder).unwrap();
+    let draw = |name: &str, [r, g, b]: [u32; 3]| {
+        let path = folder.join(name);
+        // Um sol no meio: se o corte sair do lugar, a foto mostra.
+        let sun = |x: u32, y: u32| if (x as f32 - 300.0).hypot(y as f32 - 200.0) < 90.0 { image::Rgb([255, 236, 170]) } else { image::Rgb([r, g, b].map(|part| (part * (600 - y) / 600) as u8)) };
+        image::RgbImage::from_fn(600, 400, sun).save(&path).unwrap();
+        path
+    };
+    std::fs::write(folder.join("falsa.png"), "não é foto").unwrap();
+    screen.home().invoke_open_panel(Panel::Looks, 0);
+    mesinha.use_image("avatar", &folder.join("falsa.png"));
+    screen.until("recusar o que não é foto", |home| home.get_error() != "" && !home.get_busy());
+    mesinha.use_image("avatar", &draw("eu.png", [230, 90, 60]));
+    screen.until("mostrar a própria foto", |home| home.invoke_pictured(0, 1, 0) && !home.get_busy());
+    screen.photo("ajustes", 1100, 1000);
+    let hers = files::emblem(&std::fs::read(draw("ana.png", [60, 140, 230])).unwrap(), "avatar").unwrap();
+    tasks.block_on(ana.0.upload(Method::PUT, "/api/me/avatar", hers)).unwrap();
+    screen.until("ver a foto dela chegar sozinha", |home| home.invoke_pictured(0, 2, 0));
+    screen.home().invoke_open_panel(Panel::Space, 0);
+    mesinha.use_image("icon", &draw("icone.png", [40, 170, 110]));
+    screen.until("trocar o ícone", |home| home.invoke_pictured(1, 1, 0) && !home.get_busy());
+    mesinha.use_image("cover", &draw("capa.png", [150, 80, 220]));
+    screen.until("trocar a capa", |home| home.invoke_pictured(2, 1, 0) && !home.get_busy());
+    std::fs::remove_dir_all(folder).unwrap();
+    screen.photo("servidor-ajustes", 1100, 1000);
+    screen.home().invoke_close_panel();
+
+    // Chamar alguém: a sugestão completa o nome, e a mensagem de quem me chama se destaca.
+    screen.turn();
+    screen.write("Oi @cl");
+    assert_eq!(screen.home().get_hints().iter().map(|hint| hint.name.into()).collect::<Vec<String>>(), ["Ana Clara"]);
+    screen.photo("sugestoes-uma", 1100, 720);
+    screen.press(Key::Return);
+    assert_eq!((screen.home().get_draft(), screen.home().get_hints().row_count()), ("Oi @ana ".into(), 0));
+    screen.write("e @");
+    screen.photo("sugestoes", 1100, 720);
+    screen.press(Key::Escape);
+    screen.press(Key::Backspace);
+    screen.write("olha **isso** https://exemplo.com.br/festa");
+    screen.press(Key::Return);
+    screen.until("chamar a amiga", |home| last(home).is_some_and(|message| message.body.starts_with("Oi @ana e olha") && !message.called));
+    ana.say(geral, "@dona olha `cargo run`, *rápido*, ~~caro~~ e **de graça**:\n> quem leva o gelo?\n```\num\n  dois\n```\n||é surpresa|| para @Anfitriã\n\nhttps://exemplo.com.br/um-endereco-bem-comprido-que-nao-cabe-em-uma-linha-so/porque-tem-muitas-palavras-coladas/e-mais-outras?com=isto&e=aquilo");
+    screen.until("ser chamada", |home| last(home).is_some_and(|message| message.called));
+    screen.photo("formatacao", 1100, 900);
+    let secret = last(&screen.home()).unwrap();
+    screen.home().invoke_follow(format!("segredo:{}", secret.id).into());
+    assert!(last(&screen.home()).unwrap().rich != secret.rich);
+    screen.photo("formatacao-estreita", 800, 900);
+    screen.home().invoke_follow("pessoa:2".into());
+    assert_eq!(screen.home().get_panel(), Panel::Person);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_open_channel(cartas);
+    ana.say(geral, "@dona cadê você?");
+    screen.until("contar a menção", |home| channel(home, "geral").unwrap().mentions == 1);
+    screen.photo("mencao", 1440, 900);
+    screen.home().invoke_open_channel(geral);
+    screen.until("ver a menção", |home| channel(home, "geral").unwrap().mentions == 0 && home.get_loaded());
+
     // Amigos: pedir pelo usuário, com erro perto do campo, e aceitar quem pediu.
     screen.home().invoke_open_direct(0);
     screen.until("abrir as conversas", |home| home.get_direct() && home.get_loaded() && !home.get_space_ready());
@@ -1016,8 +1076,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().set_tray(true);
     screen.home().invoke_open_panel(Panel::Alerts, 0);
     screen.photo("avisos", 1100, 720);
-    screen.home().invoke_set_alert(true, 2);
-    screen.until("silenciar o canal", |home| home.get_quiet() && home.get_channel_alert() == 2);
+    screen.home().invoke_set_alert(true, 3);
+    screen.until("silenciar o canal", |home| home.get_quiet() && home.get_channel_alert() == 3);
     screen.home().invoke_close_panel();
     screen.photo("canal-silenciado", 1100, 720);
     mesinha.set_awake(false);
@@ -1138,7 +1198,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     // O painel por cima do jogo, durante ele e destravado.
     let pane = Overlay::new().unwrap();
     let over = pane.global::<Home>();
-    over.on_portrait(|person, size| crate::art::portrait(person, size, true));
+    over.on_portrait(|person, size, _| crate::art::portrait(person, size, true));
     over.on_initial(|name| view::initial(&name).into());
     over.set_call_title("Sala, Quintal da Rua".into());
     over.set_call_status(1);

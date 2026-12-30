@@ -15,13 +15,12 @@ pub(super) struct Alerted {
 }
 
 impl State {
-    /// A pessoa pediu para não ser avisada deste canal. O canal vale mais que o servidor.
-    pub(super) fn quiet(&self, channel: i64) -> bool {
+    /// De que mensagens deste canal a pessoa quer saber: all, mentions ou none. O canal vale mais que o servidor.
+    pub(super) fn level(&self, channel: i64) -> &str {
         if let Some(direct) = self.directs.iter().find(|direct| int(direct, "channel_id") == channel) {
-            return text(direct, "alert") == "none";
+            return direct["alert"].as_str().unwrap_or("all");
         }
-        let level = self.channel_row(channel).and_then(|row| row["alert"].as_str().or(self.detail["alert"].as_str()));
-        level == Some("none")
+        self.channel_row(channel).and_then(|row| row["alert"].as_str().or(self.detail["alert"].as_str())).unwrap_or("all")
     }
 }
 
@@ -98,7 +97,13 @@ impl Mesinha {
         }
         self.state.borrow_mut().alerted =
             Alerted { direct: event["direct"] == true, space: int(event, "spaceId"), channel: int(event, "channelId") };
-        self.alert(text(event, "title"), text(event, "body"));
+        // Os nomes de quem foi chamado só são conhecidos no servidor aberto.
+        let body = {
+            let state = self.state.borrow();
+            let here = int(event, "spaceId") == state.space;
+            markup::plain(text(event, "body"), &if here { view::named(&state.detail) } else { Vec::new() })
+        };
+        self.alert(text(event, "title"), &body);
     }
 
     pub(super) fn alert_ringing(&self) {
@@ -141,7 +146,7 @@ impl Mesinha {
     pub(super) fn set_alert(&self, channel: bool, index: usize) {
         let body = {
             let state = self.state.borrow();
-            let levels: &[Option<&str>] = if channel && !state.direct { &[None, Some("all"), Some("none")] } else { &[None, Some("none")] };
+            let levels: &[Option<&str>] = if channel && !state.direct { &[None, Some("all"), Some("mentions"), Some("none")] } else if channel { &[None, Some("none")] } else { &[None, Some("mentions"), Some("none")] };
             let Some(level) = levels.get(index) else { return };
             let (target, place) = if channel { ("channel", state.channel) } else { ("space", state.space) };
             json!({ "target": target, "targetId": place, "level": level })
@@ -163,11 +168,16 @@ impl Mesinha {
         let level = direct.or(state.channel_row(state.channel)).map_or("", |row| text(row, "alert"));
         home.set_channel_alert(match (level, state.direct) {
             ("none", true) => 1,
-            ("none", false) => 2,
+            ("none", false) => 3,
+            ("mentions", false) => 2,
             ("all", false) => 1,
             _ => 0,
         });
-        home.set_space_alert(i32::from(text(&state.detail, "alert") == "none"));
+        home.set_space_alert(match text(&state.detail, "alert") {
+            "mentions" => 1,
+            "none" => 2,
+            _ => 0,
+        });
         home.set_stays(!self.settings.borrow().closes);
     }
 }
