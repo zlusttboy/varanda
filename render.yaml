@@ -6,10 +6,9 @@ services:
     plan: free
     # Perto do banco: cada pedido faz várias consultas.
     region: virginia
-    branch: ajusta-telas-entrada
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths: [servidor/**, Cargo.toml, Cargo.lock, emojis.txt, Dockerfile]
+    # O GitHub só põe neste ramo o que passou em todos os testes, já com a última versão do app dentro.
+    branch: no-ar
+    autoDeployTrigger: commit
     healthCheckPath: /api/health
     envVars:
       - key: FIRST_INVITE
