@@ -1,6 +1,6 @@
-# Varanda: desenho do app
+# Mesinha: desenho do app
 
-Data: 28/12/2026. Situação: aprovado, com servidor de mídia separado para chamadas maiores. "Varanda" é um nome provisório.
+Data: 28/12/2026. Situação: aprovado, com servidor de mídia separado para chamadas maiores. O nome final é Mesinha (30/12/2026); "Varanda" foi o provisório e continua no endereço do servidor e no repositório.
 
 ## O que foi pedido
 
@@ -56,7 +56,7 @@ O restante é proposta minha para atender a isso.
 
 ## O que seria um fracasso
 
-- Parecer uma cópia: nome, cores, ícones, sons e layout são originais.
+- Fugir das duas referências escolhidas pelo dono em 30/12/2026: a estrutura do RustCord e a aparência do React Bits. Ver [estudo-visual.md](estudo-visual.md).
 - Alguém ler canal privado ou conversa alheia. O servidor confere a permissão em toda leitura, envio, busca, download de arquivo e entrada em chamada.
 - Perder o histórico.
 
@@ -89,7 +89,7 @@ Regras:
 - O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit.
 - A tela inteira passa o som só dos programas que a pessoa permite, e uma janela passa só o som dela. O Windows entrega o som de um programa junto com o dos que ele abriu; quem abriu um programa proibido fica de fora, para nada vazar. As vozes da chamada nunca voltam. Os sons do próprio Windows não passam.
 - Os ajustes deste computador (aparelhos de voz, tecla de falar, volumes e o que acontece ao fechar a janela) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
-- Fechar a janela deixa o Varanda ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
+- Fechar a janela deixa a Mesinha ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
 - Robôs usam só as rotas deles, com os cargos que receberem. Um webhook só escreve texto no canal dele. O banco guarda o resumo da chave, nunca a chave.
 - No ar, a primeira conta só é criada com o código `FIRST_INVITE`, para um estranho não virar administrador.
 - Senhas com `scrypt`, com no máximo dois cálculos ao mesmo tempo, para caber na memória do Render. Limite de tentativas de login e validação de toda entrada.

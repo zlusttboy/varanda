@@ -102,11 +102,12 @@ impl Mesh {
         let camera = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
         let screen = NativeVideoSource::new(VideoResolution { width: LARGEST.0, height: LARGEST.1 }, true);
         let sound = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
+        // Nomes sem espaço: na descrição da ligação ele separa campos, e o outro lado recusaria tudo.
         let tracks = [
             factory.create_audio_track("voz", voice.clone()).into(),
             factory.create_video_track("camera", camera.clone()).into(),
             factory.create_video_track("tela", screen.clone()).into(),
-            factory.create_audio_track("som da tela", sound.clone()).into(),
+            factory.create_audio_track("som", sound.clone()).into(),
         ];
         Mesh { me, factory, voice, camera, screen, sound, tracks, on: [true, false, false, false], watching: true, peers: HashMap::new(), count: 0, notes, letters }
     }
@@ -255,10 +256,13 @@ impl Mesh {
 
     async fn accept(&mut self, person: i64, letter: &Value, kind: SdpType) {
         let Some(peer) = self.peers.get_mut(&person) else { return };
-        let Ok(text) = SessionDescription::parse(&richer(letter["sdp"].as_str().unwrap_or_default()), kind) else { return };
+        let text = match SessionDescription::parse(&richer(letter["sdp"].as_str().unwrap_or_default()), kind) {
+            Ok(text) => text,
+            Err(error) => return eprintln!("descrição de {person} recusada: {error:?}"),
+        };
         let connection = peer.connection.clone();
-        if connection.set_remote_description(text).await.is_err() {
-            return;
+        if let Err(error) = connection.set_remote_description(text).await {
+            return eprintln!("ligação com {person} recusada: {error:?}");
         }
         peer.described = true;
         for found in peer.waiting.drain(..) {

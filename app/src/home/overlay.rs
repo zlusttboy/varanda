@@ -81,7 +81,9 @@ impl Mesinha {
         on!(pane.on_toggle, |this, index| this.change_place(index, |place| place.0 = !place.0));
         on!(pane.on_hide_all, |this| (0..4).for_each(|index| this.change_place(index, |place| place.0 = false)));
         on!(pane.on_reset, |this| (0..4).for_each(|index| this.change_place(index, |place| *place = PLACES[index as usize])));
-        on!(pane.on_write, |this, text| drop(this.send(false, &text)));
+        on!(pane.on_write, |this, text| {
+            this.send(false, &text);
+        });
         let clock = Timer::default();
         let this = self.clone();
         clock.start(TimerMode::Repeated, BEAT, move || this.beat());

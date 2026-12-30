@@ -1,4 +1,4 @@
-# Varanda
+# Mesinha
 
 App de conversa para um grupo de amigos. São dois programas em Rust: o app de Windows (`app`) e o servidor (`servidor`).
 
@@ -8,7 +8,7 @@ O que cada parte faz e a ordem de construção estão em [docs/desenho-varanda.m
 
 O GitHub compila e testa a cada envio, na aba Actions. No fim de cada compilação ficam para baixar:
 
-- `varanda-windows`: o programa pronto.
+- `mesinha-windows`: o programa pronto.
 - `telas`: imagens das telas.
 
 As imagens também vão para o ramo `telas`, o que a compilação disse, para o ramo `saida`, e o programa pronto, para o ramo `programa`. Os três guardam só a última execução.
@@ -29,7 +29,7 @@ Configurado por variáveis de ambiente:
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET` | Reserva das chamadas, com os dados do projeto no LiveKit. Sem as três, a chamada direta funciona, e só quem não consegue essa ligação fica sem se ouvir. |
 | `HOST` e `PORT` | Onde escuta. O padrão é `127.0.0.1` e `4310`. |
 
-A primeira conta criada administra o Varanda. As outras precisam de um código de convite.
+A primeira conta criada administra a Mesinha. As outras precisam de um código de convite.
 
 ## Pôr no ar
 
