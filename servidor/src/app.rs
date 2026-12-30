@@ -16,6 +16,7 @@ use crate::auth::{self, Limit};
 use crate::db::{Db, Row, all, args, int};
 use crate::errors::{HttpError, Result, fail};
 use crate::files;
+use crate::images::{self, Part};
 use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
 use crate::voice::{self, Voice};
@@ -173,6 +174,27 @@ async fn me(Anyone(user): Anyone) -> Json<Value> {
     Json(json!({ "user": user }))
 }
 
+/// Quem conhece a pessoa troca a foto na tela sem buscar mais nada.
+async fn avatar(app: &App, user: i64, data: Option<Vec<u8>>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    let avatar = images::set_avatar(&connection, user, data).await?;
+    let event = json!({ "type": "person.changed", "userId": user, "avatar": avatar });
+    app.hub.publish(&images::acquaintances(&connection, user).await?, event);
+    Ok(Json(json!({ "avatar": avatar })))
+}
+
+async fn set_avatar(State(app): Shared, user: User, body: Bytes) -> Result<Json<Value>> {
+    avatar(&app, user.id(), Some(body.into())).await
+}
+
+async fn drop_avatar(State(app): Shared, user: User) -> Result<Json<Value>> {
+    avatar(&app, user.id(), None).await
+}
+
+async fn send_image(State(app): Shared, _user: Anyone, Path(id): Path<String>) -> Result<Response> {
+    images::send_image(&*app.db.lease().await?, &id).await
+}
+
 async fn change_password(State(app): Shared, User(user): User, headers: HeaderMap, Body(body): Body) -> Result<Json<Value>> {
     auth::change_password(&app.db, &user, &headers, &body).await?;
     realtime::drop_ended(&app).await?;
@@ -229,6 +251,40 @@ async fn rename_space(State(app): Shared, user: User, Path(id): Path<i64>, Body(
     let connection = app.db.lease().await?;
     manage::rename_space(&connection, user.id(), id, &body).await?;
     changed(&app, &connection, id).await
+}
+
+async fn space_image(app: &App, user: i64, id: i64, part: Part, data: Option<Vec<u8>>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    images::set_space_image(&connection, user, id, part, data).await?;
+    changed(app, &connection, id).await
+}
+
+async fn set_icon(State(app): Shared, user: User, Path(id): Path<i64>, body: Bytes) -> Result<Json<Value>> {
+    space_image(&app, user.id(), id, Part::Icon, Some(body.into())).await
+}
+
+async fn drop_icon(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    space_image(&app, user.id(), id, Part::Icon, None).await
+}
+
+async fn set_cover(State(app): Shared, user: User, Path(id): Path<i64>, body: Bytes) -> Result<Json<Value>> {
+    space_image(&app, user.id(), id, Part::Cover, Some(body.into())).await
+}
+
+async fn drop_cover(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    space_image(&app, user.id(), id, Part::Cover, None).await
+}
+
+async fn add_emoji(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Bytes) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    images::add_emoji(&connection, user.id(), id, query.get("name").map_or("", String::as_str), body.into()).await?;
+    changed(&app, &connection, id).await
+}
+
+async fn delete_emoji(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    let space = images::delete_emoji(&connection, user.id(), id).await?;
+    changed(&app, &connection, space).await
 }
 
 async fn delete_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
@@ -439,7 +495,7 @@ async fn delivered(app: &App, connection: &Connection, (seen, new): (Seen, bool)
     if new {
         app.hub.publish(&seen.viewers(), json!({ "type": "message.created", "message": seen.message }));
         thread_changed(app, connection, &seen).await?;
-        if let Some((people, alert)) = alerts::alert(connection, &seen).await? {
+        for (people, alert) in alerts::alert(connection, &seen).await? {
             app.hub.publish(&people, alert);
         }
     }
@@ -553,6 +609,21 @@ async fn unreact(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(bod
     Ok(updated(&app, messages::set_reaction(&connection, user.id(), id, &body, false).await?))
 }
 
+async fn pin(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    Ok(updated(&app, messages::set_pinned(&connection, user.id(), id, true).await?))
+}
+
+async fn unpin(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    Ok(updated(&app, messages::set_pinned(&connection, user.id(), id, false).await?))
+}
+
+async fn list_pinned(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let messages = messages::list_pinned(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(Json(json!({ "messages": messages })))
+}
+
 async fn vote(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     Ok(updated(&app, messages::vote(&connection, user.id(), id, &body).await?))
@@ -644,11 +715,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/me/avatar", put(set_avatar).delete(drop_avatar))
+        .route("/api/images/{id}", get(send_image))
         .route("/api/me/password", post(change_password))
         .route("/api/users/{id}/reset", post(create_reset))
         .route("/api/reset", post(reset))
         .route("/api/spaces", get(list_spaces).post(create_space))
         .route("/api/spaces/{id}", get(get_space).patch(rename_space).delete(delete_space))
+        .route("/api/spaces/{id}/icon", put(set_icon).delete(drop_icon))
+        .route("/api/spaces/{id}/cover", put(set_cover).delete(drop_cover))
+        .route("/api/spaces/{id}/emojis", post(add_emoji))
+        .route("/api/emojis/{id}", delete(delete_emoji))
         .route("/api/spaces/{id}/transfer", post(transfer_space))
         .route("/api/spaces/{id}/leave", post(leave_space))
         .route("/api/spaces/{id}/invites", get(list_invites).post(create_invite))
@@ -685,6 +762,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/api/messages/{id}/reactions", put(react).delete(unreact))
         .route("/api/messages/{id}/vote", put(vote))
+        .route("/api/messages/{id}/pin", put(pin).delete(unpin))
+        .route("/api/channels/{id}/pins", get(list_pinned))
         .route("/api/spaces/{id}/search", get(search))
         .route("/api/channels/{id}/files", post(upload))
         .route("/api/files/{id}", get(download))

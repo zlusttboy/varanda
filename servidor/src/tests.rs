@@ -1601,3 +1601,136 @@ async fn a_direct_message_alerts_with_the_name_until_the_chat_is_muted() {
     let list = server.must("GET", "/api/direct", ana, json!({})).await;
     assert_eq!((&list["direct"][0]["alert"], &list["direct"][0]["unread"]), (&json!("none"), &json!(false)));
 }
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfoto";
+
+#[tokio::test]
+async fn a_new_avatar_reaches_who_knows_the_person_and_the_old_one_is_gone() {
+    let circle = Circle::start().await;
+    let Home { server, owner, ana } = &circle.home;
+    let address = circle.home.listen().await;
+    let mut hers = Live::open(&address, ana, None).await.unwrap();
+    let mut stranger = Live::open(&address, &circle.bia, None).await.unwrap();
+    let put = async |who: &str, path: &str, data: &[u8]| circle.home.bytes("PUT", who, path, data.to_vec()).await.0;
+    assert_eq!(put(owner, "/api/me/avatar", b"texto").await, 400);
+    assert_eq!(put(owner, "/api/me/avatar", &[PNG, &vec![0; 512 * 1024]].concat()).await, 413);
+    assert_eq!(put(owner, "/api/me/avatar", PNG).await, 200);
+    hers.until("person.changed", |event| event["userId"] == 1 && event["avatar"].is_string()).await;
+    let first = server.must("GET", "/api/me", owner, json!({})).await["user"]["avatar"].as_str().unwrap().to_owned();
+    let path = format!("/api/images/{first}");
+    assert_eq!(circle.home.bytes("GET", ana, &path, Vec::new()).await, (200, "image/png".into(), PNG.to_vec()));
+    assert_eq!(server.status("GET", &path, "", json!({})).await, 401);
+    let id = circle.home.say(owner, "oi").await;
+    let page = server.must("GET", GERAL, ana, json!({})).await;
+    assert_eq!((&page["messages"][0]["id"], &page["messages"][0]["author_avatar"]), (&json!(id), &json!(first)));
+    let space = circle.home.space(ana).await;
+    assert!(space["members"].as_array().unwrap().iter().any(|member| member["avatar"] == json!(first)));
+
+    assert_eq!(put(owner, "/api/me/avatar", PNG).await, 200);
+    assert_eq!(server.status("GET", &path, ana, json!({})).await, 404);
+    server.must("DELETE", "/api/me/avatar", owner, json!({})).await;
+    assert_eq!(circle.home.count("images").await, 0);
+    // Quem não divide servidor nem amizade não fica sabendo.
+    server.must("POST", "/api/friends", &circle.bia, json!({ "username": "leo" })).await;
+    stranger.until("people.changed", |_| true).await;
+    assert!(!stranger.events.iter().any(|event| event["type"] == "person.changed"));
+}
+
+#[tokio::test]
+async fn only_who_runs_the_space_changes_its_icon_cover_and_emojis() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let send = async |method: &str, who: &str, path: &str| home.bytes(method, who, path, PNG.to_vec()).await.0;
+    for path in ["/api/spaces/1/icon", "/api/spaces/1/cover"] {
+        assert_eq!((send("PUT", ana, path).await, send("PUT", owner, path).await, send("PUT", owner, path).await), (403, 200, 200));
+    }
+    let space = home.space(ana).await["space"].clone();
+    assert!(space["icon"].is_string() && space["cover"].is_string());
+    assert_eq!(server.must("GET", "/api/spaces", ana, json!({})).await["spaces"][0]["icon"], space["icon"]);
+    let emoji = |name: &str| format!("/api/spaces/1/emojis?name={name}");
+    assert_eq!(send("POST", ana, &emoji("gato")).await, 403);
+    assert_eq!((send("POST", owner, &emoji("Gato")).await, send("POST", owner, &emoji("gato")).await, send("POST", owner, &emoji("a-b")).await), (200, 409, 400));
+    assert_eq!(home.count("images").await, 3);
+    assert_eq!(home.space(ana).await["emojis"][0]["name"], "gato");
+
+    // O emoji do servidor também serve para reagir; um que não existe, não.
+    let id = home.say(owner, "olha :gato:").await;
+    let path = format!("/api/messages/{id}/reactions");
+    assert_eq!(server.status("PUT", &path, ana, json!({ "emoji": ":gato:" })).await, 200);
+    assert_eq!(server.status("PUT", &path, ana, json!({ "emoji": ":rato:" })).await, 400);
+    assert_eq!((send("DELETE", ana, "/api/emojis/1").await, send("DELETE", owner, "/api/emojis/1").await), (403, 200));
+    server.must("DELETE", "/api/spaces/1/icon", owner, json!({})).await;
+    assert_eq!(home.count("images").await, 1);
+    server.must("DELETE", "/api/spaces/1", owner, json!({})).await;
+    assert_eq!(home.count("images").await, 0);
+}
+
+#[tokio::test]
+async fn a_mention_reaches_the_person_the_role_or_everyone_even_when_only_mentions_alert() {
+    let watch = Watch::start(0).await;
+    let home = &watch.circle.home;
+    let (server, owner, ana, leo) = (watch.server(), &home.owner, &home.ana, &watch.circle.leo);
+    let address = home.listen().await;
+    let mut hers = Live::open(&address, ana, None).await.unwrap();
+    server.must("PUT", "/api/alerts", ana, json!({ "target": "space", "targetId": 1, "level": "mentions" })).await;
+    let mentions = async |id: i64| {
+        let page = server.must("GET", GERAL, owner, json!({})).await;
+        let message = page["messages"].as_array().unwrap().iter().find(|message| message["id"] == id).unwrap().clone();
+        let mut called: Vec<i64> = message["mentions"].as_array().unwrap().iter().map(|user| user.as_i64().unwrap()).collect();
+        called.sort();
+        called
+    };
+    let summary = async |who: &str| {
+        let space = server.must("GET", "/api/spaces", who, json!({})).await["spaces"][0].clone();
+        (space["unread"] == true, space["mentions"].as_i64().unwrap())
+    };
+    home.say(owner, "sem ninguém").await;
+    assert_eq!(summary(ana).await, (false, 0));
+    let first = home.say(owner, "oi @Ana e @dona").await;
+    assert_eq!((mentions(first).await, summary(ana).await, summary(leo).await), (vec![2], (true, 1), (true, 0)));
+    hers.until("alert", |event| event["title"] == "dona chamou você em geral, Quintal").await;
+    assert!(!hers.events.iter().any(|event| event["type"] == "alert" && event["body"] == "sem ninguém"));
+
+    let role = home.role("Festa Junina", 0).await;
+    server.must("PUT", &format!("/api/roles/{role}/members/3"), owner, json!({})).await;
+    assert_eq!(mentions(home.say(ana, "ajuda, @festa junina").await).await, [3]);
+    // Só quem modera chama todo mundo.
+    assert!(mentions(home.say(ana, "@todos").await).await.is_empty());
+    assert_eq!(mentions(home.say(owner, "@todos").await).await, [2, 3]);
+    let reply = server.must("POST", GERAL, leo, json!({ "body": "oi", "replyTo": first })).await;
+    assert_eq!(reply["message"]["mentions"], json!([1]));
+
+    // Editar muda o destaque sem avisar de novo; ler limpa a conta, e tópico também chama.
+    server.must("PATCH", &format!("/api/messages/{first}"), owner, json!({ "body": "oi @leo" })).await;
+    assert_eq!((mentions(first).await, summary(ana).await.1, summary(leo).await.1), (vec![3], 1, 2));
+    server.must("POST", GERAL, owner, json!({ "body": "no tópico, @ana", "thread": first })).await;
+    hers.until("alert", |event| event["body"] == "no tópico, @ana").await;
+    assert_eq!(home.space(ana).await["channels"][0]["mentions"], 2);
+    server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": 999 })).await;
+    assert_eq!(summary(ana).await, (false, 0));
+    // Quem não vê o canal não é chamado.
+    home.deny("user", 3, 0, VIEW).await;
+    assert!(mentions(home.say(owner, "@leo?").await).await.is_empty());
+}
+
+#[tokio::test]
+async fn pinning_follows_who_moderates_and_is_free_in_a_direct_chat() {
+    let circle = Circle::start().await;
+    let Home { server, owner, ana } = &circle.home;
+    let id = circle.home.say(ana, "endereço da festa").await;
+    let path = format!("/api/messages/{id}/pin");
+    assert_eq!(server.status("PUT", &path, ana, json!({})).await, 403);
+    assert_eq!(server.must("PUT", &path, owner, json!({})).await["message"]["pinned"], 1);
+    circle.home.say(ana, "outra").await;
+    assert_eq!(circle.home.bodies("/api/channels/1/pins", ana).await.unwrap(), ["endereço da festa"]);
+    assert_eq!(circle.home.bodies("/api/channels/1/pins", &circle.bia).await, Err(404));
+    server.must("DELETE", &path, owner, json!({})).await;
+    assert!(circle.home.bodies("/api/channels/1/pins", ana).await.unwrap().is_empty());
+
+    let chat = server.must("POST", "/api/direct", owner, json!({ "userIds": [2] })).await;
+    let messages = format!("/api/channels/{}/messages", chat["channelId"]);
+    let sent = server.must("POST", &messages, owner, json!({ "body": "senha do wi-fi" })).await;
+    server.must("PUT", &format!("/api/messages/{}/pin", sent["message"]["id"]), ana, json!({})).await;
+    server.must("PUT", "/api/blocks/1", ana, json!({})).await;
+    assert_eq!(server.status("DELETE", &format!("/api/messages/{}/pin", sent["message"]["id"]), owner, json!({})).await, 403);
+}

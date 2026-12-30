@@ -24,10 +24,10 @@ async fn is_blocked(connection: &Connection, a: i64, b: i64) -> Result<bool> {
 }
 
 pub async fn list_people(connection: &Connection, user: i64) -> Result<Json> {
-    let sql = "SELECT u.id, u.username, u.display_name,
+    let sql = "SELECT u.id, u.username, u.display_name, u.avatar,
          CASE WHEN f.accepted THEN 'friends' WHEN f.requested_by = ?1 THEN 'outgoing' ELSE 'incoming' END AS tie
        FROM friendships f JOIN users u ON u.id = iif(f.low_id = ?1, f.high_id, f.low_id) WHERE f.low_id = ?1 OR f.high_id = ?1
-       UNION ALL SELECT u.id, u.username, u.display_name, 'blocked' FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.user_id = ?1
+       UNION ALL SELECT u.id, u.username, u.display_name, u.avatar, 'blocked' FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.user_id = ?1
        ORDER BY display_name COLLATE NOCASE";
     let mut people = json!({ "friends": [], "incoming": [], "outgoing": [], "blocked": [] });
     for mut person in all(connection, sql, args![user]).await? {
@@ -165,8 +165,8 @@ pub async fn list_direct(connection: &Connection, user: i64) -> Result<Vec<Row>>
         "SELECT s.id, NULLIF(s.name, '') AS name, s.owner_id, s.pair_key IS NULL AS grouped, {BLOCKED} AS blocked, c.id AS channel_id,
            (SELECT level FROM alerts WHERE user_id = mb.user_id AND target = 'channel' AND target_id = c.id) AS alert,
            COALESCE((SELECT created_at FROM messages WHERE channel_id = c.id ORDER BY id DESC LIMIT 1), s.created_at) AS last_at,
-           (SELECT json_group_array(json_object('id', id, 'username', username, 'display_name', display_name)) FROM
-              (SELECT u.id, u.username, u.display_name FROM members m JOIN users u ON u.id = m.user_id
+           (SELECT json_group_array(json_object('id', id, 'username', username, 'display_name', display_name, 'avatar', avatar)) FROM
+              (SELECT u.id, u.username, u.display_name, u.avatar FROM members m JOIN users u ON u.id = m.user_id
                 WHERE m.space_id = s.id ORDER BY u.display_name COLLATE NOCASE)) AS members
          FROM spaces s JOIN members mb ON mb.space_id = s.id AND mb.user_id = ? JOIN channels c ON c.space_id = s.id
          WHERE s.direct = 1 ORDER BY last_at DESC, s.id DESC"

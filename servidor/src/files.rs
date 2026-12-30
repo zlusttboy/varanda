@@ -28,7 +28,7 @@ const PART: usize = 512 * 1024;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// O tipo vem do conteúdo, não do que foi declarado. Só imagem aparece dentro da conversa.
-fn kind(start: &[u8]) -> &'static str {
+pub fn kind(start: &[u8]) -> &'static str {
     match start {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => "image/png",
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",

@@ -8,16 +8,19 @@ use crate::auth::now;
 use crate::db::{Row, all, args, begin, int, number, one, run, string};
 use crate::errors::{HttpError, Result, fail, internal, text};
 use crate::manage::{audit, require_channel};
+use crate::mentions::{self, EVERYONE};
 use crate::permissions::{Access, MANAGE_MESSAGES, SEND, VIEW};
 
 const PAGE: i64 = 50;
 const MAX_FILES: usize = 10;
 const MAX_EMOJI: usize = 20;
+const MAX_PINNED: i64 = 50;
 const CLOSED: &str = "Esta conversa não recebe novas mensagens.";
 /// Os mesmos emojis que a janela oferece.
 const EMOJIS: &str = include_str!("../../emojis.txt");
 /// Traz a mensagem completa de uma vez, porque no Turso cada consulta é uma ida e volta.
-const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, u.bot AS author_bot, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id,
+const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, u.avatar AS author_avatar, u.bot AS author_bot, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id, m.pinned,
+  (SELECT json_group_array(user_id) FROM mentions WHERE message_id = m.id) AS mentions,
   (SELECT json_object('id', r.id, 'author_name', a.display_name, 'body', substr(r.body, 1, 200))
      FROM messages r JOIN users a ON a.id = r.author_id WHERE r.id = m.reply_to) AS reply,
   (SELECT json_group_array(json_object('emoji', emoji, 'users', json(users))) FROM
@@ -51,7 +54,7 @@ impl Seen {
 async fn select(connection: &Connection, rest: &str, args: Vec<Value>) -> Result<Vec<Row>> {
     let mut rows = all(connection, &format!("{SELECT} {rest}"), args).await?;
     for row in &mut rows {
-        for column in ["reply", "reactions", "files", "poll", "thread"] {
+        for column in ["reply", "mentions", "reactions", "files", "poll", "thread"] {
             if let Some(Json::String(text)) = row.get(column) {
                 let value = serde_json::from_str(text).map_err(internal)?;
                 row.insert(column.into(), value);
@@ -61,7 +64,7 @@ async fn select(connection: &Connection, rest: &str, args: Vec<Value>) -> Result
     Ok(rows)
 }
 
-fn list<'a>(row: &'a Row, column: &str) -> &'a [Json] {
+pub fn list<'a>(row: &'a Row, column: &str) -> &'a [Json] {
     row.get(column).and_then(Json::as_array).map_or(&[], Vec::as_slice)
 }
 
@@ -164,6 +167,48 @@ async fn target(connection: &Connection, channel: i64, body: &Row, field: &str, 
     Ok(Some((id, row.get("thread_id").and_then(Json::as_i64))))
 }
 
+/// Quem a mensagem chama: pessoas, cargos, todos, e quem está sendo respondido. Fica de fora quem não vê o canal.
+async fn mentioned(connection: &Connection, access: &Access, message: &Row) -> Result<HashSet<i64>> {
+    let (author, channel, body) = (int(message, "author_id"), int(message, "channel_id"), string(message, "body"));
+    let mut called = HashSet::new();
+    if let Some(reply) = message.get("reply_to").and_then(Json::as_i64) {
+        called.insert(number(&one(connection, "SELECT author_id FROM messages WHERE id = ?", args![reply]).await?, "author_id"));
+    }
+    if body.contains('@') {
+        let sql = "SELECT u.username AS name, json_array(u.id) AS people FROM members m JOIN users u ON u.id = m.user_id WHERE m.space_id = ?1
+           UNION ALL SELECT r.name, (SELECT json_group_array(user_id) FROM member_roles WHERE role_id = r.id) FROM roles r WHERE r.space_id = ?1 AND r.everyone = 0";
+        let rows = all(connection, sql, args![access.id]).await?;
+        let mut names: Vec<&str> = rows.iter().map(|row| string(row, "name")).collect();
+        names.push(EVERYONE);
+        for (place, _) in mentions::find(body, &names) {
+            // Dois cargos podem ter o mesmo nome: chama os dois.
+            let name = body[place.start + 1..place.end].to_lowercase();
+            for row in rows.iter().filter(|row| string(row, "name").to_lowercase() == name) {
+                called.extend(serde_json::from_str::<Vec<i64>>(string(row, "people")).map_err(internal)?);
+            }
+            if name == EVERYONE && access.can(author, channel, MANAGE_MESSAGES) {
+                called.extend(access.members());
+            }
+        }
+    }
+    called.retain(|user| *user != author && access.can(*user, channel, VIEW));
+    Ok(called)
+}
+
+/// `seen`: numa edição o destaque muda, mas ninguém é avisado de novo.
+async fn set_mentions(connection: &Connection, access: &Access, id: i64, seen: bool) -> Result<()> {
+    let sql = "SELECT author_id, channel_id, body, reply_to FROM messages WHERE id = ?";
+    let message = one(connection, sql, args![id]).await?.unwrap_or_default();
+    if !seen && message.get("reply_to").is_none_or(Json::is_null) && !string(&message, "body").contains('@') {
+        return Ok(());
+    }
+    let people = json!(mentioned(connection, access, &message).await?).to_string();
+    let sql = "DELETE FROM mentions WHERE message_id = ? AND user_id NOT IN (SELECT value FROM json_each(?))";
+    run(connection, sql, args![id, people.as_str()]).await?;
+    run(connection, "INSERT OR IGNORE INTO mentions SELECT value, ?, ? FROM json_each(?)", args![id, i64::from(seen), people]).await?;
+    Ok(())
+}
+
 /// `true` se a mensagem é nova; um envio repetido devolve a que já existia.
 pub async fn send_message(connection: &Connection, user: i64, channel: i64, body: &Row) -> Result<(Seen, bool)> {
     let access = require_send(connection, user, channel).await?;
@@ -214,6 +259,7 @@ pub async fn insert_message(connection: &Connection, access: Access, user: i64, 
                     run(&tx, "INSERT INTO poll_options (message_id, label) VALUES (?, ?)", args![id, label]).await?;
                 }
             }
+            set_mentions(&tx, &access, id, false).await?;
             id
         }
         None => {
@@ -254,7 +300,10 @@ pub async fn edit_message(connection: &Connection, user: i64, id: i64, body: &Ro
     }
     require_send(connection, user, seen.channel()).await?;
     let content = content(body, !list(&seen.message, "files").is_empty())?;
-    run(connection, "UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", args![content, now(), id]).await?;
+    let tx = begin(connection).await?;
+    run(&tx, "UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", args![content, now(), id]).await?;
+    set_mentions(&tx, &seen.access, id, true).await?;
+    tx.commit().await?;
     seen.message = by_id(connection, id).await?;
     Ok(seen)
 }
@@ -273,6 +322,31 @@ pub async fn delete_message(connection: &Connection, user: i64, id: i64) -> Resu
     Ok(seen)
 }
 
+/// Quem apaga mensagens fixa; na conversa direta, qualquer um que possa escrever.
+pub async fn set_pinned(connection: &Connection, user: i64, id: i64, pinned: bool) -> Result<Seen> {
+    let mut seen = require_message(connection, user, id).await?;
+    let channel = seen.channel();
+    if !seen.access.can(user, channel, if seen.access.direct { SEND } else { MANAGE_MESSAGES }) {
+        return Err(fail(StatusCode::FORBIDDEN, "Você não pode fixar mensagens aqui."));
+    }
+    let count = one(connection, "SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND pinned = 1", args![channel]).await?;
+    if pinned && int(&seen.message, "pinned") == 0 && number(&count, "n") >= MAX_PINNED {
+        return Err(bad(format!("Um canal tem até {MAX_PINNED} mensagens fixadas. Solte uma antes.")));
+    }
+    let changed = run(connection, "UPDATE messages SET pinned = ?1 WHERE id = ?2 AND pinned <> ?1", args![i64::from(pinned), id]).await?;
+    if changed > 0 && !seen.access.direct {
+        let action = format!("{} uma mensagem de {}", if pinned { "fixou" } else { "soltou" }, string(&seen.message, "author_name"));
+        audit(connection, seen.access.id, user, &action).await?;
+    }
+    seen.message = by_id(connection, id).await?;
+    Ok(seen)
+}
+
+pub async fn list_pinned(connection: &Connection, user: i64, channel: i64) -> Result<Vec<Row>> {
+    Access::of_channel(connection, user, channel).await?;
+    select(connection, "WHERE m.channel_id = ? AND m.pinned = 1 ORDER BY m.id DESC", args![channel]).await
+}
+
 /// Nunca passa da última mensagem do canal nem volta atrás.
 pub async fn mark_read(connection: &Connection, user: i64, channel: i64, body: &Row) -> Result<()> {
     Access::of_channel(connection, user, channel).await?;
@@ -282,6 +356,9 @@ pub async fn mark_read(connection: &Connection, user: i64, channel: i64, body: &
        VALUES (?1, ?2, MIN(?3, (SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?2)))
        ON CONFLICT DO UPDATE SET message_id = MAX(message_id, excluded.message_id)";
     run(connection, sql, args![user, channel, message]).await?;
+    // shortcut: abrir o canal conta como ter visto também as menções dos tópicos; rever se alguém perder uma.
+    let sql = "UPDATE mentions SET seen = 1 WHERE user_id = ? AND seen = 0 AND message_id IN (SELECT id FROM messages WHERE channel_id = ?)";
+    run(connection, sql, args![user, channel]).await?;
     Ok(())
 }
 
@@ -299,7 +376,15 @@ pub async fn set_reaction(connection: &Connection, user: i64, id: i64, body: &Ro
     let mut seen = require_interact(connection, user, id).await?;
     let emoji = body.get("emoji").and_then(Json::as_str).unwrap_or_default();
     if on {
-        if !EMOJIS.split_whitespace().any(|known| known == emoji) {
+        let own = emoji.strip_prefix(':').and_then(|name| name.strip_suffix(':'));
+        let known = match own {
+            Some(name) => {
+                let sql = "SELECT 1 FROM emojis WHERE space_id = ? AND name = ?";
+                one(connection, sql, args![seen.access.id, name]).await?.is_some()
+            }
+            None => EMOJIS.split_whitespace().any(|known| known == emoji),
+        };
+        if !known {
             return Err(bad("Escolha um emoji válido."));
         }
         let used = list(&seen.message, "reactions");

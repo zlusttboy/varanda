@@ -35,11 +35,15 @@ arquivo=$(curl -s -b pote -X POST "$base/api/channels/1/files?name=foto.bin" --d
 pede POST /api/channels/1/messages -d "{\"body\":\"Tem pão de queijo\",\"files\":[\"$arquivo\"]}" | jq -e .message.id > /dev/null || erro "mensagem não enviada"
 pede POST /api/spaces/1/roles -d '{"name":"Moderação","perms":64}' | jq -e .role.id > /dev/null || erro "cargo não criado"
 
+printf '\x89PNG\r\n\x1a\nfoto' > retrato.png
+retrato=$(curl -s -b pote -X PUT "$base/api/me/avatar" --data-binary @retrato.png | jq -r .avatar)
+
 docker restart -t 2 varanda > /dev/null; espera
 [ "$(pede GET /api/channels/1/messages | jq -r '.messages[0].body')" = "Tem pão de queijo" ] || erro "a mensagem sumiu"
 [ "$(pede GET '/api/spaces/1/search?q=pao' | jq '.messages | length')" = 1 ] || erro "a busca não achou"
 curl -s -b pote "$base/api/files/$arquivo" | cmp - foto.bin || erro "o arquivo voltou diferente"
-certo "conta, mensagem, busca e arquivo continuam depois de reiniciar"
+curl -s -b pote "$base/api/images/$retrato" | cmp - retrato.png || erro "a foto de perfil voltou diferente"
+certo "conta, foto, mensagem, busca e arquivo continuam depois de reiniciar"
 pede DELETE /api/spaces/1 > /dev/null
 [ "$(curl -s -b pote -o /dev/null -w '%{http_code}' "$base/api/files/$arquivo")" = 404 ] || erro "apagar o servidor deixou o arquivo"
 certo "apagar o servidor leva junto o que era dele"
