@@ -198,6 +198,30 @@ jobs:
       - name: Abrir o programa e medir o peso
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force target/real | Out-Null
+          # O motivo de uma falha vai para o ramo `saida`, junto com as fotos.
+          trap { "$_ (linha $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim()))" | Out-File target/real/erro.txt -Encoding utf8; break }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace Teclas -Name Uso -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] area);
+          [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
+          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+          [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr window);
+          [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr to, int x, int y, int width, int height, IntPtr from, int left, int top, uint how);
+          '@
+          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          function Save-Photo($name) {
+            $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            $pen = [System.Drawing.Graphics]::FromImage($image)
+            $to = $pen.GetHdc()
+            # Copia também as janelas transparentes.
+            [void][Teclas.Uso]::BitBlt($to, 0, 0, $area.Width, $area.Height, [Teclas.Uso]::GetDC([IntPtr]::Zero), $area.Left, $area.Top, 0x40CC0020)
+            $pen.ReleaseHdc($to)
+            $image.Save("$PWD/target/real/$name.png")
+          }
           $file = Get-Item target/release/mesinha.exe
           $app = Start-Process $file -PassThru
           Start-Sleep -Seconds 8
@@ -206,12 +230,7 @@ jobs:
           $weight = "Arquivo: {0:N1} MB. Memória: {1:N0} MB." -f ($file.Length / 1MB), ($app.WorkingSet64 / 1MB)
           $weight | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           # Uma foto da área de trabalho: a barra de título da janela só existe no programa de verdade.
-          New-Item -ItemType Directory -Force target/real | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-          $image.Save("$PWD/target/real/janela.png")
+          Save-Photo janela
           # Abrir de novo só mostra a janela que já existe. Sem ninguém na conta, fechar a janela fecha o programa.
           $second = Start-Process $file -PassThru
           if (-not $second.WaitForExit(10000)) { throw 'A segunda cópia continuou aberta.' }
@@ -231,18 +250,8 @@ jobs:
           $game | Out-File "$PWD/target/jogo.ps1" -Encoding utf8
           $play = Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "$PWD/target/jogo.ps1" -PassThru
           Start-Sleep -Seconds 7
-          Add-Type -Namespace Teclas -Name Uso -MemberDefinition @'
-          [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
-          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
-          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] area);
-          [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
-          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-          '@
           foreach ($name in 'painel', 'painel-destravado') {
-            $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size, [System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt)
-            $image.Save("$PWD/target/real/$name.png")
+            Save-Photo $name
             $front = [uint32]0
             [void][Teclas.Uso]::GetWindowThreadProcessId([Teclas.Uso]::GetForegroundWindow(), [ref]$front)
             foreach ($title in 'Mesinha, por cima do jogo', 'Mesinha, fundo') {
