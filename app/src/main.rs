@@ -44,7 +44,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.show()?;
     if std::env::args().any(|word| word == "--painel") {
-        mesinha.pretend_call();
+        // A janela só existe de verdade depois que o programa começa a rodar.
+        slint::Timer::single_shot(std::time::Duration::from_secs(1), move || mesinha.pretend_call());
     }
     let ended = slint::run_event_loop_until_quit();
     if let Some(tray) = tray {

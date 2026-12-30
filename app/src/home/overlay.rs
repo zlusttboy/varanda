@@ -34,6 +34,8 @@ pub(super) struct Over {
     /// O atalho continua apertado.
     held: bool,
     beats: u32,
+    /// As janelas já estão com o jeito certo.
+    laid: bool,
     notices: u64,
     _clock: Timer,
 }
@@ -95,6 +97,7 @@ impl Mesinha {
             open: false,
             held: false,
             beats: 0,
+            laid: false,
             notices: 0,
             _clock: clock,
             pane,
@@ -135,9 +138,10 @@ impl Mesinha {
         over.beats += 1;
         if over.beats % LOOK == 1 && !over.open {
             let game = game::in_front();
-            if game != over.game || over.beats == 1 {
+            // Com um jogo na frente, repete: a janela pode ter nascido depois, e o jogo pode ter passado por cima.
+            if game != over.game || game.is_some() || !over.laid {
                 over.game = game;
-                over.lay();
+                over.laid = over.lay();
             }
         }
         let pressed = over.game.is_some() && keys::held(SHIFT) && keys::held(QUOTE);
@@ -246,9 +250,9 @@ impl Mesinha {
 }
 
 impl Over {
-    fn lay(&self) {
+    fn lay(&self) -> bool {
         let area = self.game.map(|game| game.area);
-        game::lay(self.veil.window(), area.filter(|_| self.open), 184, false);
-        game::lay(self.pane.window(), area, 238, !self.open);
+        // O escuro primeiro, para os quadros ficarem por cima dele.
+        game::lay(self.veil.window(), area.filter(|_| self.open), 184, false) & game::lay(self.pane.window(), area, 238, !self.open)
     }
 }

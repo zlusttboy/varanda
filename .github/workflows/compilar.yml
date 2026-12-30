@@ -53,7 +53,7 @@ jobs:
           key: checar-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
 
   servidor:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -82,7 +82,7 @@ jobs:
 
   # A mesma imagem que vai ao ar, com um banco igual ao do Turso.
   imagem:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -99,7 +99,7 @@ jobs:
 
   # Falhas de segurança já conhecidas nas bibliotecas.
   falhas:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -120,7 +120,7 @@ jobs:
 
   app:
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
-    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -174,6 +174,7 @@ jobs:
           name: telas
           path: target/telas
 
+  # Com [montar] na mensagem, só isto roda, e o programa não é guardado.
   # O programa pronto, ao mesmo tempo que os testes. Só é guardado se eles passarem.
   montar:
     if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') }}
@@ -230,11 +231,26 @@ jobs:
           $game | Out-File "$PWD/target/jogo.ps1" -Encoding utf8
           $play = Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "$PWD/target/jogo.ps1" -PassThru
           Start-Sleep -Seconds 7
-          Add-Type -Namespace Teclas -Name Uso -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);'
+          Add-Type -Namespace Teclas -Name Uso -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] area);
+          [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
+          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+          '@
           foreach ($name in 'painel', 'painel-destravado') {
             $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size, [System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt)
             $image.Save("$PWD/target/real/$name.png")
+            $front = [uint32]0
+            [void][Teclas.Uso]::GetWindowThreadProcessId([Teclas.Uso]::GetForegroundWindow(), [ref]$front)
+            foreach ($title in 'Mesinha, por cima do jogo', 'Mesinha, fundo') {
+              $window = [Teclas.Uso]::FindWindowW([NullString]::Value, $title)
+              $place = [int[]]::new(4)
+              [void][Teclas.Uso]::GetWindowRect($window, $place)
+              "$name | $title | janela $window | lugar $place | estilo $('{0:x}' -f [long][Teclas.Uso]::GetWindowLongPtrW($window, -20)) | na frente $((Get-Process -Id $front).Name)" | Out-File target/real/painel.txt -Append -Encoding utf8
+            }
             foreach ($step in @(0x10, 0), @(0xC0, 0), @(0xC0, 2), @(0x10, 2)) {
               [Teclas.Uso]::keybd_event($step[0], 0, $step[1], [UIntPtr]::Zero)
               Start-Sleep -Milliseconds 200
