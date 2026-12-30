@@ -5,7 +5,7 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{COLORREF, CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, LWA_ALPHA,
     LWA_COLORKEY, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
@@ -99,10 +99,17 @@ pub fn lay(window: &Window, area: Option<(i32, i32, i32, i32)>, strength: u8, se
     true
 }
 
-/// Traz o teclado, para escrever na conversa.
+/// Traz o teclado e solta o mouse do jogo, para usar os quadros.
 pub fn focus(window: &Window) {
-    if let Some(window) = handle(window) {
-        let _ = unsafe { SetForegroundWindow(window) };
+    let Some(window) = handle(window) else { return };
+    unsafe {
+        // O Windows só deixa passar à frente quem divide o teclado com o programa que está nela.
+        let (front, own) = (GetWindowThreadProcessId(GetForegroundWindow(), None), GetCurrentThreadId());
+        let joined = front != 0 && front != own && AttachThreadInput(own, front, true).as_bool();
+        let _ = SetForegroundWindow(window);
+        if joined {
+            let _ = AttachThreadInput(own, front, false);
+        }
     }
 }
 

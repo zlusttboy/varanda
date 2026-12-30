@@ -266,6 +266,9 @@ jobs:
             }
             Start-Sleep -Seconds 1
           }
+          # Destravado, o teclado e o mouse são do painel; travado, do jogo.
+          $fronts = (Get-Content target/real/painel.txt) -replace '.*na frente ', ''
+          if (($fronts -join ' ') -ne 'powershell powershell mesinha mesinha') { throw "O teclado ficou com quem não devia: $fronts" }
           $app.Refresh()
           if ($app.HasExited) { throw "O painel derrubou o programa, com o código $($app.ExitCode)." }
           Stop-Process -Id $app.Id, $play.Id -Force
