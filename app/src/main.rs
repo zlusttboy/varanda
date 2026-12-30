@@ -6,6 +6,7 @@ mod art;
 mod call;
 mod camera;
 mod files;
+mod game;
 mod home;
 mod keys;
 mod mesh;

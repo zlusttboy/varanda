@@ -103,6 +103,7 @@ impl Mesinha {
         }
         self.show_looks();
         self.draw_backdrop();
+        self.ready_overlay();
     }
 
     /// Anima o fundo enquanto a entrada aparece. Um computador lento recebe menos quadros, nunca mais que um quarto do processador.

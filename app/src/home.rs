@@ -4,6 +4,7 @@ mod alerts;
 mod call;
 mod looks;
 mod moderation;
+mod overlay;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -34,6 +35,7 @@ use crate::{
 use alerts::Alerted;
 use call::{Calling, Shelf};
 use looks::Trail;
+use overlay::Over;
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
@@ -422,6 +424,8 @@ pub struct Mesinha {
     opened: Instant,
     /// O fundo da entrada está sendo animado.
     backdrop: Rc<Cell<bool>>,
+    /// A chamada por cima do jogo.
+    over: Rc<RefCell<Option<Over>>>,
 }
 
 fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
@@ -470,6 +474,7 @@ impl Mesinha {
             bell: Rc::default(),
             opened: Instant::now(),
             backdrop: Rc::default(),
+            over: Rc::default(),
         };
         this.bind(app);
         this
@@ -2207,6 +2212,8 @@ impl Mesinha {
         });
         self.paint_call();
         self.home(|home| self.paint_panel(home, home.get_panel()));
+        self.ready_overlay();
+        self.paint_overlay();
         self.fetch_pictures();
     }
 

@@ -74,11 +74,11 @@ component Spot inherits FocusScope {
     in property <string> label;
     in property <bool> current;
     in property <bool> fresh;
-    in property <length> pointer;
+    in property <length> mouse;
     in property <bool> pointing;
     out property <bool> hovered: touch.has-hover;
     /// De 0 longe a 1 em cima.
-    property <float> close: root.pointing && !Home.still ? max(0, 1 - abs((root.pointer - root.y - 20px) / 96px)) : 0;
+    property <float> close: root.pointing && !Home.still ? max(0, 1 - abs((root.mouse - root.y - 20px) / 96px)) : 0;
     out property <length> size: round((40px + 12px * root.close * root.close * (3 - 2 * root.close)) / 1px) * 1px;
     callback clicked();
 
@@ -152,7 +152,7 @@ component Rail inherits Rectangle {
                     label: "Conversas diretas";
                     current: Home.direct;
                     fresh: Home.direct-unread || Home.requests > 0;
-                    pointer: near.mouse-y - list.y;
+                    mouse: near.mouse-y - list.y;
                     pointing: near.has-hover;
                     clicked => {
                         if (!Home.direct) {
@@ -199,7 +199,7 @@ component Rail inherits Rectangle {
                     label: item.name;
                     current: item.id == Home.space && !Home.direct;
                     fresh: item.unread;
-                    pointer: near.mouse-y - list.y;
+                    mouse: near.mouse-y - list.y;
                     pointing: near.has-hover;
                     clicked => { Home.open-space(item.id); }
 
@@ -217,7 +217,7 @@ component Rail inherits Rectangle {
                     { label: "Entrar com convite", icon: @image-url("icones/convite.svg") },
                 ]: extra := Spot {
                     label: action.label;
-                    pointer: near.mouse-y - list.y;
+                    mouse: near.mouse-y - list.y;
                     pointing: near.has-hover;
                     clicked => { Home.open-panel(index == 0 ? Panel.new-space : Panel.join, 0); }
 

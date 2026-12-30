@@ -1,0 +1,619 @@
+import { Home } from "home.slint";
+import { Theme } from "theme.slint";
+import { Avatar, Check, Glyph, IconButton } from "widgets.slint";
+
+/// Quem está na chamada, visto do jogo.
+export struct CrewItem { person: int, name: string, speaking: bool, muted: bool, live: bool }
+export struct LineItem { author: string, color: color, body: string }
+/// Onde um quadro fica, medido da borda mais próxima. `pinned`: aparece durante o jogo.
+export struct PlaceItem { name: string, about: string, on: bool, pinned: bool, right: bool, bottom: bool, x: length, y: length }
+
+component Pill inherits Rectangle {
+    in property <CrewItem> who;
+    in property <bool> faint;
+
+    width: line.preferred-width;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: #2a2a30;
+    background: #131318;
+
+    line := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Text {
+            text: root.who.name;
+            color: root.faint ? #8a8b92 : Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        if root.who.muted: Glyph {
+            size: 14px;
+            source: @image-url("icones/microfone-mudo.svg");
+            ink: #8a8b92;
+        }
+
+        if root.who.live: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: live.preferred-width + 10px;
+                height: 18px;
+                border-radius: 6px;
+                background: Theme.danger;
+
+                live := Text {
+                    text: "Ao vivo";
+                    color: #ffffff;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: #2a2a30;
+    background: #131318;
+}
+
+/// Um quadro que se arrasta com o painel destravado. Gruda na borda da tela mais próxima.
+component Widget inherits Rectangle {
+    in property <PlaceItem> place;
+    in property <bool> open;
+    in property <length> across;
+    in property <length> down;
+    out property <bool> flipped: root.place.right;
+    callback moved(right: bool, bottom: bool, x: length, y: length);
+    callback pin();
+    callback hide();
+
+    x: root.place.right ? root.across - self.width - root.place.x : root.place.x;
+    y: root.place.bottom ? root.down - self.height - root.place.y : root.place.y;
+    visible: root.place.on && (root.open || root.place.pinned);
+
+    function drag(left: length, top: length) {
+        root.moved(
+            left + root.width / 2 > root.across / 2,
+            top + root.height / 2 > root.down / 2,
+            max(0px, left + root.width / 2 > root.across / 2 ? root.across - left - root.width : left),
+            max(0px, top + root.height / 2 > root.down / 2 ? root.down - top - root.height : top)
+        );
+    }
+
+    touch := TouchArea {
+        enabled: root.open;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        moved => { root.drag(root.x + self.mouse-x - self.pressed-x, root.y + self.mouse-y - self.pressed-y); }
+    }
+
+    if root.open && (touch.has-hover || tools.has-hover): Rectangle {
+        border-radius: 20px;
+        border-width: 2px;
+        border-color: #6e6f78;
+    }
+
+    @children
+
+    if root.open: Rectangle {
+        x: root.place.right ? root.width - self.width : 0px;
+        y: root.place.bottom ? -34px : root.height + 6px;
+        width: bar.preferred-width;
+        height: 28px;
+        opacity: touch.has-hover || tools.has-hover ? 1 : 0;
+
+        bar := HorizontalLayout {
+            spacing: 4px;
+
+            Card {
+                width: name.preferred-width + 20px;
+
+                name := Text {
+                    text: root.place.name;
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+            }
+
+            IconButton {
+                size: 28px;
+                icon: @image-url("icones/fixar.svg");
+                ink: root.place.pinned ? Theme.accent : Theme.soft;
+                label: root.place.pinned ? "Esconder durante o jogo" : "Mostrar durante o jogo";
+                clicked => { root.pin(); }
+            }
+
+            IconButton {
+                size: 28px;
+                icon: @image-url("icones/esconder.svg");
+                label: "Esconder quadro";
+                clicked => { root.hide(); }
+            }
+        }
+    }
+
+    // Do lado de fora do quadro, para as ferramentas não sumirem no caminho.
+    tools := TouchArea {
+        x: 0px;
+        y: root.place.bottom ? -38px : root.height;
+        width: root.width;
+        height: root.open ? 38px : 0px;
+        z: -1;
+    }
+}
+
+component TopButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> lit;
+    callback clicked();
+
+    width: line.preferred-width;
+    height: 36px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #2a2a30;
+    background: root.lit ? Theme.brand : touch.has-hover ? #2c2d32 : #131318;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    line := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Glyph {
+            size: 16px;
+            source: root.icon;
+            ink: Theme.text;
+        }
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Escurece o jogo enquanto o painel está destravado. Clicar volta ao jogo.
+export component Veil inherits Window {
+    callback lock();
+
+    title: "Mesinha, fundo";
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+    preferred-width: 1px;
+    preferred-height: 1px;
+
+    TouchArea {
+        clicked => { root.lock(); }
+    }
+}
+
+/// A chamada por cima do jogo. A cor do fundo é a que o Windows deixa transparente.
+export component Overlay inherits Window {
+    in property <bool> open;
+    in property <[CrewItem]> crew;
+    in property <[LineItem]> lines;
+    /// Voz, ações rápidas, avisos e conversa.
+    in property <[PlaceItem]> places;
+    in property <string> chat-title;
+    in property <bool> may-write;
+    in property <string> notice-title;
+    in property <string> notice-body;
+    in property <string> keys: "Shift '";
+    callback lock();
+    callback place(index: int, right: bool, bottom: bool, x: length, y: length);
+    callback pin(index: int);
+    callback toggle(index: int);
+    callback hide-all();
+    callback reset();
+    callback write(text: string);
+    property <bool> choosing;
+
+    changed open => { root.choosing = false; }
+
+    title: "Mesinha, por cima do jogo";
+    no-frame: true;
+    always-on-top: true;
+    background: #010101;
+    preferred-width: 1px;
+    preferred-height: 1px;
+    default-font-size: 14px;
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.open) {
+                root.lock();
+                return accept;
+            }
+            reject
+        }
+
+        voice := Widget {
+            place: root.places[0];
+            open: root.open;
+            across: root.width;
+            down: root.height;
+            width: crew.preferred-width + 16px;
+            height: crew.preferred-height + 16px;
+            moved(right, bottom, x, y) => { root.place(0, right, bottom, x, y); }
+            pin => { root.pin(0); }
+            hide => { root.toggle(0); }
+
+            crew := VerticalLayout {
+                x: voice.flipped ? parent.width - self.width - 8px : 8px;
+                y: 8px;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                spacing: 8px;
+
+                for who in root.crew: HorizontalLayout {
+                    property <bool> faint: !root.open && !who.speaking;
+
+                    alignment: voice.flipped ? end : start;
+                    spacing: 6px;
+
+                    if voice.flipped: Pill {
+                        who: who;
+                        faint: faint;
+                    }
+
+                    Avatar {
+                        width: 32px;
+                        height: 32px;
+                        opacity: faint ? 0.45 : 1;
+                        person: who.person;
+                        name: who.name;
+                        speaking: who.speaking;
+                    }
+
+                    if !voice.flipped: Pill {
+                        who: who;
+                        faint: faint;
+                    }
+                }
+            }
+        }
+
+        Widget {
+            place: root.places[1];
+            open: root.open;
+            across: root.width;
+            down: root.height;
+            width: 232px;
+            height: 112px;
+            moved(right, bottom, x, y) => { root.place(1, right, bottom, x, y); }
+            pin => { root.pin(1); }
+            hide => { root.toggle(1); }
+
+            Card {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        padding-left: 4px;
+
+                        Text {
+                            text: Home.call-status == 1 ? "Na chamada" : "Conectando…";
+                            color: Theme.voice;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: Home.call-title;
+                            color: Theme.soft;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        IconButton {
+                            icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
+                            ink: Home.muted || Home.deafened ? Theme.error : Theme.text;
+                            label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
+                            clicked => { Home.toggle-microphone(); }
+                        }
+
+                        IconButton {
+                            icon: Home.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/fone.svg");
+                            ink: Home.deafened ? Theme.error : Theme.text;
+                            label: Home.deafened ? "Voltar a ouvir" : "Parar de ouvir";
+                            clicked => { Home.toggle-deaf(); }
+                        }
+
+                        IconButton {
+                            icon: Home.camera-on ? @image-url("icones/camera.svg") : @image-url("icones/camera-fechada.svg");
+                            ink: Theme.text;
+                            label: Home.camera-on ? "Desligar câmera" : "Ligar câmera";
+                            clicked => { Home.toggle-camera(); }
+                        }
+
+                        IconButton {
+                            icon: @image-url("icones/desligar.svg");
+                            ink: Theme.error;
+                            label: "Sair da chamada";
+                            clicked => { Home.leave-call(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Widget {
+            place: root.places[2];
+            open: root.open;
+            across: root.width;
+            down: root.height;
+            width: 336px;
+            height: 88px;
+            visible: root.places[2].on && (root.open || (root.places[2].pinned && root.notice-title != ""));
+            moved(right, bottom, x, y) => { root.place(2, right, bottom, x, y); }
+            pin => { root.pin(2); }
+            hide => { root.toggle(2); }
+
+            Card {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+
+                VerticalLayout {
+                    alignment: center;
+                    padding: 12px;
+                    spacing: 2px;
+
+                    if root.notice-title != "": Text {
+                        text: root.notice-title;
+                        color: Theme.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.notice-title == "" ? "Os avisos aparecem aqui durante o jogo." : root.notice-body;
+                        color: root.notice-title == "" ? Theme.soft : Theme.text;
+                        font-size: 14px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        Widget {
+            place: root.places[3];
+            open: root.open;
+            across: root.width;
+            down: root.height;
+            width: 416px;
+            height: 320px;
+            moved(right, bottom, x, y) => { root.place(3, right, bottom, x, y); }
+            pin => { root.pin(3); }
+            hide => { root.toggle(3); }
+
+            Card {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                clip: true;
+
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+
+                        Glyph {
+                            source: @image-url("icones/texto.svg");
+                        }
+
+                        Text {
+                            text: root.chat-title;
+                            color: Theme.text;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: #2a2a30;
+                    }
+
+                    // As últimas mensagens, a mais nova embaixo; as que não cabem somem por cima.
+                    Rectangle {
+                        vertical-stretch: 1;
+                        clip: true;
+
+                        talk := VerticalLayout {
+                            y: parent.height - self.height;
+                            height: self.preferred-height;
+                            padding: 14px;
+                            padding-top: 0px;
+                            spacing: 8px;
+
+                            for line in root.lines: VerticalLayout {
+                                Text {
+                                    text: line.author;
+                                    color: line.color;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+
+                                Text {
+                                    text: line.body;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.open && root.may-write: HorizontalLayout {
+                        height: 56px;
+                        padding: 8px;
+
+                        Rectangle {
+                            border-radius: 10px;
+                            background: #24242a;
+
+                            field := TextInput {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                height: 100%;
+                                vertical-alignment: center;
+                                single-line: true;
+                                color: Theme.text;
+                                selection-background-color: Theme.brand;
+                                accessible-label: "Conversar em " + root.chat-title;
+                                accepted => {
+                                    root.write(self.text);
+                                    self.text = "";
+                                }
+                            }
+
+                            if field.text == "": Text {
+                                x: 12px;
+                                text: "Conversar em " + root.chat-title;
+                                color: Theme.soft;
+                                accessible-role: none;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.open: HorizontalLayout {
+            x: root.width - self.width - 24px;
+            y: 24px;
+            width: self.preferred-width;
+            height: 84px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: start;
+
+                TopButton {
+                    icon: @image-url("icones/quadros.svg");
+                    text: "Quadros";
+                    lit: root.choosing;
+                    clicked => { root.choosing = !root.choosing; }
+                }
+            }
+
+            VerticalLayout {
+                alignment: start;
+
+                TopButton {
+                    icon: @image-url("icones/esconder.svg");
+                    text: "Esconder tudo";
+                    clicked => { root.hide-all(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: start;
+
+                TopButton {
+                    icon: @image-url("icones/refazer.svg");
+                    text: "Voltar ao lugar";
+                    clicked => { root.reset(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                Rectangle {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: #2a2a30;
+                    background: #131318;
+
+                    IconButton {
+                        size: 40px;
+                        icon: @image-url("icones/fechar.svg");
+                        ink: Theme.text;
+                        label: "Voltar ao jogo";
+                        clicked => { root.lock(); }
+                    }
+                }
+
+                Text {
+                    text: root.keys;
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if root.open && root.choosing: Card {
+            x: root.width - self.width - 88px;
+            y: 68px;
+            width: 360px;
+            height: choices.preferred-height;
+            background: #0a0a0c;
+
+            TouchArea { }
+
+            choices := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                for item[index] in root.places: VerticalLayout {
+                    Check {
+                        text: item.name;
+                        checked: item.on;
+                        toggled => { root.toggle(index); }
+                    }
+
+                    Text {
+                        text: item.about;
+                        color: Theme.soft;
+                        font-size: 12px;
+                    }
+                }
+            }
+        }
+    }
+}

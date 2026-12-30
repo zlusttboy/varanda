@@ -34,11 +34,11 @@ use crate::api::{Api, Signal};
 use crate::call::{Gadgets, picture, shrink};
 use crate::home::Mesinha;
 use crate::mesh::{self, Mesh, Step};
-use crate::settings::Settings;
+use crate::settings::{PLACES, Place, Places, Settings};
 use crate::programs::{Allowed, plan, programs};
 use crate::sound::{self, BLOCK, Mixer};
 use crate::tray::{self, Tap};
-use crate::{AppWindow, Home, LedgerItem, MessageItem, Panel, Theme, files, view};
+use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, view};
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -56,12 +56,14 @@ impl EventLoopProxy for Queue {
     }
 }
 
-/// Janela sem monitor: desenha na memória.
-struct Headless(Rc<MinimalSoftwareWindow>, Instant, Queue);
+/// Janelas sem monitor: desenham na memória, na ordem em que nascem.
+struct Headless(Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>>, Instant, Queue);
 
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        Ok(self.0.clone())
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        self.0.borrow_mut().push(window.clone());
+        Ok(window)
     }
     fn duration_since_start(&self) -> Duration {
         self.1.elapsed()
@@ -127,14 +129,18 @@ impl Screen {
 
     /// Salva a tela em `target/telas`, que o GitHub guarda para conferência.
     fn photo(&self, name: &str, width: u32, height: u32) {
-        self.window.set_size(PhysicalSize::new(width, height));
+        self.photo_of(&self.window, name, width, height);
+    }
+
+    fn photo_of(&self, window: &MinimalSoftwareWindow, name: &str, width: u32, height: u32) {
+        window.set_size(PhysicalSize::new(width, height));
         let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
         // O primeiro desenho começa as trocas de cor (120 ms); a foto vale depois delas.
-        for wait in [0, 200, 20] {
+        for wait in [0, 60, 260, 20] {
             sleep(Duration::from_millis(wait));
             self.turn();
-            self.window.request_redraw();
-            assert!(self.window.draw_if_needed(|renderer| {
+            window.request_redraw();
+            assert!(window.draw_if_needed(|renderer| {
                 renderer.render(&mut pixels, width as usize);
             }));
         }
@@ -406,11 +412,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let tasks = Runtime::new().unwrap();
     let _media = Media::start();
     let mut server = Server::start();
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let windows: Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>> = Rc::default();
     let queue = Queue::default();
-    set_platform(Box::new(Headless(window.clone(), Instant::now(), queue.clone()))).unwrap();
+    set_platform(Box::new(Headless(windows.clone(), Instant::now(), queue.clone()))).unwrap();
     let app = AppWindow::new().unwrap();
     app.show().unwrap();
+    let window = windows.borrow()[0].clone();
     app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
     let mesinha = Mesinha::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
     let screen = Screen { app, window, queue };
@@ -1095,6 +1102,29 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.press(Key::Return);
     screen.until("mostrar que não foi", |home| home.get_messages().row_data(0).is_some_and(|message| message.state == 2));
     screen.photo("sem-conexao", 1100, 720);
+
+    // O painel por cima do jogo, durante ele e destravado.
+    let pane = Overlay::new().unwrap();
+    let over = pane.global::<Home>();
+    over.on_portrait(|person, size| crate::art::portrait(person, size, true));
+    over.on_initial(|name| view::initial(&name).into());
+    over.set_call_title("Sala, Quintal da Rua".into());
+    over.set_call_status(1);
+    let person = |number: i32, name: &str, speaking: bool| crate::CrewItem { person: number, name: name.into(), speaking, muted: number == 4, live: number == 2 };
+    pane.set_crew([person(1, "dona", false), person(2, "Ana Clara", true), person(3, "Leo", false), person(4, "Bia", false)].into());
+    let line = |author: &str, body: &str| crate::LineItem { author: author.into(), color: view::color("#ff8593"), body: body.into() };
+    pane.set_lines([line("Leo", "Rota 77 às nove?"), line("Ana Clara", "Tô dentro, e levo a Bia comigo se couber mais uma pessoa no carro.")].into());
+    pane.set_chat_title("geral".into());
+    pane.set_may_write(true);
+    pane.set_notice_title("Leo em geral".into());
+    pane.set_notice_body("Já estamos na largada, corre!".into());
+    let place = |(on, pinned, right, bottom, x, y): Place| crate::PlaceItem { name: "Voz".into(), about: "Quem está falando na chamada".into(), on, pinned, right, bottom, x: x as f32, y: y as f32 };
+    pane.set_places(PLACES.map(place).into());
+    pane.show().unwrap();
+    let window = windows.borrow().last().unwrap().clone();
+    screen.photo_of(&window, "jogo", 1440, 900);
+    pane.set_open(true);
+    screen.photo_of(&window, "jogo-destravado", 1440, 900);
 }
 
 #[test]
@@ -1188,7 +1218,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true };
+    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());

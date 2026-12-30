@@ -83,6 +83,9 @@ impl Mesinha {
     }
 
     fn alert(&self, title: &str, body: &str) {
+        if self.notice_over_game(title, body) {
+            return;
+        }
         if let Some(show) = &*self.bell.borrow() {
             show(title, body);
         }

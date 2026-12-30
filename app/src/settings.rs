@@ -8,6 +8,21 @@ use serde_json::{Value, json};
 
 use crate::call::Gadgets;
 
+/// Quadro por cima do jogo: ligado, fixo durante o jogo, da direita, de baixo e a distância das bordas.
+pub type Place = (bool, bool, bool, bool, i32, i32);
+/// Voz, ações rápidas, avisos e conversa, como vêm de fábrica.
+pub const PLACES: [Place; 4] =
+    [(true, true, false, false, 24, 88), (true, false, false, true, 24, 24), (true, true, true, false, 24, 170), (true, false, true, true, 24, 24)];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Places(pub [Place; 4]);
+
+impl Default for Places {
+    fn default() -> Self {
+        Places(PLACES)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub gadgets: Gadgets,
@@ -24,6 +39,7 @@ pub struct Settings {
     pub scene: i32,
     /// Não mostrar a chamada por cima do jogo.
     pub no_overlay: bool,
+    pub places: Places,
 }
 
 fn place() -> Option<PathBuf> {
@@ -47,6 +63,7 @@ impl Settings {
             look: choice("tema", 5),
             scene: choice("fundo", 6),
             no_overlay: saved["semOverlay"] == true,
+            places: serde_json::from_value(saved["quadros"].clone()).map(Places).unwrap_or_default(),
         }
     }
 
@@ -56,7 +73,7 @@ impl Settings {
         let saved = json!({
             "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes,
             "fechar": self.closes, "explicado": self.explained,
-            "tema": self.look, "fundo": self.scene, "semOverlay": self.no_overlay,
+            "tema": self.look, "fundo": self.scene, "semOverlay": self.no_overlay, "quadros": self.places.0,
         });
         saved.to_string()
     }
