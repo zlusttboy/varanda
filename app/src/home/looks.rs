@@ -117,8 +117,8 @@ impl Mesinha {
         }
         self.backdrop.set(true);
         let start = Instant::now();
-        let drawn = app.get_backdrop().size();
-        let resized = drawn != app.window().size();
+        let (drawn, size) = (app.get_backdrop().size(), app.window().size());
+        let resized = (drawn.width, drawn.height) != (size.width, size.height);
         if resized || (self.awake.get() && !app.global::<Home>().get_still()) {
             self.draw_backdrop();
         }
