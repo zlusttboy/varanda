@@ -142,8 +142,20 @@ jobs:
           Start-Sleep -Seconds 8
           $app.Refresh()
           if ($app.HasExited) { throw "O programa fechou sozinho, com o código $($app.ExitCode)." }
-          "Arquivo: {0:N1} MB. Memória: {1:N0} MB." -f ($file.Length / 1MB), ($app.WorkingSet64 / 1MB) | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
-          Stop-Process $app
+          $weight = "Arquivo: {0:N1} MB. Memória: {1:N0} MB." -f ($file.Length / 1MB), ($app.WorkingSet64 / 1MB)
+          $weight | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          # Abrir de novo só mostra a janela que já existe. Sem ninguém na conta, fechar a janela fecha o programa.
+          $second = Start-Process $file -PassThru
+          if (-not $second.WaitForExit(10000)) { throw 'A segunda cópia continuou aberta.' }
+          if ($app.HasExited) { throw 'A primeira cópia fechou junto com a segunda.' }
+          $null = $app.CloseMainWindow()
+          if (-not $app.WaitForExit(10000)) { throw 'O programa continuou aberto depois de fechar a janela.' }
+          New-Item -ItemType Directory -Force target/saida | Out-Null
+          "$weight Segunda cópia e fechamento certos." | Out-File target/saida/peso.txt -Encoding utf8
+      - uses: actions/upload-artifact@v7
+        with:
+          name: saida-peso
+          path: target/saida/peso.txt
       - uses: actions/upload-artifact@v7
         with:
           name: varanda-windows
@@ -167,7 +179,7 @@ jobs:
       RUN: ${{ github.run_id }}
     steps:
       - run: |
-          gh run download "$RUN" -n saida-servidor -D saida || true
+          for parte in saida-servidor saida-peso; do gh run download "$RUN" -n "$parte" -D saida || true; done
           for nome in telas saida; do
             gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
             (

@@ -1,8 +1,10 @@
 //! O que acontece dentro do app: guarda o estado, faz os pedidos e atualiza a tela.
 
+mod alerts;
 mod call;
+mod moderation;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::mem::take;
@@ -24,10 +26,11 @@ use crate::api::{Api, Signal, query};
 use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
 use crate::settings::Settings;
-use crate::view::{self, ADMIN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
+use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, LedgerItem, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
+use alerts::Alerted;
 use call::{Calling, Shelf};
 
 const TYPING: Duration = Duration::from_secs(6);
@@ -185,6 +188,11 @@ struct State {
     ringing: i64,
     ringer: i64,
     shelf: Shelf,
+    alerted: Alerted,
+    /// Banidos, convites, registro ou robôs, conforme o painel aberto.
+    ledger: Vec<Value>,
+    ledger_loaded: bool,
+    ledger_more: bool,
 }
 
 impl State {
@@ -314,6 +322,7 @@ impl State {
 
     /// Marca ou desmarca a novidade no canal. Devolve se ele é deste servidor ou de uma conversa direta.
     fn set_unread(&mut self, channel: i64, unread: bool) -> bool {
+        let unread = unread && !self.quiet(channel);
         if let Some(direct) = self.directs.iter_mut().find(|direct| int(direct, "channel_id") == channel) {
             direct["unread"] = unread.into();
             return true;
@@ -388,7 +397,10 @@ struct Lists {
     holders: Rc<VecModel<CheckItem>>,
     rules: Rc<VecModel<RuleItem>>,
     seats: Rc<VecModel<SeatItem>>,
+    ledger: Rc<VecModel<LedgerItem>>,
 }
+
+type Bell = Box<dyn Fn(&str, &str)>;
 
 #[derive(Clone)]
 pub struct Varanda {
@@ -401,6 +413,8 @@ pub struct Varanda {
     /// O que vai pela conexão ao vivo.
     wire: Rc<RefCell<Option<UnboundedSender<String>>>>,
     settings: Rc<RefCell<Settings>>,
+    awake: Rc<Cell<bool>>,
+    bell: Rc<RefCell<Option<Bell>>>,
 }
 
 fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
@@ -445,6 +459,8 @@ impl Varanda {
             live: Rc::default(),
             wire: Rc::default(),
             settings: Rc::new(RefCell::new(Settings::load())),
+            awake: Rc::new(Cell::new(true)),
+            bell: Rc::default(),
         };
         this.bind(app);
         this
@@ -469,6 +485,7 @@ impl Varanda {
         home.set_role_members(self.lists.holders.clone().into());
         home.set_rules(self.lists.rules.clone().into());
         home.set_seats(self.lists.seats.clone().into());
+        home.set_ledger(self.lists.ledger.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         home.on_tile(view::tile);
@@ -640,6 +657,12 @@ impl Varanda {
         on!(home.on_set_rule, |this, index, value| this.set_rule(index as usize, value));
         on!(home.on_ask, |this, what, target| this.ask(&what, target.into()));
         on!(home.on_confirm, |this| this.confirm());
+        on!(home.on_more_ledger, |this| this.load_ledger(true));
+        on!(home.on_strike, |this, index| this.strike(index as usize));
+        on!(home.on_create_bot, |this, name, job| this.create_bot(&name, job));
+        on!(home.on_silence, |this, index| this.silence(index));
+        on!(home.on_set_alert, |this, channel, index| this.set_alert(channel, index as usize));
+        on!(home.on_toggle_stay, |this| this.toggle_stay());
         on!(home.on_join_call, |this, channel| this.join_call(channel.into()));
         on!(home.on_leave_call, |this| this.end_call(""));
         on!(home.on_toggle_microphone, |this| this.toggle_microphone());
@@ -670,13 +693,16 @@ impl Varanda {
                 app.invoke_copy(text);
             }
         });
-        // Arquivos arrastados para a janela.
+        let this = self.clone();
+        app.window().on_close_requested(move || this.close());
+        // Arquivos arrastados para a janela, e se ela está na frente.
         let this = self.clone();
         app.window().on_winit_window_event(move |_, event| {
             match event {
                 WindowEvent::HoveredFile(_) => this.home(|home| home.set_dropping(true)),
                 WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
                 WindowEvent::DroppedFile(path) => this.dropped(path),
+                WindowEvent::Focused(on) => this.set_awake(*on),
                 _ => {}
             }
             EventResult::Propagate
@@ -829,6 +855,10 @@ impl Varanda {
             "voice" => {
                 drop(state);
                 return self.heard_voice(&event);
+            }
+            "alert" => {
+                drop(state);
+                return self.heard_alert(&event);
             }
             "sound" => {
                 drop(state);
@@ -1044,6 +1074,7 @@ impl Varanda {
                 state.channel_row(visited).or(first).map_or(0, id)
             };
             drop(state);
+            this.await_voice();
             if next != current {
                 this.open_channel(next);
             }
@@ -1268,8 +1299,7 @@ impl Varanda {
     }
 
     fn read(&self) {
-        // shortcut: conta como lida com a janela aberta, mesmo atrás de outra; rever com os avisos do Windows (etapa 6).
-        if self.window.upgrade().is_none_or(|app| app.window().is_minimized()) {
+        if !self.awake.get() {
             return;
         }
         let (channel, last) = {
@@ -1771,6 +1801,9 @@ impl Varanda {
             state.poll = vec![String::new(); 2];
             state.results.clear();
             state.results_more = false;
+            state.ledger.clear();
+            state.ledger_loaded = false;
+            state.ledger_more = false;
         }
         self.lists.poll.set_vec(vec![SharedString::default(); 2]);
         self.lists.results.set_vec(Vec::new());
@@ -1790,6 +1823,7 @@ impl Varanda {
         if panel == Panel::Voice {
             self.load_gadgets();
         }
+        self.open_ledger(panel);
     }
 
     fn close_panel(&self) {
@@ -1812,8 +1846,9 @@ impl Varanda {
             (state.ask.0.clone(), state.target)
         };
         match (open, what.as_str()) {
-            (Panel::Confirm, "unfriend" | "block") => self.open_panel(Panel::Person, target),
+            (Panel::Confirm, "unfriend" | "block" | "expel" | "ban") => self.open_panel(Panel::Person, target),
             (Panel::Confirm, "kick") => self.open_panel(Panel::Group, target),
+            (Panel::Confirm, "bot") => self.open_panel(Panel::Bots, 0),
             _ => self.close_panel(),
         }
     }
@@ -1966,6 +2001,17 @@ impl Varanda {
                     "Bloquear",
                 )),
                 "kick" => (target, (format!("Tirar {person} do grupo"), "Essa pessoa deixa de ver a conversa.".into(), "Tirar do grupo")),
+                "expel" => (target, (format!("Expulsar {person}"), format!("{person} sai do servidor e só volta com um convite novo."), "Expulsar")),
+                "ban" => (target, (
+                    format!("Banir {person}"),
+                    format!("{person} sai do servidor e não consegue voltar, nem com convite."),
+                    "Banir",
+                )),
+                "bot" => {
+                    let name = find(&state.ledger, target).map_or("", |bot| text(bot, "display_name"));
+                    let line = "As mensagens antigas ficam. A chave ou o endereço para de funcionar na hora.";
+                    (target, (format!("Apagar {name}"), line.into(), "Apagar"))
+                }
                 "leave-group" => {
                     let alone = find(&state.directs, target).is_some_and(|group| list(group, "members").len() == 1);
                     let line = if alone {
@@ -1998,8 +2044,7 @@ impl Varanda {
                 )),
                 "leave" => (0, (format!("Sair de {space}"), "Para voltar, você vai precisar de um novo convite.".into(), "Sair do servidor")),
                 _ => {
-                    let others: Vec<_> = list(&state.detail, "members").iter().filter(|member| id(member) != state.me).collect();
-                    let Some(heir) = usize::try_from(target - 1).ok().and_then(|index| others.get(index)) else { return };
+                    let Some(heir) = usize::try_from(target - 1).ok().and_then(|index| state.heirs().nth(index)) else { return };
                     let line = format!("{} passa a ser dono do servidor, e só essa pessoa pode devolver.", text(heir, "display_name"));
                     (id(heir), ("Transferir servidor".to_owned(), line, "Transferir servidor"))
                 }
@@ -2012,6 +2057,8 @@ impl Varanda {
             home.set_confirm_title(title.into());
             home.set_confirm_text(body.into());
             home.set_confirm_action(action.into());
+            home.set_confirm_asks(what == "ban");
+            home.set_confirm_note(Default::default());
             home.set_panel(Panel::Confirm);
         });
     }
@@ -2025,6 +2072,13 @@ impl Varanda {
             "unfriend" => (Method::DELETE, format!("/api/friends/{target}"), Value::Null),
             "block" => (Method::PUT, format!("/api/blocks/{target}"), Value::Null),
             "kick" => (Method::DELETE, format!("/api/direct/{group}/members/{target}"), Value::Null),
+            "expel" => (Method::DELETE, self.space_path(&format!("/members/{target}")), Value::Null),
+            "ban" => {
+                let mut reason = SharedString::default();
+                self.home(|home| reason = home.get_confirm_note());
+                (Method::PUT, self.space_path(&format!("/bans/{target}")), json!({ "reason": reason.as_str() }))
+            }
+            "bot" => (Method::DELETE, self.space_path(&format!("/bots/{target}")), Value::Null),
             "leave-group" => (Method::DELETE, format!("/api/direct/{target}/members/{me}"), Value::Null),
             "message" => (Method::DELETE, format!("/api/messages/{target}"), Value::Null),
             "channel" => (Method::DELETE, format!("/api/channels/{target}"), Value::Null),
@@ -2034,7 +2088,8 @@ impl Varanda {
             "leave" => (Method::POST, self.space_path("/leave"), json!({})),
             _ => (Method::POST, self.space_path("/transfer"), json!({ "userId": target })),
         };
-        self.act(method, path, body, |this, _| this.step_back());
+        // Quem foi expulso ou banido não tem mais painel para onde voltar.
+        self.act(method, path, body, move |this, _| if ["expel", "ban"].contains(&what.as_str()) { this.close_panel() } else { this.step_back() });
     }
 
     // Tela
@@ -2092,6 +2147,8 @@ impl Varanda {
             home.set_may_channels(state.space_perm(MANAGE_CHANNELS));
             home.set_may_roles(state.space_perm(MANAGE_ROLES));
             home.set_may_admin(state.space_perm(ADMIN));
+            home.set_may_bans(state.space_perm(BAN));
+            home.set_quiet(state.quiet(state.channel));
             home.set_channel(id(channel) as i32);
             home.set_channel_name(text(channel, "name").into());
             home.set_channel_kind(text(channel, "kind").into());
@@ -2138,8 +2195,7 @@ impl Varanda {
             }
             Panel::Space => {
                 let first = json!([{ "display_name": "Escolha uma pessoa" }]);
-                let others = list(&detail, "members").iter().filter(|member| id(member) != state.me);
-                let every: Vec<Value> = first.as_array().into_iter().flatten().chain(others).cloned().collect();
+                let every: Vec<Value> = first.as_array().into_iter().flatten().chain(state.heirs()).cloned().collect();
                 home.set_people(names(&every, "display_name"));
             }
             Panel::Search => {
@@ -2150,8 +2206,9 @@ impl Varanda {
             Panel::Person => {
                 let person = state.person(state.target).unwrap_or(&Value::Null);
                 home.set_target_name(text(person, "display_name").into());
-                home.set_target_detail(text(person, "username").into());
+                home.set_target_detail(view::handle(person).into());
                 home.set_target_tie(state.tie(state.target).into());
+                self.paint_moderation(home, panel, &state);
             }
             Panel::NewGroup => {
                 let friends = list(&state.people, "friends").iter().map(|friend| CheckItem {
@@ -2168,6 +2225,8 @@ impl Varanda {
                 home.set_outside(names_after("Escolha uma pessoa", state.outside().map(|friend| text(friend, "display_name"))));
                 view::sync(&self.lists.persons, view::group(group, state.me, &state.online));
             }
+            Panel::Alerts => self.paint_alerts(home, &state),
+            Panel::Bans | Panel::Invites | Panel::Audit | Panel::Bots => self.paint_moderation(home, panel, &state),
             _ => self.paint_call_panel(home, panel, &state),
         }
         home.set_target(state.target as i32);

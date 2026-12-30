@@ -12,9 +12,11 @@ mod settings;
 mod sound;
 #[cfg(test)]
 mod tests;
+mod tray;
 mod view;
 
 use slint::ComponentHandle;
+use tokio::sync::mpsc::unbounded_channel;
 
 slint::include_modules!();
 
@@ -24,9 +26,22 @@ const SERVER: &str = match option_env!("VARANDA_URL") {
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Abrir de novo mostra a janela que está ao lado do relógio, em vez de criar outra.
+    if tray::wake_open_one() {
+        return Ok(());
+    }
     let tasks = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = AppWindow::new()?;
-    home::Varanda::connect(&app, api::Api::new(SERVER)?, tasks.handle().clone());
-    app.run()?;
-    Ok(())
+    let varanda = home::Varanda::connect(&app, api::Api::new(SERVER)?, tasks.handle().clone());
+    let (taps, heard) = unbounded_channel();
+    let tray = tray::start(taps).filter(|tray| tray.shown);
+    if let Some(tray) = tray {
+        varanda.stay_by_the_clock(tray, heard);
+    }
+    app.show()?;
+    let ended = slint::run_event_loop_until_quit();
+    if let Some(tray) = tray {
+        tray.remove();
+    }
+    Ok(ended?)
 }

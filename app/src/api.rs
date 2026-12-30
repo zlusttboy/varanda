@@ -53,7 +53,7 @@ impl Api {
         Ok(Self { http, cookies, base: base.parse()? })
     }
 
-    fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base.as_str().trim_end_matches('/'))
     }
 

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs::{File, create_dir_all};
 use std::net::TcpListener;
@@ -32,7 +33,8 @@ use crate::call::{Gadgets, picture, shrink};
 use crate::home::Varanda;
 use crate::settings::Settings;
 use crate::sound::{self, BLOCK, Mixer};
-use crate::{AppWindow, Home, MessageItem, Panel, Theme, files, view};
+use crate::tray::{self, Tap};
+use crate::{AppWindow, Home, LedgerItem, MessageItem, Panel, Theme, files, view};
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -329,6 +331,11 @@ fn tie(name: &str, tie: &str) -> (String, String) {
     (name.into(), tie.into())
 }
 
+/// A lista de moderação aberta, quando já chegou.
+fn ledger(home: &Home) -> Option<Vec<LedgerItem>> {
+    home.get_ledger_loaded().then(|| home.get_ledger().iter().collect())
+}
+
 /// Um teste só: a janela pertence à linha de execução que a criou.
 #[test]
 fn two_friends_use_the_app_from_sign_up_to_roles() {
@@ -344,6 +351,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     app.global::<Theme>().set_light(false);
     let varanda = Varanda::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
     let screen = Screen { app, window, queue };
+    // Avisos que o Windows mostraria.
+    let alerts: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+    let shown = alerts.clone();
+    varanda.on_alert(move |title, body| shown.borrow_mut().push((title.into(), body.into())));
+    let alerted = |title: &str, body: &str| alerts.borrow().last().is_some_and(|last| (last.0.as_str(), last.1.as_str()) == (title, body));
     let app = &screen.app;
     // O servidor leva um instante para abrir.
     let probe = Friend(Api::new(&server.1).unwrap(), &tasks);
@@ -809,9 +821,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_channel(geral);
     screen.until("deixar o canal de voz", |home| home.get_channel() == geral && home.get_loaded());
 
-    // Uma amiga liga na conversa a dois.
+    // Uma amiga liga na conversa a dois, com o Varanda atrás de outra janela.
+    varanda.set_awake(false);
     hers.send(on(private)).unwrap();
     screen.until("tocar", |home| home.get_ringing() == private && home.get_ringer_name() == "Ana Clara");
+    assert!(alerted("Ana Clara está ligando", "Abra o Varanda para atender."));
+    varanda.set_awake(true);
     screen.photo("amiga-ligando", 1100, 720);
     screen.photo("amiga-ligando-estreita", 720, 660);
     screen.home().invoke_answer(true);
@@ -847,6 +862,108 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("sair do grupo", |home| home.get_directs().row_count() == 1 && home.get_panel() == Panel::None);
     screen.home().invoke_open_space(1);
     screen.until("voltar ao servidor", |home| home.get_space_ready() && !home.get_direct() && home.get_loaded());
+
+    // Avisos: só com outra janela na frente, e o clique leva à conversa.
+    screen.home().invoke_open_channel(geral);
+    screen.until("abrir o geral", |home| home.get_channel() == geral && home.get_loaded());
+    alerts.borrow_mut().clear();
+    leo.say(geral, "Alguém em casa?");
+    screen.until("ler na hora", |home| last_message(home) == "Alguém em casa?");
+    screen.home().invoke_open_direct(chat);
+    screen.until("abrir a conversa a dois", |home| home.get_direct() && home.get_loaded());
+    varanda.set_awake(false);
+    leo.say(geral, "Cheguei no portão");
+    screen.until("avisar", |_| alerted("Leo em geral, Quintal da Rua", "Cheguei no portão"));
+    assert_eq!(alerts.borrow().len(), 1);
+    varanda.open_alerted();
+    varanda.set_awake(true);
+    screen.until("ir do aviso à conversa", |home| home.get_channel() == geral && last_message(home) == "Cheguei no portão");
+    screen.home().set_tray(true);
+    screen.home().invoke_open_panel(Panel::Alerts, 0);
+    screen.photo("avisos", 1100, 720);
+    screen.home().invoke_set_alert(true, 2);
+    screen.until("silenciar o canal", |home| home.get_quiet() && home.get_channel_alert() == 2);
+    screen.home().invoke_close_panel();
+    screen.photo("canal-silenciado", 1100, 720);
+    varanda.set_awake(false);
+    leo.say(geral, "Ninguém me ouve");
+    screen.until("receber sem aviso", |home| last_message(home) == "Ninguém me ouve");
+    screen.home().invoke_set_alert(true, 0);
+    screen.until("voltar a avisar", |home| !home.get_quiet());
+    leo.say(geral, "E agora?");
+    screen.until("avisar de novo", |_| alerted("Leo em geral, Quintal da Rua", "E agora?"));
+    assert_eq!(alerts.borrow().len(), 2);
+    varanda.set_awake(true);
+
+    // Fechar a janela deixa o programa ao lado do relógio, e ele conta isso na primeira vez.
+    app.window().dispatch_event(WindowEvent::CloseRequested);
+    assert_eq!(alerts.borrow().last().unwrap().0, "O Varanda continua aberto");
+    app.show().unwrap();
+    varanda.set_awake(true);
+
+    // Moderação: silenciar e encerrar, desistir de expulsar, banir com motivo e perdoar.
+    screen.home().invoke_open_panel(Panel::Person, 3);
+    screen.turn();
+    assert!(screen.home().get_may_mute() && screen.home().get_may_kick() && screen.home().get_may_ban());
+    screen.photo("pessoa-moderacao", 1100, 720);
+    screen.home().invoke_silence(1);
+    screen.until("silenciar", |home| home.get_target_muted() != "");
+    screen.photo("pessoa-em-silencio", 1100, 720);
+    screen.home().invoke_silence(-1);
+    screen.until("encerrar o silêncio", |home| home.get_target_muted() == "");
+    screen.home().invoke_ask("expel".into(), 3);
+    screen.photo("expulsar", 1100, 720);
+    screen.press(Key::Escape);
+    assert_eq!(screen.home().get_panel(), Panel::Person);
+    screen.home().invoke_ask("ban".into(), 3);
+    screen.turn();
+    screen.write("Escondeu o baralho");
+    screen.photo("banir", 1100, 720);
+    screen.home().invoke_confirm();
+    screen.until("banir", |home| home.get_panel() == Panel::None && !home.get_members().iter().any(|member| member.name == "Leo"));
+    screen.home().invoke_open_panel(Panel::Bans, 0);
+    screen.until("listar os banidos", |home| ledger(home).is_some_and(|rows| rows.len() == 1));
+    assert_eq!(ledger(&screen.home()).unwrap()[0].note, "leo. Motivo: Escondeu o baralho");
+    screen.photo("banidos", 1100, 720);
+    screen.home().invoke_strike(0);
+    screen.until("perdoar", |home| ledger(home).is_some_and(|rows| rows.is_empty()));
+    screen.photo("banidos-vazio", 1100, 720);
+
+    // Convites valendo: dá para cancelar.
+    screen.home().invoke_open_panel(Panel::Invites, 0);
+    screen.until("listar os convites", |home| ledger(home).is_some_and(|rows| rows.len() == 2));
+    screen.photo("convites", 1100, 720);
+    screen.home().invoke_strike(0);
+    screen.until("cancelar o convite", |home| ledger(home).is_some_and(|rows| rows.len() == 1));
+
+    // Webhook: publica pelo endereço, aparece marcado e para de funcionar ao ser apagado.
+    screen.home().invoke_open_panel(Panel::Bots, 0);
+    screen.until("listar os robôs", |home| ledger(home).is_some());
+    assert_eq!(screen.home().get_jobs().row_data(1).unwrap(), "Webhook que só escreve em geral");
+    screen.home().invoke_create_bot("Placar".into(), 1);
+    screen.until("criar o webhook", |home| home.get_secret() != "" && ledger(home).is_some_and(|rows| rows.len() == 1));
+    screen.photo("robos", 1100, 900);
+    let address = screen.home().get_secret().to_string();
+    let path = address.strip_prefix(server.1.as_str()).unwrap();
+    probe.ask(Method::POST, path, json!({ "body": "Casa 3, visita 2" }));
+    screen.until("publicar pelo webhook", |home| last(home).is_some_and(|message| message.bot && message.author == "Placar"));
+    screen.home().invoke_close_panel();
+    screen.photo("mensagem-de-robo", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Bots, 0);
+    screen.until("listar o webhook", |home| ledger(home).is_some_and(|rows| rows.len() == 1));
+    assert_eq!(screen.home().get_secret(), "");
+    screen.home().invoke_strike(0);
+    screen.photo("apagar-robo", 1100, 720);
+    screen.home().invoke_confirm();
+    screen.until("apagar o webhook", |home| home.get_panel() == Panel::Bots && ledger(home).is_some_and(|rows| rows.is_empty()));
+    assert!(tasks.block_on(probe.0.call(Method::POST, path, json!({ "body": "oi" }))).is_err());
+
+    screen.home().invoke_open_panel(Panel::Audit, 0);
+    screen.until("ler o registro", |home| ledger(home).is_some_and(|rows| rows.len() > 5));
+    assert_eq!(ledger(&screen.home()).unwrap()[0].title, "dona apagou o webhook Placar");
+    screen.photo("registro", 1100, 720);
+    screen.photo("registro-estreita", 720, 660);
+    screen.home().invoke_close_panel();
 
     // Outra pessoa apaga o canal: o painel dele fecha sozinho.
     screen.home().invoke_open_panel(Panel::Space, 0);
@@ -978,8 +1095,50 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into() };
+    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
+}
+
+#[test]
+fn the_icon_by_the_clock_hears_clicks_and_a_second_copy_wakes_the_first() {
+    let (taps, mut heard) = unbounded_channel();
+    let icon = tray::start(taps).unwrap();
+    icon.alert("Ana em geral, Quintal", "Cheguei! Trouxe a lista: pão, queijo e café.");
+    sleep(Duration::from_secs(3));
+    // Uma foto do Windows com o aviso, para conferir a olho. O aviso pode não aparecer onde o Windows os desliga.
+    let shot = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+        $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($args[0])";
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");
+    create_dir_all(folder).unwrap();
+    let place = std::fs::canonicalize(folder).unwrap().join(if icon.shown { "windows-aviso.png" } else { "windows-sem-icone.png" });
+    let place = place.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+    let _ = Command::new("powershell").args(["-NoProfile", "-Command", &format!("& {{ {shot} }} '{place}'")]).status();
+
+    icon.pretend(false);
+    icon.pretend(true);
+    assert!(tray::wake_open_one());
+    let start = Instant::now();
+    for wanted in [Tap::Open, Tap::Alert, Tap::Open] {
+        let tap = loop {
+            if let Ok(tap) = heard.try_recv() {
+                break tap;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "o clique não chegou: {wanted:?}");
+            sleep(Duration::from_millis(5));
+        };
+        assert_eq!(tap, wanted);
+    }
+    icon.remove();
+}
+
+#[test]
+fn an_alert_is_cut_to_fit_without_breaking_an_emoji() {
+    let mut place = [0u16; 6];
+    tray::write(&mut place, "olá 🎲🎲");
+    assert_eq!(String::from_utf16_lossy(&place), "olá \0\0");
+    let mut place = [0u16; 7];
+    tray::write(&mut place, "olá 🎲🎲");
+    assert_eq!(String::from_utf16(&place).unwrap(), "olá 🎲\0");
 }

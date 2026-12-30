@@ -320,6 +320,28 @@ component Message inherits Rectangle {
                             overflow: elide;
                         }
 
+                        // Um robô pode ter o nome de qualquer pessoa; a marca mostra que não é ela.
+                        if root.message.bot: VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                border-radius: 4px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+
+                                    Text {
+                                        text: "Robô";
+                                        color: Theme.soft;
+                                        font-size: 13px;
+                                    }
+                                }
+                            }
+                        }
+
                         Text {
                             text: root.message.time;
                             color: Theme.soft;
@@ -1032,6 +1054,16 @@ export component Chat inherits VerticalLayout {
                         Home.join-call(Home.channel);
                     }
                 }
+            }
+        }
+
+        if Home.space-ready && Home.channel != 0 && Home.channel-kind != "voice": VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: Home.quiet ? @image-url("icones/sino-mudo.svg") : @image-url("icones/sino.svg");
+                label: Home.quiet ? "Avisos, silenciado" : "Avisos";
+                clicked => { Home.open-panel(Panel.alerts, 0); }
             }
         }
 

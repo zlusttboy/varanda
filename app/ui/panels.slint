@@ -23,7 +23,12 @@ component Frame inherits Rectangle {
     // Segura os cliques fora do painel: fechar assim perderia o que já foi digitado.
     TouchArea { }
 
-    FocusScope {
+    /// Foco no painel, sem destacar nada: Esc fecha e Tab vai ao primeiro botão.
+    public function rest() {
+        keys.focus();
+    }
+
+    keys := FocusScope {
         focus-on-click: false;
         focus-on-tab-navigation: false;
         key-pressed(event) => {
@@ -104,6 +109,37 @@ component Actions inherits HorizontalLayout {
     spacing: 12px;
 }
 
+/// Texto que a pessoa leva para outro lugar.
+component Copy inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> text;
+    property <bool> copied;
+
+    changed text => { root.copied = false; }
+    spacing: 12px;
+
+    Field {
+        horizontal-stretch: 1;
+        label: root.label;
+        read-only: true;
+        text: root.text;
+    }
+
+    VerticalLayout {
+        alignment: end;
+        horizontal-stretch: 0;
+
+        Button {
+            plain: true;
+            text: root.copied ? "Copiado" : "Copiar";
+            clicked => {
+                root.copied = true;
+                Home.copied(root.text);
+            }
+        }
+    }
+}
+
 component Move inherits HorizontalLayout {
     alignment: start;
     spacing: 12px;
@@ -162,7 +198,6 @@ component Join inherits Frame {
 component Invite inherits Frame {
     property <int> lasts: 2;
     property <int> uses: 0;
-    property <bool> copied;
 
     title: "Convidar pessoas";
     init => { until.focus(); }
@@ -181,39 +216,16 @@ component Invite inherits Frame {
         picked(index) => { root.uses = index; }
     }
 
-    if Home.invite-code != "": HorizontalLayout {
-        spacing: 12px;
-
-        Field {
-            horizontal-stretch: 1;
-            label: "Código do convite";
-            read-only: true;
-            text: Home.invite-code;
-        }
-
-        VerticalLayout {
-            alignment: end;
-            horizontal-stretch: 0;
-
-            Button {
-                plain: true;
-                text: root.copied ? "Copiado" : "Copiar";
-                clicked => {
-                    root.copied = true;
-                    Home.copied(Home.invite-code);
-                }
-            }
-        }
+    if Home.invite-code != "": Copy {
+        label: "Código do convite";
+        text: Home.invite-code;
     }
 
     Actions {
         Button {
             text: Home.invite-code == "" ? "Criar código" : "Criar outro código";
             enabled: !Home.busy;
-            clicked => {
-                root.copied = false;
-                Home.create-invite(root.lasts, root.uses);
-            }
+            clicked => { Home.create-invite(root.lasts, root.uses); }
         }
     }
 }
@@ -365,11 +377,42 @@ component EditCategory inherits Frame {
     }
 }
 
+/// Linha que leva a outro painel.
+component Way inherits RowButton {
+    inside: true;
+    height: 44px;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+
+        Glyph {
+            source: @image-url("icones/seguir.svg");
+        }
+    }
+}
+
 component EditSpace inherits Frame {
     property <int> heir;
 
     title: Home.space-name;
     wide: 520px;
+    init => {
+        if (!Home.may-admin) {
+            self.rest();
+        }
+    }
 
     if Home.may-admin: VerticalLayout {
         spacing: 16px;
@@ -394,13 +437,30 @@ component EditSpace inherits Frame {
         Line { }
     }
 
-    if Home.may-roles: HorizontalLayout {
-        alignment: start;
-
-        Button {
-            plain: true;
-            text: "Cargos e permissões";
+    VerticalLayout {
+        if Home.may-roles: Way {
+            label: "Cargos e permissões";
             clicked => { Home.open-panel(Panel.roles, 0); }
+        }
+
+        if Home.may-invite || Home.may-admin: Way {
+            label: "Convites";
+            clicked => { Home.open-panel(Panel.invites, 0); }
+        }
+
+        if Home.may-bans: Way {
+            label: "Pessoas banidas";
+            clicked => { Home.open-panel(Panel.bans, 0); }
+        }
+
+        if Home.may-admin: Way {
+            label: "Robôs e webhooks";
+            clicked => { Home.open-panel(Panel.bots, 0); }
+        }
+
+        if Home.may-admin: Way {
+            label: "Registro de ações";
+            clicked => { Home.open-panel(Panel.audit, 0); }
         }
     }
 
@@ -940,10 +1000,11 @@ component Friends inherits Frame {
 
 component Person inherits Frame {
     property <bool> blocked: Home.target-tie == "blocked";
+    property <int> time;
 
     title: Home.target-name;
     wide: 520px;
-    init => { main.focus(); }
+    init => { self.rest(); }
 
     HorizontalLayout {
         spacing: 12px;
@@ -963,7 +1024,9 @@ component Person inherits Frame {
         }
     }
 
-    Actions {
+    if !Home.target-bot: Actions {
+        init => { main.focus(); }
+
         if !root.blocked: Button {
             danger: true;
             text: "Bloquear";
@@ -990,6 +1053,233 @@ component Person inherits Frame {
             enabled: !Home.busy;
             clicked => { Home.with-person(root.blocked ? "unblock" : "talk", Home.target); }
         }
+    }
+
+    if Home.may-mute || Home.may-kick || Home.may-ban: VerticalLayout {
+        spacing: 16px;
+
+        Line { }
+
+        Heading {
+            text: "Moderação";
+        }
+
+        if Home.target-muted != "": HorizontalLayout {
+            spacing: 12px;
+
+            Text {
+                text: "Em silêncio até " + Home.target-muted + ".";
+                color: Theme.text;
+                font-size: 16px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+
+            PersonButton {
+                text: "Encerrar silêncio";
+                clicked => { Home.silence(-1); }
+            }
+        }
+
+        if Home.may-mute && Home.target-muted == "": HorizontalLayout {
+            spacing: 12px;
+
+            Choice {
+                horizontal-stretch: 1;
+                label: "Impedir de escrever e falar por";
+                options: ["10 minutos", "1 hora", "1 dia", "7 dias", "28 dias"];
+                index: root.time;
+                picked(index) => { root.time = index; }
+            }
+
+            VerticalLayout {
+                alignment: end;
+                horizontal-stretch: 0;
+
+                Button {
+                    plain: true;
+                    text: "Silenciar";
+                    enabled: !Home.busy;
+                    clicked => { Home.silence(root.time); }
+                }
+            }
+        }
+
+        if Home.may-kick || Home.may-ban: Actions {
+            if Home.may-kick: Button {
+                danger: true;
+                text: "Expulsar";
+                enabled: !Home.busy;
+                clicked => { Home.ask("expel", Home.target); }
+            }
+
+            if Home.may-ban: Button {
+                danger: true;
+                text: "Banir";
+                enabled: !Home.busy;
+                clicked => { Home.ask("ban", Home.target); }
+            }
+        }
+    }
+}
+
+/// Lista de moderação, com uma ação por linha.
+component Ledger inherits Frame {
+    in property <string> empty;
+    /// Texto do botão de cada linha; vazio não tem botão.
+    in property <string> strike;
+
+    wide: 560px;
+    own-error: true;
+    init => { self.rest(); }
+
+    if Home.error != "": Problem { }
+
+    if Home.ledger.length == 0 && (Home.ledger-loaded || Home.error == ""): Text {
+        text: Home.ledger-loaded ? root.empty : "Carregando…";
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    if Home.ledger.length > 0: VerticalLayout {
+        spacing: 12px;
+
+        for item[index] in Home.ledger: HorizontalLayout {
+            spacing: 12px;
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+
+                Text {
+                    text: item.title;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: item.note;
+                    color: Theme.soft;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.strike != "": VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+
+                Button {
+                    plain: true;
+                    text: root.strike;
+                    label: root.strike + ": " + item.title;
+                    enabled: !Home.busy;
+                    clicked => { Home.strike(index); }
+                }
+            }
+        }
+    }
+
+    if Home.ledger-more: HorizontalLayout {
+        alignment: center;
+
+        Button {
+            plain: true;
+            text: "Ver mais antigos";
+            enabled: !Home.busy;
+            clicked => { Home.more-ledger(); }
+        }
+    }
+
+    @children
+}
+
+component Bots inherits Ledger {
+    property <int> job;
+
+    title: "Robôs e webhooks";
+    empty: "Nenhum robô ou webhook neste servidor.";
+    strike: "Apagar";
+
+    Line { }
+
+    name := Field {
+        label: "Nome";
+        text <=> Home.bot-name;
+        accepted => { Home.create-bot(self.text, root.job); }
+    }
+
+    Choice {
+        label: "O que ele faz";
+        options: Home.jobs;
+        index: root.job;
+        picked(index) => { root.job = index; }
+    }
+
+    Actions {
+        Button {
+            text: "Criar";
+            enabled: !Home.busy;
+            clicked => { Home.create-bot(name.text, root.job); }
+        }
+    }
+
+    if Home.secret != "": VerticalLayout {
+        spacing: 6px;
+
+        Copy {
+            label: Home.secret-hook ? "Endereço do webhook" : "Chave do robô";
+            text: Home.secret;
+        }
+
+        Text {
+            text: "Guarde agora, porque não aparece de novo. Quem tiver isto escreve no servidor.";
+            color: Theme.soft;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Alerts inherits Frame {
+    title: "Avisos do Windows";
+    wide: 480px;
+    init => { first.focus(); }
+
+    first := Choice {
+        label: Home.direct ? Home.channel-name : "Canal " + Home.channel-name;
+        options: Home.direct ? ["Avisar", "Silenciar"] : ["Igual ao servidor", "Avisar", "Silenciar"];
+        index: Home.channel-alert;
+        enabled: !Home.busy;
+        picked(index) => { Home.set-alert(true, index); }
+    }
+
+    if !Home.direct: Choice {
+        label: "Servidor " + Home.space-name;
+        options: ["Avisar", "Silenciar"];
+        index: Home.space-alert;
+        enabled: !Home.busy;
+        picked(index) => { Home.set-alert(false, index); }
+    }
+
+    Text {
+        text: "O aviso aparece quando o Varanda não está na frente.";
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    if Home.tray: Line { }
+
+    if Home.tray: Check {
+        text: "Ao fechar a janela, ficar ao lado do relógio";
+        checked: Home.stays;
+        toggled => { Home.toggle-stay(); }
     }
 }
 
@@ -1423,13 +1713,23 @@ component Watch inherits Rectangle {
 
 component Confirm inherits Frame {
     title: Home.confirm-title;
-    init => { cancel.focus(); }
+    init => {
+        if (!Home.confirm-asks) {
+            cancel.focus();
+        }
+    }
 
     Text {
         text: Home.confirm-text;
         color: Theme.text;
         font-size: 16px;
         wrap: word-wrap;
+    }
+
+    if Home.confirm-asks: Field {
+        label: "Motivo (opcional)";
+        text <=> Home.confirm-note;
+        init => { self.focus(); }
     }
 
     Actions {
@@ -1470,4 +1770,20 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.sounds: Sounds { }
     if Home.panel == Panel.volume: Volume { }
     if Home.panel == Panel.watch: Watch { }
+    if Home.panel == Panel.alerts: Alerts { }
+    if Home.panel == Panel.bans: Ledger {
+        title: "Pessoas banidas";
+        empty: "Ninguém foi banido.";
+        strike: "Tirar banimento";
+    }
+    if Home.panel == Panel.invites: Ledger {
+        title: "Convites";
+        empty: "Nenhum convite valendo.";
+        strike: "Cancelar";
+    }
+    if Home.panel == Panel.audit: Ledger {
+        title: "Registro de ações";
+        empty: "Nada registrado ainda.";
+    }
+    if Home.panel == Panel.bots: Bots { }
 }

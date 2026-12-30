@@ -1,0 +1,165 @@
+//! O Varanda fora da janela: avisos do Windows e o ícone ao lado do relógio.
+
+use slint::CloseRequestResponse;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::*;
+use crate::tray::{Tap, Tray};
+
+/// Lugar que o último aviso abre.
+#[derive(Default)]
+pub(super) struct Alerted {
+    pub direct: bool,
+    pub space: i64,
+    pub channel: i64,
+}
+
+impl State {
+    /// A pessoa pediu para não ser avisada deste canal. O canal vale mais que o servidor.
+    pub(super) fn quiet(&self, channel: i64) -> bool {
+        if let Some(direct) = self.directs.iter().find(|direct| int(direct, "channel_id") == channel) {
+            return text(direct, "alert") == "none";
+        }
+        let level = self.channel_row(channel).and_then(|row| row["alert"].as_str().or(self.detail["alert"].as_str()));
+        level == Some("none")
+    }
+}
+
+impl Varanda {
+    /// Quem mostra os avisos. Sem ninguém, eles se perdem.
+    pub fn on_alert(&self, show: impl Fn(&str, &str) + 'static) {
+        *self.bell.borrow_mut() = Some(Box::new(show));
+    }
+
+    /// Deixa o programa viver ao lado do relógio quando a janela fecha.
+    pub fn stay_by_the_clock(&self, tray: Tray, mut taps: UnboundedReceiver<Tap>) {
+        self.on_alert(move |title, body| tray.alert(title, body));
+        self.home(|home| home.set_tray(true));
+        let this = self.clone();
+        self.spawn(async move {
+            while let Some(tap) = taps.recv().await {
+                match tap {
+                    Tap::Open => this.show_window(),
+                    Tap::Alert => {
+                        this.show_window();
+                        this.open_alerted();
+                    }
+                    Tap::Quit => drop(slint::quit_event_loop()),
+                }
+            }
+        });
+    }
+
+    fn show_window(&self) {
+        let Some(app) = self.window.upgrade() else { return };
+        let _ = app.show();
+        app.window().set_minimized(false);
+        app.window().with_winit_window(|window| window.focus_window());
+    }
+
+    /// Fechar a janela só fecha o programa se não há ícone, se ninguém entrou ou se a pessoa escolheu assim.
+    pub(super) fn close(&self) -> CloseRequestResponse {
+        let mut tray = false;
+        self.home(|home| tray = home.get_tray());
+        if !tray || self.state.borrow().me == 0 || self.settings.borrow().closes {
+            let _ = slint::quit_event_loop();
+            return CloseRequestResponse::HideWindow;
+        }
+        self.set_awake(false);
+        let explained = std::mem::replace(&mut self.settings.borrow_mut().explained, true);
+        if !explained {
+            self.settings.borrow().save();
+            self.alert("O Varanda continua aberto", "Ele fica ao lado do relógio e avisa de mensagens novas. Para fechar, clique nele com o botão direito.");
+        }
+        CloseRequestResponse::HideWindow
+    }
+
+    /// Se a pessoa está com o Varanda na frente. Só assim o que chega conta como visto.
+    pub fn set_awake(&self, awake: bool) {
+        self.awake.set(awake);
+        if awake {
+            self.read_if_at_end();
+        }
+    }
+
+    fn alert(&self, title: &str, body: &str) {
+        if let Some(show) = &*self.bell.borrow() {
+            show(title, body);
+        }
+    }
+
+    /// Mensagem nova, para quem está em outra janela.
+    pub(super) fn heard_alert(&self, event: &Value) {
+        if self.awake.get() {
+            return;
+        }
+        self.state.borrow_mut().alerted =
+            Alerted { direct: event["direct"] == true, space: int(event, "spaceId"), channel: int(event, "channelId") };
+        self.alert(text(event, "title"), text(event, "body"));
+    }
+
+    pub(super) fn alert_ringing(&self) {
+        if self.awake.get() {
+            return;
+        }
+        let name = {
+            let mut state = self.state.borrow_mut();
+            let channel = state.ringing;
+            let space = state.directs.iter().find(|direct| int(direct, "channel_id") == channel).map_or(0, id);
+            state.alerted = Alerted { direct: true, space, channel };
+            state.person(state.ringer).map(|person| text(person, "display_name").to_owned()).unwrap_or_default()
+        };
+        self.alert(&format!("{name} está ligando"), "Abra o Varanda para atender.");
+    }
+
+    pub fn open_alerted(&self) {
+        let Alerted { direct, space, channel } = take(&mut self.state.borrow_mut().alerted);
+        if space == 0 {
+            return;
+        }
+        self.close_panel();
+        if direct {
+            return self.open_direct(space);
+        }
+        // Em outro servidor, o canal abre quando a resposta chega.
+        self.state.borrow_mut().visited.insert(space, channel);
+        self.open_space(space);
+        if self.state.borrow().channel_row(channel).is_some() {
+            self.open_channel(channel);
+        }
+    }
+
+    /// `index` segue a lista da tela: em um canal de servidor, a primeira opção é seguir o servidor.
+    pub(super) fn set_alert(&self, channel: bool, index: usize) {
+        let body = {
+            let state = self.state.borrow();
+            let levels: &[Option<&str>] = if channel && !state.direct { &[None, Some("all"), Some("none")] } else { &[None, Some("none")] };
+            let Some(level) = levels.get(index) else { return };
+            let (target, place) = if channel { ("channel", state.channel) } else { ("space", state.space) };
+            json!({ "target": target, "targetId": place, "level": level })
+        };
+        self.act(Method::PUT, "/api/alerts".into(), body, |_, _| {});
+    }
+
+    pub(super) fn toggle_stay(&self) {
+        {
+            let mut settings = self.settings.borrow_mut();
+            settings.closes = !settings.closes;
+            settings.save();
+        }
+        self.paint();
+    }
+
+    pub(super) fn paint_alerts(&self, home: &Home, state: &State) {
+        let direct = find(&state.directs, state.space).filter(|_| state.direct);
+        let level = direct.or(state.channel_row(state.channel)).map_or("", |row| text(row, "alert"));
+        home.set_channel_alert(match (level, state.direct) {
+            ("none", true) => 1,
+            ("none", false) => 2,
+            ("all", false) => 1,
+            _ => 0,
+        });
+        home.set_space_alert(i32::from(text(&state.detail, "alert") == "none"));
+        home.set_stays(!self.settings.borrow().closes);
+    }
+}

@@ -82,6 +82,8 @@ export component Field inherits VerticalLayout {
 /// `plain`: ação ao lado da principal. `quiet`: só o texto sublinhado. `danger`: apaga ou sai.
 export component Button inherits FocusScope {
     in property <string> text;
+    /// Nome para o leitor de tela, quando o texto se repete em várias linhas.
+    in property <string> label: root.text;
     in property <bool> plain;
     in property <bool> quiet;
     in property <bool> danger;
@@ -91,10 +93,10 @@ export component Button inherits FocusScope {
     property <color> fill: root.quiet || root.danger ? transparent : root.plain ? Theme.raised : Theme.action;
 
     height: 44px;
-    min-width: label.preferred-width + (root.quiet ? 0px : 36px);
+    min-width: face.preferred-width + (root.quiet ? 0px : 36px);
     opacity: self.enabled ? 1 : 0.55;
     accessible-role: button;
-    accessible-label: root.text;
+    accessible-label: root.label;
     accessible-enabled: self.enabled;
     accessible-action-default => { root.clicked(); }
 
@@ -116,7 +118,7 @@ export component Button inherits FocusScope {
         animate background { duration: 120ms; easing: ease-out; }
     }
 
-    label := Text {
+    face := Text {
         x: root.quiet ? 0px : (parent.width - self.width) / 2;
         text: root.text;
         color: root.ink;
@@ -126,9 +128,9 @@ export component Button inherits FocusScope {
     }
 
     if root.quiet: Rectangle {
-        x: label.x;
-        y: label.y + label.height;
-        width: label.width;
+        x: face.x;
+        y: face.y + face.height;
+        width: face.width;
         height: 1px;
         background: Theme.action;
     }

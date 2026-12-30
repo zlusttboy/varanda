@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots }
 
 export struct Tile { first: color, second: color, corners: string, center: string }
 
@@ -39,6 +39,7 @@ export struct MessageItem {
     nonce: string,
     author-id: int,
     author: string,
+    bot: bool,
     color: color,
     colored: bool,
     time: string,
@@ -72,6 +73,9 @@ export struct DirectItem { id: int, name: string, person: int, unread: bool, cal
 /// `tie`: friends, incoming, outgoing, blocked, member (dá para tirar do grupo) ou vazio.
 export struct PersonItem { id: int, name: string, detail: string, tie: string, online: bool, heading: string }
 
+/// Linha das listas de moderação.
+export struct LedgerItem { title: string, note: string }
+
 /// Permissão em um canal. `value`: 0 igual ao servidor, 1 permitir, 2 negar.
 export struct RuleItem { label: string, value: int }
 
@@ -100,6 +104,7 @@ export global Home {
     in property <bool> may-channels;
     in property <bool> may-roles;
     in property <bool> may-admin;
+    in property <bool> may-bans;
     in property <[ChannelItem]> channels;
     in property <[MemberItem]> members;
 
@@ -107,6 +112,8 @@ export global Home {
     in property <string> channel-name;
     in property <string> channel-kind;
     in property <bool> may-send;
+    /// A pessoa silenciou o canal aberto.
+    in property <bool> quiet;
     in property <string> silence;
     in property <[MessageItem]> messages;
     in property <bool> loaded;
@@ -191,6 +198,26 @@ export global Home {
     in property <string> target-name;
     in property <string> target-detail;
     in property <string> target-tie;
+    in property <bool> target-bot;
+    /// Até quando a pessoa está em silêncio, ou vazio.
+    in property <string> target-muted;
+    in property <bool> may-mute;
+    in property <bool> may-kick;
+    in property <bool> may-ban;
+    in property <[LedgerItem]> ledger;
+    in property <bool> ledger-loaded;
+    in property <bool> ledger-more;
+    in-out property <string> bot-name;
+    /// O que um robô novo pode fazer.
+    in property <[string]> jobs;
+    /// Chave do robô ou endereço do webhook que acabou de ser criado.
+    in property <string> secret;
+    in property <bool> secret-hook;
+    in property <int> channel-alert;
+    in property <int> space-alert;
+    /// Há um ícone ao lado do relógio.
+    in-out property <bool> tray;
+    in property <bool> stays;
     in property <[PersonItem]> persons;
     in-out property <string> friend-name;
     in property <[CheckItem]> picks;
@@ -223,6 +250,9 @@ export global Home {
     in property <string> confirm-title;
     in property <string> confirm-text;
     in property <string> confirm-action;
+    /// A confirmação também pede um motivo.
+    in property <bool> confirm-asks;
+    in-out property <string> confirm-note;
 
     pure callback tile(id: int) -> Tile;
     pure callback initial(name: string) -> string;
@@ -291,9 +321,18 @@ export global Home {
     callback pick-rule-target(index: int);
     callback set-rule(index: int, value: int);
     /// O que apagar ou confirmar: message, channel, category, role, space, leave, transfer,
-    /// unfriend, block, kick ou leave-group.
+    /// unfriend, block, kick (do grupo), leave-group, expel (do servidor), ban ou bot.
     callback ask(what: string, id: int);
     callback confirm();
+    callback more-ledger();
+    /// O botão da linha de uma lista de moderação.
+    callback strike(index: int);
+    callback create-bot(name: string, job: int);
+    /// Posição na lista de tempos, ou -1 para encerrar.
+    callback silence(index: int);
+    /// `channel` diz que é do canal aberto, e não do servidor.
+    callback set-alert(channel: bool, index: int);
+    callback toggle-stay();
 
     callback join-call(channel: int);
     callback leave-call();

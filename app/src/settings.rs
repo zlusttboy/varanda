@@ -1,4 +1,4 @@
-//! Ajustes de voz, em um arquivo de poucas letras na pasta de dados do Windows.
+//! Ajustes deste computador, em um arquivo de poucas letras na pasta de dados do Windows.
 
 use std::collections::HashMap;
 use std::fs;
@@ -15,6 +15,10 @@ pub struct Settings {
     pub talk_key: i32,
     /// Em por cento, só de quem não está no normal.
     pub volumes: HashMap<i64, i32>,
+    /// Fechar a janela fecha o programa, em vez de ele ficar ao lado do relógio.
+    pub closes: bool,
+    /// Já contou que continua aberto ao lado do relógio.
+    pub explained: bool,
 }
 
 fn place() -> Option<PathBuf> {
@@ -31,13 +35,19 @@ impl Settings {
             gadgets: Gadgets { microphone: name("microfone"), speaker: name("saida"), camera: name("camera") },
             talk_key: saved["tecla"].as_i64().filter(|key| (1..255).contains(key)).unwrap_or(0) as i32,
             volumes: volumes.collect(),
+            closes: saved["fechar"] == true,
+            explained: saved["explicado"] == true,
         }
     }
 
     pub fn text(&self) -> String {
         let volumes: HashMap<String, i32> = self.volumes.iter().map(|(person, volume)| (person.to_string(), *volume)).collect();
         let Gadgets { microphone, speaker, camera } = &self.gadgets;
-        json!({ "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes }).to_string()
+        let saved = json!({
+            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes,
+            "fechar": self.closes, "explicado": self.explained,
+        });
+        saved.to_string()
     }
 
     pub fn load() -> Settings {

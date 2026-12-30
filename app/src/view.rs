@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::files::size_label;
-use crate::{ChannelItem, DirectItem, FileItem, MemberItem, MessageItem, OptionItem, PersonItem, ReactionItem, ResultItem, Tile};
+use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, ReactionItem, ResultItem, Tile};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -15,6 +15,9 @@ pub const MANAGE_MESSAGES: i64 = 4;
 pub const MANAGE_CHANNELS: i64 = 8;
 pub const MANAGE_ROLES: i64 = 16;
 pub const INVITE: i64 = 32;
+pub const KICK: i64 = 64;
+pub const BAN: i64 = 128;
+pub const MUTE: i64 = 256;
 pub const CONNECT: i64 = 512;
 pub const SPEAK: i64 = 1024;
 pub const ADMIN: i64 = 2048;
@@ -28,9 +31,9 @@ pub const PERMS: [(i64, &str); 12] = [
     (MANAGE_MESSAGES, "Apagar mensagens dos outros e escrever em avisos"),
     (MANAGE_CHANNELS, "Criar e mudar canais"),
     (MANAGE_ROLES, "Criar e mudar cargos"),
-    (64, "Expulsar pessoas"),
-    (128, "Banir pessoas"),
-    (256, "Silenciar pessoas"),
+    (KICK, "Expulsar pessoas"),
+    (BAN, "Banir pessoas"),
+    (MUTE, "Silenciar pessoas"),
     (ADMIN, "Administrar tudo"),
 ];
 
@@ -273,6 +276,11 @@ pub fn group(direct: &Value, me: i64, online: &HashSet<i64>) -> Vec<PersonItem> 
     items
 }
 
+/// Usuário que a pessoa digita para entrar; robô não tem um.
+pub fn handle(person: &Value) -> &str {
+    if int(person, "bot") == 1 { "Robô" } else { text(person, "username") }
+}
+
 pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
     let owner = int(&detail["space"], "owner_id");
     let title_of_owner = if detail["direct"] == true { "Dono do grupo" } else { "Dono do servidor" };
@@ -284,7 +292,7 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
             items.push(MemberItem {
                 id: id(member) as i32,
                 name: text(member, "display_name").into(),
-                detail: if id(member) == owner { title_of_owner } else { text(member, "username") }.into(),
+                detail: if id(member) == owner { title_of_owner } else { handle(member) }.into(),
                 color: shade.unwrap_or_default(),
                 colored: shade.is_some(),
                 online: here,
@@ -388,6 +396,7 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             nonce: text(row, "nonce").into(),
             author_id: author as i32,
             author: text(row, "author_name").into(),
+            bot: int(row, "author_bot") == 1,
             color: shade.unwrap_or_default(),
             colored: shade.is_some(),
             time: when(at).format("%H:%M").to_string().into(),
@@ -430,6 +439,32 @@ pub fn result(row: &Value, detail: &Value) -> ResultItem {
         body: text(row, "body").chars().take(300).collect::<String>().into(),
         files: files.join(", ").into(),
     }
+}
+
+/// Linha das listas de moderação: o que é e, embaixo, os detalhes.
+pub fn ledger(panel: Panel, row: &Value, detail: &Value) -> LedgerItem {
+    let moment = |field: &str| when(int(row, field)).format("%d/%m/%Y às %H:%M");
+    let (title, note) = match panel {
+        Panel::Bans => {
+            let (username, reason) = (text(row, "username"), text(row, "reason"));
+            (text(row, "display_name").into(), if reason.is_empty() { username.into() } else { format!("{username}. Motivo: {reason}") })
+        }
+        Panel::Invites => {
+            let uses = match (int(row, "uses"), int(row, "max_uses")) {
+                (1, 0) => "usado 1 vez".into(),
+                (uses, 0) => format!("usado {uses} vezes"),
+                (uses, most) => format!("usado {uses} de {most} vezes"),
+            };
+            let until = if row["expires_at"].is_null() { "sem prazo".into() } else { format!("vale até {}", moment("expires_at")) };
+            (text(row, "code").to_owned(), format!("De {}, {uses}, {until}", text(row, "author_name")))
+        }
+        Panel::Audit => (format!("{} {}", text(row, "actor_name"), text(row, "action")), moment("created_at").to_string()),
+        _ => {
+            let channel = find(list(detail, "channels"), int(row, "channel_id")).map(|channel| text(channel, "name"));
+            (text(row, "display_name").into(), channel.map_or("Robô".into(), |channel| format!("Webhook em {channel}")))
+        }
+    };
+    LedgerItem { title: title.into(), note: note.into() }
 }
 
 pub fn typing_line(names: &[String]) -> String {
