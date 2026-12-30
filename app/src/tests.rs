@@ -1105,17 +1105,8 @@ fn voice_settings_survive_a_restart_and_a_broken_file() {
 fn the_icon_by_the_clock_hears_clicks_and_a_second_copy_wakes_the_first() {
     let (taps, mut heard) = unbounded_channel();
     let icon = tray::start(taps).unwrap();
+    // O Windows do GitHub não mostra avisos, nem os dele: aqui só se confere que nada quebra. A aparência se vê em um PC comum.
     icon.alert("Ana em geral, Quintal", "Cheguei! Trouxe a lista: pão, queijo e café.");
-    sleep(Duration::from_secs(3));
-    // Uma foto do Windows com a central de notificações aberta, para conferir o aviso a olho.
-    let shot = "Start-Process ms-actioncenter:; Start-Sleep 4; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
-        $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($args[0])";
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");
-    create_dir_all(folder).unwrap();
-    let place = std::fs::canonicalize(folder).unwrap().join(if icon.shown { "windows-aviso.png" } else { "windows-sem-icone.png" });
-    let place = place.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
-    let _ = Command::new("powershell").args(["-NoProfile", "-Command", &format!("& {{ {shot} }} '{place}'")]).status();
-
     icon.pretend(false);
     icon.pretend(true);
     assert!(tray::wake_open_one());
