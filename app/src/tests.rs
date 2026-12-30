@@ -24,6 +24,7 @@ use livekit::{Room, RoomEvent, RoomOptions};
 use reqwest::Method;
 use serde_json::{Value, json};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::winit_030::winit::keyboard::KeyCode;
 use slint::platform::{EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent, set_platform};
 use slint::{ComponentHandle, EventLoopError, Global, LogicalPosition, Model, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
 use tokio::runtime::Runtime;
@@ -36,7 +37,7 @@ use crate::home::Mesinha;
 use crate::mesh::{self, Mesh, Step};
 use crate::settings::{PLACES, Place, Places, Settings};
 use crate::programs::{Allowed, plan, programs};
-use crate::sound::{self, BLOCK, Mixer};
+use crate::sound::{self, BLOCK, Gate, Mixer, Tuning};
 use crate::tray::{self, Tap};
 use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, update, view};
 
@@ -859,6 +860,48 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_channel(geral);
     screen.until("voltar ao geral", |home| home.get_channel() == geral && home.get_loaded());
 
+    // O próprio perfil e o dela.
+    screen.home().invoke_open_panel(Panel::Me, 0);
+    screen.home().invoke_pick_mode(2);
+    screen.until("não ser perturbada", |home| home.get_my_mode() == 2 && !home.get_busy());
+    screen.photo("perfil", 1100, 720);
+    screen.home().invoke_pick_mode(0);
+    screen.until("voltar a ficar disponível", |home| home.get_my_mode() == 0 && !home.get_busy());
+    screen.home().invoke_save_me("dona".into(), "Fazendo café".into(), "Moro na casa amarela.".into());
+    screen.until("salvar o perfil", |home| home.get_panel() == Panel::None && home.get_my_status() == "Fazendo café");
+    ana.ask(Method::PATCH, "/api/me", json!({ "status": "Jogando truco", "bio": "Levo o gelo e o baralho para qualquer festa." }));
+    screen.until("ver a frase dela", |home| home.get_members().iter().any(|member| member.detail == "Jogando truco"));
+    screen.home().invoke_open_panel(Panel::Person, 2);
+    screen.photo("pessoa-perfil", 1100, 720);
+    screen.home().invoke_close_panel();
+
+    // Atalhos: achar pelo nome e andar entre os canais.
+    assert!(mesinha.shortcut(KeyCode::KeyK, (true, false, false)));
+    screen.turn();
+    screen.write("cart");
+    assert_eq!(screen.home().get_finds().row_data(0).unwrap().label, "cartas");
+    screen.photo("ir-para", 1100, 720);
+    screen.press(Key::Return);
+    screen.until("ir para o canal achado", |home| home.get_channel() == cartas && home.get_panel() == Panel::None);
+    assert!(mesinha.shortcut(KeyCode::ArrowUp, (false, false, true)));
+    screen.until("subir um canal", |home| home.get_channel() == geral && home.get_loaded());
+    assert!(!mesinha.shortcut(KeyCode::KeyA, (true, false, false)));
+
+    // Ajustes de som e de letra.
+    screen.home().invoke_open_panel(Panel::Voice, 0);
+    screen.home().invoke_tune("gate".into(), 40);
+    screen.home().invoke_tune("microphone".into(), 130);
+    screen.photo("ajustes-voz", 1100, 1300);
+    screen.photo("ajustes-voz-baixa", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Cues, 0);
+    screen.home().invoke_toggle_cue(4);
+    assert!(!screen.home().get_cues().row_data(4).unwrap().on);
+    screen.photo("sons-de-aviso", 1100, 720);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_pick_letter(3);
+    screen.photo("letra-maior", 1100, 720);
+    screen.home().invoke_pick_letter(1);
+
     // Amigos: pedir pelo usuário, com erro perto do campo, e aceitar quem pediu.
     screen.home().invoke_open_direct(0);
     screen.until("abrir as conversas", |home| home.get_direct() && home.get_loaded() && !home.get_space_ready());
@@ -1365,10 +1408,29 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
+}
+
+#[test]
+fn the_gate_silences_what_is_low_only_after_the_end_of_the_word() {
+    let tuning = Tuning { microphone: 50, gate: 50, ..Tuning::default() };
+    let mut gate = Gate::default();
+    let (loud, low) = ([8000i16; BLOCK], [200i16; BLOCK]);
+    let mut pass = |from: [i16; BLOCK]| {
+        let mut block = from;
+        (gate.pass(&mut block, &tuning), block[0])
+    };
+    assert_eq!(pass(low).1, 0);
+    assert_eq!(pass(loud), (100, 4000));
+    assert_eq!(pass(low).1, 100);
+    assert_eq!((0..40).map(|_| pass(low).1).last(), Some(0));
+    // Sem corte, tudo passa.
+    let mut block = low;
+    Gate::default().pass(&mut block, &Tuning::default());
+    assert_eq!(block, low);
 }
 
 #[test]

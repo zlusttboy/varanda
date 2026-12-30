@@ -39,11 +39,11 @@ pub(super) struct Calling {
     watching: bool,
     orders: Option<UnboundedSender<Order>>,
     sight: Arc<Sight>,
-    turn: u64,
+    pub turn: u64,
 }
 
 impl Calling {
-    fn order(&self, order: Order) {
+    pub fn order(&self, order: Order) {
         if let Some(orders) = &self.orders {
             // Falha só se a chamada acabou agora mesmo, e o aviso já está a caminho.
             let _ = orders.send(order);
@@ -159,6 +159,7 @@ impl Mesinha {
     }
 
     fn connect_call(&self, channel: i64, turn: u64) {
+        self.await_mute(turn, false);
         let this = self.clone();
         self.spawn(async move {
             let pass = this.call(Method::POST, format!("/api/channels/{channel}/call"), Value::Null).await;
@@ -187,6 +188,7 @@ impl Mesinha {
                     talk_key: settings.talk_key,
                     volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
                     gadgets: settings.gadgets,
+                    tuning: settings.tuning,
                     allowed,
                 };
                 let (sender, news) = unbounded_channel();
@@ -269,7 +271,7 @@ impl Mesinha {
             }
         });
         if call.status != 0 {
-            sound::play("sair", self.settings.borrow().gadgets.speaker.clone());
+            self.cue("sair");
         }
         if !reason.is_empty() {
             self.tell(reason);
@@ -288,6 +290,10 @@ impl Mesinha {
             call.order(Order::Muted(call.muted));
         });
         self.report();
+        let muted = self.state.borrow().call.as_ref().map(|call| call.muted);
+        if let Some(muted) = muted {
+            self.cue(if muted { "mudo" } else { "aberto" });
+        }
     }
 
     pub(super) fn toggle_deaf(&self) {
@@ -440,7 +446,7 @@ impl Mesinha {
             self.state.borrow_mut().ringing = 0;
             return self.paint();
         }
-        sound::play("chamar", self.settings.borrow().gadgets.speaker.clone());
+        self.cue("chamar");
         let this = self.clone();
         Timer::single_shot(RING, move || this.ring(channel, left - 1));
     }
@@ -550,9 +556,10 @@ impl Mesinha {
     }
 
     /// Espera a próxima tecla. Se já estava escolhendo, desiste.
-    pub(super) fn choose_key(&self) {
+    pub(super) fn choose_key(&self, mute: bool) {
         let mut choosing = false;
         self.home(|home| {
+            home.set_choosing_mute(mute);
             choosing = !home.get_choosing_key();
             home.set_choosing_key(choosing);
         });
@@ -572,14 +579,20 @@ impl Mesinha {
                 (true, None) => return this.await_key(true),
                 (true, Some(_)) if !ready => return this.await_key(false),
                 (true, Some(ESCAPE)) => {}
-                (true, Some(key)) => this.set_talk_key(key),
+                (true, Some(key)) => this.set_key(key),
             }
             this.home(|home| home.set_choosing_key(false));
         });
     }
 
-    pub(super) fn clear_key(&self) {
-        self.set_talk_key(0);
+    fn set_key(&self, key: i32) {
+        let mut mute = false;
+        self.home(|home| mute = home.get_choosing_mute());
+        if mute { self.set_mute_key(key) } else { self.set_talk_key(key) }
+    }
+
+    pub(super) fn clear_key(&self, mute: bool) {
+        if mute { self.set_mute_key(0) } else { self.set_talk_key(0) }
     }
 
     pub(super) fn set_volume(&self, volume: i32) {

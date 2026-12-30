@@ -7,6 +7,7 @@ mod looks;
 mod menus;
 mod moderation;
 mod overlay;
+mod tune;
 pub mod update;
 mod words;
 
@@ -22,6 +23,7 @@ use chrono::Local;
 use reqwest::Method;
 use serde_json::{Value, json};
 use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::winit::keyboard::PhysicalKey;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel, Weak};
 use tokio::runtime::Handle;
@@ -36,7 +38,7 @@ use crate::settings::Settings;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
@@ -44,6 +46,7 @@ use faces::Faces;
 use looks::Trail;
 use menus::Menu;
 use overlay::Over;
+use tune::{Goal, Tester};
 use words::Offer;
 
 const TYPING: Duration = Duration::from_secs(6);
@@ -181,6 +184,8 @@ struct State {
     editing_side: bool,
     /// Sugestões de quem chamar com `@`.
     offer: Offer,
+    /// Para onde leva cada linha de "achar".
+    goals: Vec<Goal>,
     /// Mensagens com o spoiler à vista.
     revealed: HashSet<i64>,
     /// Canal, categoria, pessoa ou grupo do painel aberto.
@@ -450,6 +455,8 @@ struct Lists {
     hints: Rc<VecModel<HintItem>>,
     menu: Rc<VecModel<DeedItem>>,
     emojis: Rc<VecModel<EmojiItem>>,
+    cues: Rc<VecModel<CheckItem>>,
+    finds: Rc<VecModel<FindItem>>,
 }
 
 type Bell = Box<dyn Fn(&str, &str)>;
@@ -475,6 +482,10 @@ pub struct Mesinha {
     faces: Rc<RefCell<Faces>>,
     /// O que cada linha do menu aberto faz.
     menu: Rc<RefCell<Menu>>,
+    /// O teste do microfone, enquanto está aberto.
+    tester: Rc<RefCell<Option<Tester>>>,
+    /// Ctrl, Shift e Alt apertados.
+    held: Rc<Cell<(bool, bool, bool)>>,
     /// Versão nova que o servidor oferece, e o número desta.
     news: Rc<RefCell<Option<News>>>,
     pub build: Rc<Cell<i64>>,
@@ -529,6 +540,8 @@ impl Mesinha {
             over: Rc::default(),
             faces: Rc::default(),
             menu: Rc::default(),
+            tester: Rc::default(),
+            held: Rc::default(),
             news: Rc::default(),
             build: Rc::new(Cell::new(BUILD)),
         };
@@ -558,6 +571,8 @@ impl Mesinha {
         home.set_ledger(self.lists.ledger.clone().into());
         home.set_programs(self.lists.programs.clone().into());
         home.set_hints(self.lists.hints.clone().into());
+        home.set_cues(self.lists.cues.clone().into());
+        home.set_finds(self.lists.finds.clone().into());
         home.set_own_emojis(self.lists.emojis.clone().into());
         home.set_menu_items(self.lists.menu.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
@@ -767,8 +782,17 @@ impl Mesinha {
             }
         });
         on!(home.on_pick_gadget, |this, kind, index| this.pick_gadget(kind as usize, index as usize));
-        on!(home.on_choose_key, |this| this.choose_key());
-        on!(home.on_clear_key, |this| this.clear_key());
+        on!(home.on_choose_key, |this, mute| this.choose_key(mute));
+        on!(home.on_clear_key, |this, mute| this.clear_key(mute));
+        on!(home.on_tune, |this, what, value| this.tune(&what, value));
+        on!(home.on_toggle_cue, |this, index| this.toggle_cue(index as usize));
+        on!(home.on_toggle_test, |this| this.toggle_test());
+        on!(home.on_pick_letter, |this, index| this.pick_letter(index));
+        on!(home.on_toggle_autostart, |this| this.toggle_autostart());
+        on!(home.on_find, |this, words| this.find(&words));
+        on!(home.on_pick_find, |this, index| this.pick_find(index as usize));
+        on!(home.on_save_me, |this, name, status, bio| this.save_me(&name, &status, &bio));
+        on!(home.on_pick_mode, |this, index| this.pick_mode(index as usize));
         on!(home.on_change_volume, |this, volume| this.set_volume(volume));
         on!(home.on_copied, |this, text| {
             if let Some(app) = this.window.upgrade() {
@@ -785,6 +809,17 @@ impl Mesinha {
                 WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
                 WindowEvent::DroppedFile(path) => this.dropped(path),
                 WindowEvent::Focused(on) => this.set_awake(*on),
+                WindowEvent::ModifiersChanged(keys) => {
+                    let keys = keys.state();
+                    this.held.set((keys.control_key(), keys.shift_key(), keys.alt_key()));
+                }
+                WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                    if let PhysicalKey::Code(key) = event.physical_key
+                        && this.shortcut(key, this.held.get())
+                    {
+                        return EventResult::PreventDefault;
+                    }
+                }
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => this.resized(),
                 _ => {}
             }
@@ -856,11 +891,10 @@ impl Mesinha {
                     *this.state.borrow_mut() = State { me: id(&reply["user"]), mine: reply["user"].clone(), ..State::default() };
                     this.paint();
                     app.global::<Home>().set_me(id(&reply["user"]) as i32);
-                    app.global::<Home>().set_my_name(text(&reply["user"], "display_name").into());
                     app.global::<Home>().set_connected(true);
                     // Se a sessão acabar, a pessoa volta para "Entrar", mesmo que tenha acabado de criar a conta.
                     app.set_creating(false);
-                    app.set_person(text(&reply["user"], "display_name").into());
+                    this.show_me();
                     this.start_live();
                 }
                 Err(message) => app.set_error(message.into()),
@@ -933,6 +967,10 @@ impl Mesinha {
             }
             "presence" => {
                 let person = int(&event, "userId");
+                // Invisível, a própria pessoa continua se vendo.
+                if person == state.me {
+                    return;
+                }
                 if event["online"] == true { state.online.insert(person) } else { state.online.remove(&person) };
             }
             "space.changed" => {
@@ -944,7 +982,15 @@ impl Mesinha {
                 }
                 return;
             }
-            "person.changed" => state.wear(int(&event, "userId"), &event["avatar"]),
+            "person.changed" => {
+                let person = int(&event, "userId");
+                state.wear(person, &event);
+                if person == state.me {
+                    drop(state);
+                    self.show_me();
+                    return self.paint();
+                }
+            }
             "voice" => {
                 drop(state);
                 return self.heard_voice(&event);
@@ -2348,6 +2394,10 @@ impl Mesinha {
                 let person = state.person(state.target).unwrap_or(&Value::Null);
                 home.set_target_name(text(person, "display_name").into());
                 home.set_target_detail(view::handle(person).into());
+                home.set_target_status(text(person, "status_text").into());
+                home.set_target_bio(text(person, "bio").into());
+                home.set_target_presence(view::presence(person, state.online.contains(&state.target)));
+                home.set_target_roles(view::roles(&state.detail, state.target).into());
                 home.set_target_tie(state.tie(state.target).into());
                 self.paint_moderation(home, panel, &state);
             }

@@ -233,6 +233,23 @@ pub fn group(direct: &Value, me: i64, online: &HashSet<i64>) -> Vec<PersonItem> 
     items
 }
 
+/// Bolinha da foto: 1 está aqui, 2 fora, 3 ausente e 4 não quer ser interrompida.
+pub fn presence(person: &Value, online: bool) -> i32 {
+    match text(person, "mode") {
+        _ if !online => 2,
+        "away" => 3,
+        "dnd" => 4,
+        _ => 1,
+    }
+}
+
+/// Cargos da pessoa, do maior para o menor.
+pub fn roles(detail: &Value, person: i64) -> String {
+    let held = list(detail, "memberRoles");
+    let has = |role: &&Value| held.iter().any(|row| int(row, "role_id") == id(role) && int(row, "user_id") == person);
+    list(detail, "roles").iter().filter(has).map(|role| text(role, "name")).collect::<Vec<_>>().join(", ")
+}
+
 /// Usuário que a pessoa digita para entrar; robô não tem um.
 pub fn handle(person: &Value) -> &str {
     if int(person, "bot") == 1 { "Robô" } else { text(person, "username") }
@@ -249,7 +266,14 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
             items.push(MemberItem {
                 id: id(member) as i32,
                 name: text(member, "display_name").into(),
-                detail: if id(member) == owner { title_of_owner } else { handle(member) }.into(),
+                detail: match text(member, "status_text") {
+                    "" if id(member) == owner => title_of_owner,
+                    "" => handle(member),
+                    status => status,
+                }
+                .into(),
+                presence: presence(member, here),
+                bio: text(member, "bio").into(),
                 color: shade.unwrap_or_default(),
                 colored: shade.is_some(),
                 online: here,

@@ -311,7 +311,7 @@ component Piece inherits Rectangle {
     words := StyledText {
         text: root.piece.text;
         default-color: root.ink;
-        default-font-size: 16px;
+        default-font-size: Home.letters;
         link-color: Theme.accent;
         link-clicked(link) => {
             if (!Home.covered) {
@@ -480,7 +480,7 @@ component Message inherits Rectangle {
                         accessible-label: root.message.body;
                         text: root.message.rich;
                         default-color: root.message.state == 0 ? Theme.text : Theme.soft;
-                        default-font-size: 16px;
+                        default-font-size: Home.letters;
                         link-color: Theme.accent;
                         link-clicked(link) => {
                             if (!Home.covered) {
@@ -489,7 +489,21 @@ component Message inherits Rectangle {
                         }
                     }
 
-                    if root.message.options.length == 0 && root.message.pieces.length > 0: FlexboxLayout {
+                    // Só emojis: grandes, em uma linha.
+                    if root.message.big && root.message.pieces.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: 4px;
+                        accessible-role: text;
+                        accessible-label: root.message.body;
+
+                        for piece in root.message.pieces: Sticker {
+                            width: 44px;
+                            height: 44px;
+                            emoji: piece.own;
+                        }
+                    }
+
+                    if !root.message.big && root.message.options.length == 0 && root.message.pieces.length > 0: FlexboxLayout {
                         spacing: 4px;
                         accessible-role: text;
                         accessible-label: root.message.body;
@@ -498,7 +512,7 @@ component Message inherits Rectangle {
                             piece: piece;
                             ink: root.message.state == 0 ? Theme.text : Theme.soft;
                             room: root.room;
-                            size: root.message.big ? 44px : 22px;
+                            size: 22px;
                         }
                     }
 

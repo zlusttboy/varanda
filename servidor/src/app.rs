@@ -174,12 +174,41 @@ async fn me(Anyone(user): Anyone) -> Json<Value> {
     Json(json!({ "user": user }))
 }
 
-/// Quem conhece a pessoa troca a foto na tela sem buscar mais nada.
+/// Conta a quem conhece a pessoa que o perfil dela mudou. Só ela sabe que está invisível.
+async fn profile_changed(app: &App, connection: &Connection, user: &Row) -> Result<()> {
+    let id = int(user, "id");
+    let event = |mode: &str| {
+        json!({
+            "type": "person.changed", "userId": id, "avatar": user["avatar"], "display_name": user["display_name"],
+            "bio": user["bio"], "status_text": user["status_text"], "mode": mode,
+        })
+    };
+    let mode = user["mode"].as_str().unwrap_or("online");
+    app.hub.publish(&[id], event(mode));
+    let mut others = images::acquaintances(connection, id).await?;
+    others.retain(|other| *other != id);
+    app.hub.publish(&others, event(if mode == "invisible" { "online" } else { mode }));
+    Ok(())
+}
+
+async fn change_me(State(app): Shared, user: User, Body(body): Body) -> Result<Json<Value>> {
+    let changed = {
+        let connection = app.db.lease().await?;
+        let changed = auth::change_me(&connection, user.id(), &body).await?;
+        profile_changed(&app, &connection, &changed).await?;
+        changed
+    };
+    let hidden = changed["mode"] == "invisible";
+    if app.hub.hide(user.id(), hidden) == (true, true) {
+        realtime::announce(&app, user.id(), !hidden).await;
+    }
+    Ok(Json(json!({ "user": changed })))
+}
+
 async fn avatar(app: &App, user: i64, data: Option<Vec<u8>>) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     let avatar = images::set_avatar(&connection, user, data).await?;
-    let event = json!({ "type": "person.changed", "userId": user, "avatar": avatar });
-    app.hub.publish(&images::acquaintances(&connection, user).await?, event);
+    profile_changed(app, &connection, &auth::user_by_id(&connection, user).await?).await?;
     Ok(Json(json!({ "avatar": avatar })))
 }
 
@@ -719,7 +748,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/register", post(register))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
-        .route("/api/me", get(me))
+        .route("/api/me", get(me).patch(change_me))
         .route("/api/me/avatar", put(set_avatar).delete(drop_avatar))
         .route("/api/images/{id}", get(send_image))
         .route("/api/me/password", post(change_password))

@@ -9,7 +9,7 @@ use tokio::time::{Instant, interval_at, timeout};
 
 use crate::app::App;
 use crate::auth::{now, session_user};
-use crate::db::{all, args, int, string};
+use crate::db::{all, args, int, one, string};
 use crate::errors::Result;
 use crate::permissions::{Access, VIEW};
 use crate::voice::{self, Passes};
@@ -71,6 +71,8 @@ impl Client {
 struct Board {
     count: u64,
     clients: HashMap<u64, Client>,
+    /// Conectados que escolheram parecer fora.
+    hidden: HashSet<i64>,
     /// Pessoa e chamada de cada conexão. Fica até a conexão terminar de fechar, mesmo que ela já não receba nada.
     calls: HashMap<u64, (i64, InCall)>,
     passes: Passes,
@@ -103,8 +105,21 @@ impl Hub {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Quem os outros veem como conectado.
     fn online(&self) -> HashSet<i64> {
-        self.board().clients.values().map(|client| client.user).collect()
+        let board = self.board();
+        board.clients.values().map(|client| client.user).filter(|user| !board.hidden.contains(user)).collect()
+    }
+
+    /// Devolve se a pessoa está conectada e se o que os outros veem mudou.
+    pub fn hide(&self, user: i64, hidden: bool) -> (bool, bool) {
+        let mut board = self.board();
+        let changed = if hidden { board.hidden.insert(user) } else { board.hidden.remove(&user) };
+        (board.clients.values().any(|client| client.user == user), changed)
+    }
+
+    fn is_hidden(&self, user: i64) -> bool {
+        self.board().hidden.contains(&user)
     }
 
     /// Anota quem recebeu passe para a chamada do canal.
@@ -261,7 +276,7 @@ async fn contacts(app: &App, user: i64) -> Result<Vec<i64>> {
     Ok(all(&*app.db.lease().await?, sql, args![user]).await?.iter().map(|row| int(row, "id")).collect())
 }
 
-async fn announce(app: &App, user: i64, online: bool) {
+pub async fn announce(app: &App, user: i64, online: bool) {
     // Sem o banco, ninguém é avisado agora; o app acerta a lista ao reconectar.
     if let Ok(people) = contacts(app, user).await {
         app.hub.publish(&people, presence(user, online));
@@ -340,12 +355,17 @@ async fn ended(app: &App, session: &str) -> bool {
 }
 
 pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: String) {
+    if let Ok(connection) = app.db.lease().await
+        && let Ok(row) = one(&connection, "SELECT mode FROM users WHERE id = ?", args![user]).await
+    {
+        app.hub.hide(user, row.is_some_and(|row| string(&row, "mode") == "invisible"));
+    }
     let (id, first, mut events) = app.hub.join(user, session.clone());
-    if first {
+    if first && !app.hub.is_hidden(user) {
         announce(&app, user, true).await;
     }
     let online = app.hub.online();
-    let near: Vec<i64> = contacts(&app, user).await.unwrap_or_default().into_iter().filter(|id| online.contains(id)).collect();
+    let near: Vec<i64> = contacts(&app, user).await.unwrap_or_default().into_iter().filter(|id| *id == user || online.contains(id)).collect();
     let mut open = send(&mut socket, Message::Text(json!({ "type": "ready", "online": near, "voice": calls_for(&app, user).await }).to_string().into())).await;
 
     let mut beat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
@@ -382,7 +402,7 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
         send(&mut socket, Message::Close(Some(reason))).await;
     }
     set_call(&app, id, user, None, !over).await;
-    if app.hub.leave(id, user) {
+    if app.hub.leave(id, user) && !app.hub.is_hidden(user) {
         announce(&app, user, false).await;
     }
     // Quem só perdeu a internet por um instante continua na chamada; quem saiu da conta, não.

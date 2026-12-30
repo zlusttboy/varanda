@@ -36,7 +36,7 @@ use crate::keys;
 use crate::mesh::{self, Mesh, Step};
 use crate::programs::{self, Allowed};
 use crate::screen::{self, Source};
-use crate::sound::{self, BLOCK, Echo, Mixer, RATE, locked};
+use crate::sound::{self, BLOCK, Echo, Gate, Mixer, RATE, SOUNDS, Tuning, locked};
 
 /// Uma tela maior que isto é reduzida antes de sair.
 pub const LARGEST: (u32, u32) = (1920, 1080);
@@ -72,6 +72,8 @@ pub enum Order {
     Volume(i64, f32),
     /// Tecla de falar; 0 deixa o microfone sempre aberto.
     TalkKey(i32),
+    /// Volumes, corte de eco e sons de aviso.
+    Tune(Tuning),
     /// Microfone, alto-falante ou câmera mudou.
     Gadgets(Gadgets),
     /// Se os vídeos estão na tela agora. Fora dela, nem são baixados.
@@ -127,6 +129,7 @@ pub struct Setup {
     pub talk_key: i32,
     pub volumes: HashMap<i64, f32>,
     pub gadgets: Gadgets,
+    pub tuning: Tuning,
     pub allowed: Allowed,
 }
 
@@ -250,6 +253,7 @@ struct Call {
     inside: UnboundedSender<Inside>,
     mixer: Arc<Mutex<Mixer>>,
     echo: Echo,
+    tuning: Arc<Mutex<Tuning>>,
     speaker: Option<Stream>,
     microphone: Option<Stream>,
     /// Se a voz sai agora: sempre, ou só com a tecla apertada.
@@ -298,10 +302,12 @@ impl Call {
             Ok(microphone) => {
                 self.microphone = Some(microphone);
                 publication.iter().for_each(LocalTrackPublication::unmute);
-                let (source, loud, me) = (source.clone(), self.loud.clone(), self.me);
+                let (source, loud, me, tuning) = (source.clone(), self.loud.clone(), self.me, self.tuning.clone());
                 // Termina quando o microfone é solto.
                 tokio::spawn(async move {
-                    while let Some(block) = heard.recv().await {
+                    let mut gate = Gate::default();
+                    while let Some(mut block) = heard.recv().await {
+                        gate.pass(&mut block, &locked(&tuning));
                         hear_level(&loud, me, &block);
                         let frame = AudioFrame { data: block.into(), sample_rate: RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
                         let _ = source.capture_frame(&frame).await;
@@ -670,7 +676,14 @@ impl Call {
     }
 
     fn effect(&self, name: &str) {
-        locked(&self.mixer).effect(sound::tones(name, 0.2));
+        let volume = {
+            let tuning = locked(&self.tuning);
+            if tuning.silent.iter().any(|silent| silent == name) {
+                return;
+            }
+            if SOUNDS.iter().any(|(sound, _)| *sound == name) { tuning.board as f32 / 100.0 } else { 1.0 }
+        };
+        locked(&self.mixer).effect(sound::tones(name, 0.2 * volume));
     }
 
     async fn obey(&mut self, order: Order) {
@@ -689,6 +702,13 @@ impl Call {
                     *locked(&playing.allowed) = allowed.clone();
                 }
                 self.allowed = allowed;
+            }
+            Order::Tune(tuning) => {
+                locked(&self.mixer).master = Some(tuning.speaker as f32 / 100.0);
+                let old = std::mem::replace(&mut *locked(&self.tuning), tuning.clone());
+                if (old.echo, old.noise) != (tuning.echo, tuning.noise) {
+                    *locked(&self.echo) = sound::processor(&tuning);
+                }
             }
             Order::Volume(person, volume) => locked(&self.mixer).volume(person, volume),
             Order::Gadgets(gadgets) => {
@@ -798,7 +818,7 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     };
     let direct = events.is_none();
     let (inside, mut within) = unbounded_channel();
-    let mut mixer = Mixer::default();
+    let mut mixer = Mixer { master: Some(setup.tuning.speaker as f32 / 100.0), ..Mixer::default() };
     setup.volumes.iter().for_each(|(person, volume)| mixer.volume(*person, *volume));
     let mut talk_key = setup.talk_key;
     let mut call = Call {
@@ -817,7 +837,8 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
         sight,
         inside,
         mixer: Arc::new(Mutex::new(mixer)),
-        echo: sound::echo(),
+        echo: sound::echo(&setup.tuning),
+        tuning: Arc::new(Mutex::new(setup.tuning)),
         speaker: None,
         microphone: None,
         open: Arc::new(AtomicBool::new(talk_key == 0)),

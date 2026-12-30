@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use libsql::Connection;
 use serde_json::{Value as Json, json};
 
-use crate::auth::{VALID_INVITE, new_code, now};
+use crate::auth::{PROFILE, VALID_INVITE, new_code, now};
 use crate::db::{Row, all, args, begin, int, number, one, run, string};
 use crate::errors::{Result, fail, optional_count, text};
 use crate::permissions::{Access, DEFAULT, INVITE, VIEW};
@@ -86,8 +86,8 @@ pub async fn get_space(connection: &Connection, user: i64, id: i64) -> Result<Js
         channel.insert("alert".into(), level("channel", channel_id));
         perms & VIEW != 0
     });
-    let members = "SELECT u.id, u.username, u.display_name, u.avatar, u.bot, m.muted_until FROM members m JOIN users u ON u.id = m.user_id
-       WHERE m.space_id = ? ORDER BY u.display_name COLLATE NOCASE";
+    let members = format!("SELECT u.id, u.username, u.display_name, {PROFILE}, u.bot, m.muted_until FROM members m JOIN users u ON u.id = m.user_id
+       WHERE m.space_id = ? ORDER BY u.display_name COLLATE NOCASE");
     Ok(json!({
         "space": one(connection, "SELECT id, name, owner_id, icon, cover FROM spaces WHERE id = ?", args![id]).await?,
         "perms": access.in_space(user),
@@ -96,7 +96,7 @@ pub async fn get_space(connection: &Connection, user: i64, id: i64) -> Result<Js
         "channels": channels,
         "emojis": all(connection, "SELECT id, name, image FROM emojis WHERE space_id = ? ORDER BY name", args![id]).await?,
         "roles": all(connection, "SELECT * FROM roles WHERE space_id = ? ORDER BY position DESC, id", args![id]).await?,
-        "members": all(connection, members, args![id]).await?,
+        "members": all(connection, &members, args![id]).await?,
         "memberRoles": all(connection, "SELECT role_id, user_id FROM member_roles WHERE space_id = ?", args![id]).await?,
     }))
 }

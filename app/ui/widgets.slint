@@ -417,7 +417,7 @@ export component SpaceTile inherits Rectangle {
     }
 }
 
-/// Foto da pessoa. `presence`: 0 não mostra, 1 está aqui, 2 está fora. `behind` é a cor de trás, que recorta a bolinha.
+/// Foto da pessoa. `presence`: 0 não mostra, 1 está aqui, 2 está fora, 3 ausente, 4 não perturbe. `behind` é a cor de trás, que recorta a bolinha.
 export component Avatar inherits Rectangle {
     in property <int> person;
     in property <string> name;
@@ -464,7 +464,7 @@ export component Avatar inherits Rectangle {
             width: parent.width - 6px;
             height: self.width;
             border-radius: self.width / 2;
-            background: root.presence == 1 ? #23a55a : #80848e;
+            background: root.presence == 1 ? #23a55a : root.presence == 3 ? #f0b232 : root.presence == 4 ? #f23f43 : #80848e;
         }
     }
 }

@@ -74,6 +74,7 @@ impl Mesinha {
         home.on_tint(art::tint);
         home.on_spark(|width, height, strand, beat| art::spark(width, height, strand, beat).into());
         self.show_looks();
+        self.show_tuning();
 
         let this = self.clone();
         home.on_pick_look(move |look| this.change_looks(|settings| settings.look = look));

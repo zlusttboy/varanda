@@ -71,30 +71,41 @@ impl Faces {
     }
 }
 
-/// Troca a foto da pessoa em tudo o que já veio do servidor.
-pub(super) fn wear(value: &mut Value, person: i64, avatar: &Value) {
+/// O que muda no perfil de alguém.
+const PROFILE: [&str; 5] = ["avatar", "display_name", "bio", "status_text", "mode"];
+
+/// Atualiza o perfil da pessoa em tudo o que já veio do servidor. `news` traz só o que mudou.
+pub(super) fn wear(value: &mut Value, person: i64, news: &Value) {
     match value {
-        Value::Array(rows) => rows.iter_mut().for_each(|row| wear(row, person, avatar)),
+        Value::Array(rows) => rows.iter_mut().for_each(|row| wear(row, person, news)),
         Value::Object(row) => {
             let is = |field: &str| row.get(field).and_then(Value::as_i64) == Some(person);
             let (same, wrote) = (row.contains_key("username") && is("id"), is("author_id"));
             if same {
-                row.insert("avatar".into(), avatar.clone());
+                for field in PROFILE {
+                    if let Some(value) = news.get(field) {
+                        row.insert(field.into(), value.clone());
+                    }
+                }
             }
             if wrote {
-                row.insert("author_avatar".into(), avatar.clone());
+                for (field, from) in [("author_avatar", "avatar"), ("author_name", "display_name")] {
+                    if let Some(value) = news.get(from) {
+                        row.insert(field.into(), value.clone());
+                    }
+                }
             }
-            row.values_mut().for_each(|inside| wear(inside, person, avatar));
+            row.values_mut().for_each(|inside| wear(inside, person, news));
         }
         _ => {}
     }
 }
 
 impl State {
-    pub(super) fn wear(&mut self, person: i64, avatar: &Value) {
+    pub(super) fn wear(&mut self, person: i64, news: &Value) {
         let State { mine, detail, people, directs, main, aside, .. } = self;
-        [mine, detail, people].into_iter().for_each(|value| wear(value, person, avatar));
-        directs.iter_mut().chain(&mut main.messages).chain(&mut aside.messages).for_each(|value| wear(value, person, avatar));
+        [mine, detail, people].into_iter().for_each(|value| wear(value, person, news));
+        directs.iter_mut().chain(&mut main.messages).chain(&mut aside.messages).for_each(|value| wear(value, person, news));
     }
 
     fn chosen(&self) -> [HashMap<i64, String>; 4] {
@@ -239,11 +250,9 @@ impl Mesinha {
 
     /// A própria foto muda já com a resposta; o resto vem pelo aviso do servidor.
     fn wore(&self, reply: &Value) {
-        if let Some(avatar) = reply.get("avatar") {
-            let mut state = self.state.borrow_mut();
-            let me = state.me;
-            state.wear(me, avatar);
-        }
+        let mut state = self.state.borrow_mut();
+        let me = state.me;
+        state.wear(me, reply);
     }
 }
 
@@ -254,8 +263,8 @@ mod tests {
     #[test]
     fn a_new_photo_replaces_the_old_one_everywhere() {
         let mut value = json!([{ "id": 2, "username": "ana", "avatar": "a" }, { "id": 2, "author_id": 3, "reactions": [] }, { "members": [{ "id": 3, "username": "leo" }] }]);
-        wear(&mut value, 2, &json!("b"));
-        wear(&mut value, 3, &json!("c"));
+        wear(&mut value, 2, &json!({ "avatar": "b" }));
+        wear(&mut value, 3, &json!({ "avatar": "c", "spaceId": 1 }));
         assert_eq!(value, json!([
             { "id": 2, "username": "ana", "avatar": "b" },
             { "id": 2, "author_id": 3, "author_avatar": "c", "reactions": [] },

@@ -1740,3 +1740,35 @@ async fn pinning_follows_who_moderates_and_is_free_in_a_direct_chat() {
     server.must("PUT", "/api/blocks/1", ana, json!({})).await;
     assert_eq!(server.status("DELETE", &format!("/api/messages/{}/pin", sent["message"]["id"]), owner, json!({})).await, 403);
 }
+
+#[tokio::test]
+async fn an_invisible_person_looks_away_and_do_not_disturb_silences_alerts() {
+    let circle = Circle::start().await;
+    let Home { server, owner, ana } = &circle.home;
+    let address = circle.home.listen().await;
+    let mut hers = Live::open(&address, ana, None).await.unwrap();
+    let own = Live::open(&address, owner, None).await.unwrap();
+    assert!(own.events[0]["online"].as_array().unwrap().contains(&json!(2)));
+    hers.until("presence", |event| event["userId"] == 1 && event["online"] == true).await;
+    for bad in [json!({ "mode": "sumido" }), json!({ "displayName": "" }), json!({ "bio": "a".repeat(301) })] {
+        assert_eq!(server.status("PATCH", "/api/me", owner, bad).await, 400);
+    }
+    let me = server.must("PATCH", "/api/me", owner, json!({ "status": "de férias", "mode": "invisible" })).await;
+    assert_eq!((&me["user"]["mode"], &me["user"]["status_text"]), (&json!("invisible"), &json!("de férias")));
+    hers.until("presence", |event| event["userId"] == 1 && event["online"] == false).await;
+    // Nada conta a ela que a dona está escondida.
+    assert!(!hers.events.iter().any(|event| event.to_string().contains("invisible")));
+    assert!(!circle.home.space(ana).await.to_string().contains("invisible"));
+    let again = Live::open(&address, ana, None).await.unwrap();
+    assert!(!again.events[0]["online"].as_array().unwrap().contains(&json!(1)));
+
+    let me = server.must("PATCH", "/api/me", owner, json!({ "mode": "online", "status": "" })).await;
+    assert_eq!((&me["user"]["status_text"], &me["user"]["display_name"]), (&json!(""), &json!("dona")));
+    hers.until("presence", |event| event["userId"] == 1 && event["online"] == true).await;
+    server.must("PATCH", "/api/me", ana, json!({ "mode": "dnd" })).await;
+    circle.home.say(owner, "@ana oi").await;
+    server.must("PATCH", "/api/me", ana, json!({ "mode": "away" })).await;
+    circle.home.say(owner, "@ana voltou?").await;
+    hers.until("alert", |event| event["body"] == "@ana voltou?").await;
+    assert_eq!(hers.events.iter().filter(|event| event["type"] == "alert").count(), 1);
+}

@@ -3,6 +3,7 @@
 
 mod api;
 mod art;
+mod autostart;
 mod call;
 mod camera;
 mod files;

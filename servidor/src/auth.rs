@@ -15,6 +15,9 @@ use crate::errors::{Result, fail, internal, text};
 
 const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode";
 pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)";
+/// O que os outros veem do perfil. Quem está invisível só parece estar fora.
+pub const PROFILE: &str = "u.avatar, u.bio, u.status_text, iif(u.mode = 'invisible', 'online', u.mode) AS mode";
+const MODES: [&str; 4] = ["online", "away", "dnd", "invisible"];
 const COOKIE: &str = "varanda_sid";
 const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS: i64 = 24 * 60 * 60 * 1000;
@@ -93,10 +96,32 @@ fn new_password_from(value: Option<&Json>) -> Result<String> {
     Ok(password)
 }
 
-async fn user_by_id(connection: &Connection, id: i64) -> Result<Row> {
+pub async fn user_by_id(connection: &Connection, id: i64) -> Result<Row> {
     one(connection, &format!("SELECT {USER} FROM users u WHERE u.id = ?"), args![id])
         .await?
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Pessoa não encontrada."))
+}
+
+/// Muda só o que veio: nome, frase, sobre e situação. Devolve a conta como ficou.
+pub async fn change_me(connection: &Connection, user: i64, body: &Row) -> Result<Row> {
+    let name = match body.get("displayName") {
+        None => None,
+        name => Some(text(name, "nome", 40)?),
+    };
+    let line = |field: &str, label: &str, max: usize| match body.get(field) {
+        None => Ok(None),
+        Some(Json::String(value)) if value.trim().is_empty() => Ok(Some(String::new())),
+        value => text(value, label, max).map(Some),
+    };
+    let (status, bio) = (line("status", "frase", 100)?, line("bio", "sobre você", 300)?);
+    let mode = body.get("mode").map(|mode| mode.as_str().filter(|mode| MODES.contains(mode)).map(str::to_owned));
+    if mode == Some(None) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Escolha uma situação válida."));
+    }
+    let sql = "UPDATE users SET display_name = COALESCE(?, display_name), status_text = COALESCE(?, status_text), bio = COALESCE(?, bio), mode = COALESCE(?, mode)
+       WHERE id = ?";
+    run(connection, sql, args![name, status, bio, mode.flatten(), user]).await?;
+    user_by_id(connection, user).await
 }
 
 async fn may_register(connection: &Connection, invite: &str, first_invite: Option<&str>) -> Result<bool> {

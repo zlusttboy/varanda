@@ -698,41 +698,60 @@ export component Sidebar inherits Rectangle {
 
             HorizontalLayout {
                 height: 58px;
-                padding-left: 12px;
+                padding-left: 8px;
                 padding-right: 8px;
                 spacing: 2px;
 
                 VerticalLayout {
                     alignment: center;
-
-                    Avatar {
-                        width: 32px;
-                        height: 32px;
-                        person: Home.me;
-                        name: root.person;
-                        presence: Home.connected ? 1 : 2;
-                        behind: Theme.card;
-                    }
-                }
-
-                VerticalLayout {
-                    alignment: center;
                     horizontal-stretch: 1;
-                    padding-left: 8px;
 
-                    Text {
-                        text: root.person;
-                        color: Theme.text;
-                        font-size: 14px;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
+                    RowButton {
+                        height: 44px;
+                        label: "Seu perfil";
+                        menu: "person";
+                        menu-id: Home.me;
+                        clicked => { Home.open-panel(Panel.me, 0); }
 
-                    Text {
-                        text: Home.connected ? "Online" : "Sem conexão";
-                        color: Theme.soft;
-                        font-size: 12px;
-                        overflow: elide;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Avatar {
+                                    width: 32px;
+                                    height: 32px;
+                                    person: Home.me;
+                                    name: root.person;
+                                    presence: !Home.connected || Home.my-mode == 3 ? 2 : Home.my-mode == 0 ? 1 : Home.my-mode + 2;
+                                    behind: Theme.card;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+
+                                Text {
+                                    text: root.person;
+                                    color: Theme.text;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+
+                                Text {
+                                    text: !Home.connected ? "Sem conexão" : Home.my-status != "" ? Home.my-status : ["Disponível", "Ausente", "Não perturbe", "Invisível"][Home.my-mode];
+                                    color: Theme.soft;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -807,7 +826,7 @@ component MemberRow inherits VerticalLayout {
                     height: 32px;
                     person: root.member.id;
                     name: root.member.name;
-                    presence: root.member.online ? 1 : 2;
+                    presence: root.member.presence;
                     behind: Theme.wall;
                 }
             }
@@ -900,7 +919,7 @@ export component Profile inherits Rectangle {
                 height: 84px;
                 person: Home.peer.id;
                 name: Home.peer.name;
-                presence: Home.peer.online ? 1 : 2;
+                presence: Home.peer.presence;
                 behind: Home.tint(Home.peer.id);
                 dot: 26px;
             }
@@ -934,6 +953,13 @@ export component Profile inherits Rectangle {
                 text: Home.peer.online ? "Por aqui agora" : "Fora agora";
                 color: #ffffffcc;
                 font-size: 14px;
+            }
+
+            if Home.peer.bio != "": Text {
+                text: Home.peer.bio;
+                color: #ffffff;
+                font-size: 14px;
+                wrap: word-wrap;
             }
 
             Rectangle {

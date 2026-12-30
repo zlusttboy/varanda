@@ -40,10 +40,10 @@ pub async fn set_alert(connection: &Connection, user: i64, body: &Row) -> Result
 pub async fn alert(connection: &Connection, seen: &Seen) -> Result<Vec<(Vec<i64>, Json)>> {
     let (message, channel) = (&seen.message, seen.channel());
     let sql = "SELECT s.name AS space, c.name AS channel,
-         (SELECT json_group_object(m.user_id, COALESCE(near.level, far.level)) FROM members m
+         (SELECT json_group_object(m.user_id, iif(u.mode = 'dnd', 'none', COALESCE(near.level, far.level))) FROM members m JOIN users u ON u.id = m.user_id
             LEFT JOIN alerts near ON near.user_id = m.user_id AND near.target = 'channel' AND near.target_id = c.id
             LEFT JOIN alerts far ON far.user_id = m.user_id AND far.target = 'space' AND far.target_id = s.id
-            WHERE m.space_id = s.id AND COALESCE(near.level, far.level, 'all') <> 'all') AS levels
+            WHERE m.space_id = s.id AND (u.mode = 'dnd' OR COALESCE(near.level, far.level, 'all') <> 'all')) AS levels
        FROM channels c JOIN spaces s ON s.id = c.space_id WHERE c.id = ?";
     let Some(place) = one(connection, sql, args![channel]).await? else { return Ok(Vec::new()) };
     let levels: HashMap<i64, String> = serde_json::from_str(string(&place, "levels")).map_err(internal)?;

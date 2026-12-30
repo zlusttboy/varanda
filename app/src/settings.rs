@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::call::Gadgets;
+use crate::sound::Tuning;
 
 /// Quadro por cima do jogo: ligado, fixo durante o jogo, da direita, de baixo e a distância das bordas.
 pub type Place = (bool, bool, bool, bool, i32, i32);
@@ -28,6 +29,11 @@ pub struct Settings {
     pub gadgets: Gadgets,
     /// Tecla de falar; 0 deixa o microfone sempre aberto.
     pub talk_key: i32,
+    /// Tecla que liga e desliga o microfone; 0 não há.
+    pub mute_key: i32,
+    pub tuning: Tuning,
+    /// Tamanho das mensagens: 0 é o normal, -1 menor, 1 e 2 maiores.
+    pub letter: i32,
     /// Em por cento, só de quem não está no normal.
     pub volumes: HashMap<i64, i32>,
     /// Fechar a janela fecha o programa, em vez de ele ficar ao lado do relógio.
@@ -53,10 +59,23 @@ impl Settings {
         let name = |field: &str| saved[field].as_str().unwrap_or_default().to_owned();
         let volumes = saved["volumes"].as_object().into_iter().flatten();
         let volumes = volumes.filter_map(|(person, volume)| Some((person.parse().ok()?, volume.as_i64()?.clamp(0, 200) as i32)));
+        let key = |field: &str| saved[field].as_i64().filter(|key| (1..255).contains(key)).unwrap_or(0) as i32;
+        let percent = |field: &str, most: i64, usual: i64| saved["som"][field].as_i64().unwrap_or(usual).clamp(0, most) as i32;
         let choice = |field: &str, count: i64| saved[field].as_i64().filter(|at| (0..count).contains(at)).unwrap_or(0) as i32;
         Settings {
             gadgets: Gadgets { microphone: name("microfone"), speaker: name("saida"), camera: name("camera") },
-            talk_key: saved["tecla"].as_i64().filter(|key| (1..255).contains(key)).unwrap_or(0) as i32,
+            talk_key: key("tecla"),
+            mute_key: key("teclaMudo"),
+            tuning: Tuning {
+                microphone: percent("microfone", 200, 100),
+                speaker: percent("saida", 200, 100),
+                board: percent("painel", 200, 100),
+                gate: percent("corte", 100, 0),
+                echo: saved["som"]["eco"] != false,
+                noise: saved["som"]["ruido"] != false,
+                silent: serde_json::from_value(saved["som"]["calados"].clone()).unwrap_or_default(),
+            },
+            letter: saved["letra"].as_i64().unwrap_or(0).clamp(-1, 2) as i32,
             volumes: volumes.collect(),
             closes: saved["fechar"] == true,
             explained: saved["explicado"] == true,
@@ -70,8 +89,13 @@ impl Settings {
     pub fn text(&self) -> String {
         let volumes: HashMap<String, i32> = self.volumes.iter().map(|(person, volume)| (person.to_string(), *volume)).collect();
         let Gadgets { microphone, speaker, camera } = &self.gadgets;
+        let tuning = &self.tuning;
         let saved = json!({
-            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes,
+            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter,
+            "som": {
+                "microfone": tuning.microphone, "saida": tuning.speaker, "painel": tuning.board, "corte": tuning.gate,
+                "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,
+            },
             "fechar": self.closes, "explicado": self.explained,
             "tema": self.look, "fundo": self.scene, "semOverlay": self.no_overlay, "quadros": self.places.0,
         });

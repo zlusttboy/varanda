@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -22,6 +22,9 @@ export struct SeatItem {
 export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image }
 
 export struct ReactionItem { emoji: string, own: int, count: int, mine: bool, who: string }
+
+/// Canal, conversa, servidor ou pessoa achada.
+export struct FindItem { label: string, note: string }
 
 /// Emoji do próprio servidor.
 export struct EmojiItem { id: int, name: string }
@@ -78,7 +81,7 @@ export struct MessageItem {
 }
 
 /// `heading` só vem na primeira pessoa de cada grupo.
-export struct MemberItem { id: int, name: string, detail: string, color: color, colored: bool, online: bool, heading: string }
+export struct MemberItem { id: int, name: string, detail: string, presence: int, bio: string, color: color, colored: bool, online: bool, heading: string }
 
 /// Linha do menu de botão direito. `gap`: começa um grupo.
 export struct DeedItem { label: string, danger: bool, gap: bool }
@@ -104,6 +107,21 @@ export struct RuleItem { label: string, value: int }
 export global Home {
     in property <int> me;
     in property <string> my-name;
+    in property <string> my-status;
+    in property <string> my-bio;
+    /// 0 disponível, 1 ausente, 2 não perturbe, 3 invisível.
+    in property <int> my-mode;
+    callback save-me(name: string, status: string, bio: string);
+    callback pick-mode(index: int);
+    in property <[FindItem]> finds;
+    callback find(words: string);
+    callback pick-find(index: int);
+    /// Tamanho das mensagens: 0 é o normal.
+    in property <int> letter;
+    out property <length> letters: self.letter < 0 ? 14px : self.letter == 1 ? 18px : self.letter > 1 ? 21px : 16px;
+    callback pick-letter(index: int);
+    in property <bool> autostart;
+    callback toggle-autostart();
     in property <bool> connected: true;
     in-out property <Panel> panel;
     /// Com um painel aberto, a tela de trás não recebe o teclado.
@@ -220,6 +238,18 @@ export global Home {
     /// Nome da tecla de falar; vazio com o microfone sempre aberto.
     in property <string> talk-key;
     in-out property <bool> choosing-key;
+    in-out property <bool> choosing-mute;
+    in property <string> mute-key;
+    in property <int> microphone-volume: 100;
+    in property <int> speaker-volume: 100;
+    in property <int> board-volume: 100;
+    in property <int> gate;
+    in property <bool> echo;
+    in property <bool> noise;
+    in property <[CheckItem]> cues;
+    /// O teste do microfone está aberto, e a altura do que ele ouve.
+    in property <bool> testing;
+    in property <int> level;
     in property <int> volume;
 
     // Painéis
@@ -229,6 +259,10 @@ export global Home {
     in property <string> target-name;
     in property <string> target-detail;
     in property <string> target-tie;
+    in property <string> target-status;
+    in property <string> target-bio;
+    in property <string> target-roles;
+    in property <int> target-presence;
     in property <bool> target-bot;
     /// Até quando a pessoa está em silêncio, ou vazio.
     in property <string> target-muted;
@@ -456,8 +490,12 @@ export global Home {
     callback toggle-fullscreen();
     /// `kind`: 0 microfone, 1 saída de som, 2 câmera.
     callback pick-gadget(kind: int, index: int);
-    callback choose-key();
-    callback clear-key();
+    /// `mute`: a tecla que liga e desliga o microfone, e não a de falar.
+    callback choose-key(mute: bool);
+    callback clear-key(mute: bool);
+    callback tune(what: string, value: int);
+    callback toggle-cue(index: int);
+    callback toggle-test();
     callback change-volume(volume: int);
     callback copied(text: string);
 }

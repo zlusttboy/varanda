@@ -1,6 +1,7 @@
 //! A Mesinha fora da janela: avisos do Windows e o ícone ao lado do relógio.
 
 use slint::CloseRequestResponse;
+use slint::winit_030::winit::window::UserAttentionType;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
@@ -104,6 +105,11 @@ impl Mesinha {
             markup::plain(text(event, "body"), &if here { view::named(&state.detail) } else { Vec::new() })
         };
         self.alert(text(event, "title"), &body);
+        self.cue("mensagem");
+        // Pisca na barra de tarefas até a pessoa voltar.
+        if let Some(app) = self.window.upgrade() {
+            app.window().with_winit_window(|window| window.request_user_attention(Some(UserAttentionType::Informational)));
+        }
     }
 
     pub(super) fn alert_ringing(&self) {

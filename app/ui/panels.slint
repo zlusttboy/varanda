@@ -1,7 +1,7 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider, SpaceTile, Sticker } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -924,6 +924,174 @@ component Search inherits Frame {
     }
 }
 
+/// Volume com o número ao lado.
+component Level inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> value;
+    in property <int> maximum: 200;
+    in property <int> step: 10;
+    callback moved(value: int);
+
+    height: 44px;
+    spacing: 16px;
+
+    Text {
+        width: 190px;
+        text: root.label;
+        color: Theme.text;
+        font-size: 16px;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+
+        Slider {
+            label: root.label;
+            value: root.value;
+            maximum: root.maximum;
+            step: root.step;
+            moved(value) => { root.moved(value); }
+        }
+    }
+
+    Text {
+        width: 52px;
+        text: root.value + "%";
+        color: Theme.soft;
+        font-size: 16px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+component Cues inherits Frame {
+    title: "Sons de aviso";
+    init => { self.rest(); }
+
+    VerticalLayout {
+        for cue[index] in Home.cues: Check {
+            text: cue.label;
+            checked: cue.on;
+            toggled => { Home.toggle-cue(index); }
+        }
+    }
+}
+
+/// Achar canal, conversa, servidor ou pessoa pelo nome.
+component Find inherits Frame {
+    title: "Ir para";
+    wide: 520px;
+    init => { words.focus(); }
+
+    words := Field {
+        label: "Canal, conversa, servidor ou pessoa";
+        edited => { Home.find(self.text); }
+        accepted => { Home.pick-find(0); }
+    }
+
+    VerticalLayout {
+        for item[index] in Home.finds: RowButton {
+            inside: true;
+            height: 44px;
+            label: item.label + ", " + item.note;
+            // Enter vai para o primeiro.
+            selected: index == 0;
+            clicked => { Home.pick-find(index); }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+
+                Text {
+                    text: item.label;
+                    color: Theme.text;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                Text {
+                    text: item.note;
+                    color: Theme.soft;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+component Me inherits Frame {
+    title: "Seu perfil";
+    wide: 520px;
+    init => { name.select(); }
+
+    function save() {
+        Home.save-me(name.text, status.text, bio.text);
+    }
+
+    ChosenImage {
+        what: "avatar";
+        label: "Trocar foto de perfil";
+        kind: 0;
+        id: Home.me;
+
+        Avatar {
+            width: 60px;
+            height: 60px;
+            person: Home.me;
+            name: Home.my-name;
+        }
+    }
+
+    Segment {
+        options: ["Disponível", "Ausente", "Não perturbe", "Invisível"];
+        index: Home.my-mode;
+        picked(index) => { Home.pick-mode(index); }
+    }
+
+    if Home.my-mode >= 2: Text {
+        text: Home.my-mode == 2 ? "Você não recebe avisos do Windows." : "Os outros veem você como fora.";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+
+    name := Field {
+        label: "Nome";
+        text: Home.my-name;
+        accepted => { root.save(); }
+    }
+
+    status := Field {
+        label: "Frase";
+        text: Home.my-status;
+        accepted => { root.save(); }
+    }
+
+    bio := Field {
+        label: "Sobre você";
+        text: Home.my-bio;
+        accepted => { root.save(); }
+    }
+
+    Actions {
+        Button {
+            text: "Salvar";
+            enabled: !Home.busy;
+            clicked => { root.save(); }
+        }
+    }
+}
+
 component Pins inherits Frame {
     title: "Mensagens fixadas";
     wide: 640px;
@@ -1169,8 +1337,13 @@ component Person inherits Frame {
         spacing: 12px;
 
         Avatar {
+            width: 60px;
+            height: 60px;
             person: Home.target;
             name: Home.target-name;
+            presence: Home.target-presence;
+            behind: Theme.card;
+            dot: 20px;
         }
 
         Text {
@@ -1181,6 +1354,27 @@ component Person inherits Frame {
             horizontal-stretch: 1;
             wrap: word-wrap;
         }
+    }
+
+    if Home.target-status != "": Text {
+        text: Home.target-status;
+        color: Theme.text;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    if Home.target-bio != "": Text {
+        text: Home.target-bio;
+        color: Theme.text;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    if Home.target-roles != "": Text {
+        text: "Cargos: " + Home.target-roles;
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
     }
 
     if !Home.target-bot: Actions {
@@ -1840,6 +2034,22 @@ component Looks inherits Frame {
 
     Line { }
 
+    Heading {
+        text: "Tamanho das mensagens";
+    }
+
+    Segment {
+        options: ["Menor", "Normal", "Maior", "Bem maior"];
+        index: Home.letter + 1;
+        picked(index) => { Home.pick-letter(index); }
+    }
+
+    Check {
+        text: "Abrir junto com o Windows";
+        checked: Home.autostart;
+        toggled => { Home.toggle-autostart(); }
+    }
+
     Check {
         text: "Mostrar a chamada por cima do jogo";
         checked: Home.overlay;
@@ -1849,6 +2059,16 @@ component Looks inherits Frame {
     Line { }
 
     VerticalLayout {
+        Way {
+            label: "Seu perfil";
+            clicked => { Home.open-panel(Panel.me, 0); }
+        }
+
+        Way {
+            label: "Sons de aviso";
+            clicked => { Home.open-panel(Panel.cues, 0); }
+        }
+
         Way {
             label: "Microfone, som e câmera";
             clicked => { Home.open-panel(Panel.voice, 0); }
@@ -1942,6 +2162,105 @@ component VoiceSettings inherits Frame {
 
     Line { }
 
+    Level {
+        label: "Volume do microfone";
+        value: Home.microphone-volume;
+        moved(value) => { Home.tune("microphone", value); }
+    }
+
+    Level {
+        label: "Volume do que você ouve";
+        value: Home.speaker-volume;
+        moved(value) => { Home.tune("speaker", value); }
+    }
+
+    Level {
+        label: "Painel de sons";
+        value: Home.board-volume;
+        moved(value) => { Home.tune("board", value); }
+    }
+
+    Level {
+        label: "Só passar som acima de";
+        value: Home.gate;
+        maximum: 100;
+        step: 5;
+        moved(value) => { Home.tune("gate", value); }
+    }
+
+    HorizontalLayout {
+        spacing: 16px;
+
+        Button {
+            plain: true;
+            text: Home.testing ? "Parar teste" : "Testar microfone";
+            clicked => { Home.toggle-test(); }
+        }
+
+        // A marca branca é o corte escolhido acima.
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            meter := Rectangle {
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.well;
+
+                Rectangle {
+                    x: 0px;
+                    width: Home.testing ? parent.width * Home.level / 100 : 0px;
+                    border-radius: 5px;
+                    background: Home.level >= Home.gate ? Theme.voice : Theme.soft;
+                }
+
+                if Home.gate > 0: Rectangle {
+                    x: meter.width * Home.gate / 100;
+                    width: 2px;
+                    background: #ffffff;
+                }
+            }
+        }
+    }
+
+    Check {
+        text: "Cortar o eco";
+        checked: Home.echo;
+        toggled => { Home.tune("echo", 0); }
+    }
+
+    Check {
+        text: "Reduzir o ruído de fundo";
+        checked: Home.noise;
+        toggled => { Home.tune("noise", 0); }
+    }
+
+    Line { }
+
+    Heading {
+        text: "Ligar e desligar o microfone por uma tecla";
+    }
+
+    Text {
+        text: Home.mute-key == "" ? "Nenhuma tecla escolhida. Dentro da Mesinha, Ctrl+Shift+M faz o mesmo." : Home.mute-key + " liga e desliga o microfone, mesmo com um jogo na frente.";
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    Actions {
+        if Home.mute-key != "" && !Home.choosing-key: Button {
+            plain: true;
+            text: "Tirar a tecla";
+            clicked => { Home.clear-key(true); }
+        }
+
+        Button {
+            text: Home.choosing-key && Home.choosing-mute ? "Aperte uma tecla" : "Escolher tecla";
+            clicked => { Home.choose-key(true); }
+        }
+    }
+
     Heading {
         text: "Apertar para falar";
     }
@@ -1957,12 +2276,12 @@ component VoiceSettings inherits Frame {
         if Home.talk-key != "" && !Home.choosing-key: Button {
             plain: true;
             text: "Deixar sempre aberto";
-            clicked => { Home.clear-key(); }
+            clicked => { Home.clear-key(false); }
         }
 
         Button {
-            text: Home.choosing-key ? "Aperte uma tecla" : "Escolher tecla";
-            clicked => { Home.choose-key(); }
+            text: Home.choosing-key && !Home.choosing-mute ? "Aperte uma tecla" : "Escolher tecla";
+            clicked => { Home.choose-key(false); }
         }
     }
 }
@@ -2124,6 +2443,9 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.about: About { }
     if Home.panel == Panel.looks: Looks { }
     if Home.panel == Panel.pins: Pins { }
+    if Home.panel == Panel.cues: Cues { }
+    if Home.panel == Panel.find: Find { }
+    if Home.panel == Panel.me: Me { }
     if Home.panel == Panel.emojis: Emojis { }
     if Home.panel == Panel.bans: Ledger {
         title: "Pessoas banidas";

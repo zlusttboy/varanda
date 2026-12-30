@@ -28,9 +28,55 @@ pub fn locked<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Corte de eco, volume automático, filtro de graves e redução de ruído.
-pub fn echo() -> Echo {
-    Arc::new(Mutex::new(AudioProcessingModule::new(true, true, true, true)))
+/// Ajustes de som da pessoa. Volumes em por cento.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tuning {
+    pub microphone: i32,
+    pub speaker: i32,
+    /// Painel de sons.
+    pub board: i32,
+    pub echo: bool,
+    pub noise: bool,
+    /// Altura, de 0 a 100, a partir da qual a voz passa. 0 deixa passar tudo.
+    pub gate: i32,
+    /// Sons de aviso desligados.
+    pub silent: Vec<String>,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning { microphone: 100, speaker: 100, board: 100, echo: true, noise: true, gate: 0, silent: Vec::new() }
+    }
+}
+
+/// Corte de eco e redução de ruído, se a pessoa quiser, volume automático e filtro de graves.
+pub fn echo(tuning: &Tuning) -> Echo {
+    Arc::new(Mutex::new(processor(tuning)))
+}
+
+pub fn processor(tuning: &Tuning) -> AudioProcessingModule {
+    AudioProcessingModule::new(tuning.echo, true, true, tuning.noise)
+}
+
+/// O volume do microfone e o silêncio entre as falas.
+#[derive(Default)]
+pub struct Gate(u32);
+
+impl Gate {
+    /// Blocos de 10 ms em que a voz ainda passa depois de baixar, para não comer o fim das palavras.
+    const LINGER: u32 = 30;
+
+    /// Devolve a altura do que entrou, de 0 a 100, na mesma medida de `Tuning::gate`.
+    pub fn pass(&mut self, block: &mut [i16], tuning: &Tuning) -> i32 {
+        block.iter_mut().for_each(|sample| *sample = (f32::from(*sample) * tuning.microphone as f32 / 100.0) as i16);
+        let power = block.iter().map(|sample| f32::from(*sample).powi(2)).sum::<f32>() / block.len().max(1) as f32;
+        let loud = ((power.sqrt() / 4000.0).sqrt() * 100.0).min(100.0) as i32;
+        self.0 = if loud >= tuning.gate { Self::LINGER } else { self.0.saturating_sub(1) };
+        if self.0 == 0 {
+            block.fill(0);
+        }
+        loud
+    }
 }
 
 #[derive(Default)]
@@ -48,6 +94,8 @@ pub struct Mixer {
     volumes: HashMap<i64, f32>,
     effects: Vec<VecDeque<i16>>,
     pub deaf: bool,
+    /// Volume de tudo; sem nada, o normal.
+    pub master: Option<f32>,
 }
 
 impl Mixer {
@@ -88,7 +136,7 @@ impl Mixer {
         }
         self.effects.retain(|effect| !effect.is_empty());
         // Converter para i16 já segura o que passar do limite.
-        sum.into_iter().map(|sample| if self.deaf { 0 } else { sample as i16 }).collect()
+        sum.into_iter().map(|sample| if self.deaf { 0 } else { (sample * self.master.unwrap_or(1.0)) as i16 }).collect()
     }
 }
 
@@ -230,6 +278,16 @@ pub const SOUNDS: [(&str, &str); 8] = [
     ("queda", "Queda"),
 ];
 
+/// Sons de aviso, na ordem dos ajustes.
+pub const CUES: [(&str, &str); 6] = [
+    ("mensagem", "Mensagem nova"),
+    ("chamar", "Ligação"),
+    ("entrar", "Entrar na chamada"),
+    ("sair", "Sair da chamada"),
+    ("mudo", "Desligar o microfone"),
+    ("aberto", "Ligar o microfone"),
+];
+
 fn recipe(name: &str) -> Vec<Tone> {
     use Wave::*;
     let notes = |wave: Wave, step: f32, length: f32, pitches: &[f32]| {
@@ -256,6 +314,9 @@ fn recipe(name: &str) -> Vec<Tone> {
         "entrar" => notes(Sine, 0.09, 0.14, &[440.0, 660.0]),
         "sair" => notes(Sine, 0.09, 0.14, &[660.0, 440.0]),
         "chamar" => notes(Triangle, 0.16, 0.24, &[587.0, 740.0, 880.0, 740.0]),
+        "mensagem" => notes(Sine, 0.07, 0.16, &[784.0, 1047.0]),
+        "mudo" => notes(Sine, 0.0, 0.1, &[392.0]),
+        "aberto" => notes(Sine, 0.0, 0.1, &[587.0]),
         _ => Vec::new(),
     }
 }
