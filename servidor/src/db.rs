@@ -73,14 +73,16 @@ impl Db {
 }
 
 async fn migrate(connection: &Connection) -> Result<(), Box<dyn std::error::Error>> {
-    let version = number(&one(connection, "PRAGMA user_version", vec![]).await?, "user_version") as usize;
+    // O Turso recusa `PRAGMA user_version = N`, então a versão fica em uma tabela comum.
+    connection.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)", ()).await?;
+    let version = number(&one(connection, "SELECT MAX(version) AS version FROM schema_version", vec![]).await?, "version") as usize;
     if version > MIGRATIONS.len() {
         return Err("Este banco foi criado por uma versão mais nova do Varanda.".into());
     }
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(version) {
         let tx = begin(connection).await?;
         tx.execute_batch(sql).await?;
-        tx.execute(&format!("PRAGMA user_version = {}", index + 1), ()).await?;
+        run(&tx, "INSERT INTO schema_version VALUES (?)", args![index as i64 + 1]).await?;
         tx.commit().await?;
     }
     Ok(())
@@ -166,7 +168,7 @@ mod tests {
         assert!(before.len() > 80);
         migrate(&connection).await.unwrap();
         assert_eq!(before, columns(&connection).await);
-        connection.execute("PRAGMA user_version = 99", ()).await.unwrap();
+        connection.execute("INSERT INTO schema_version VALUES (99)", ()).await.unwrap();
         assert!(migrate(&connection).await.is_err());
     }
 
