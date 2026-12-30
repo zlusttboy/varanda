@@ -24,11 +24,18 @@ Configurado por variáveis de ambiente:
 | Variável | Para que serve |
 |---|---|
 | `TURSO_URL` e `TURSO_TOKEN` | Banco. Sem as duas, tudo fica na memória e some ao fechar. |
-| `ORIGIN` | Endereço público, com `https://`. |
+| `FIRST_INVITE` | Código que a primeira conta precisa informar. Obrigatório com o Turso. |
+| `ORIGIN` | Endereço público, com `https://`. No Render, vem sozinho. |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET` | Chamadas, com os dados do projeto no LiveKit. Sem as três, o resto funciona e a chamada avisa que está desligada. |
 | `HOST` e `PORT` | Onde escuta. O padrão é `127.0.0.1` e `4310`. |
 
 A primeira conta criada administra o Varanda. As outras precisam de um código de convite.
+
+## Pôr no ar
+
+O [render.yaml](render.yaml) descreve o servidor para o Render, no plano grátis. As chaves são digitadas no painel do Render e nunca entram no repositório. Depois disso, cada envio que muda o servidor e passa nos testes sobe sozinho.
+
+A cada envio, `servidor/ensaio.sh` monta a mesma imagem com um banco igual ao do Turso e confere que nada se perde ao reiniciar. O trabalho `falhas` procura problemas de segurança já conhecidos nas bibliotecas.
 
 Outros programas podem escrever e ler nos canais: veja [docs/robos.md](docs/robos.md).
 

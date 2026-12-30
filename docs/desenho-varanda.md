@@ -87,6 +87,7 @@ Regras:
 - Os ajustes deste computador (aparelhos de voz, tecla de falar, volumes e o que acontece ao fechar a janela) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
 - Fechar a janela deixa o Varanda ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
 - Robôs usam só as rotas deles, com os cargos que receberem. Um webhook só escreve texto no canal dele. O banco guarda o resumo da chave, nunca a chave.
+- No ar, a primeira conta só é criada com o código `FIRST_INVITE`, para um estranho não virar administrador.
 - Senhas com `scrypt`, com no máximo dois cálculos ao mesmo tempo, para caber na memória do Render. Limite de tentativas de login e validação de toda entrada.
 - Arquivos que não são mídia são baixados, nunca abertos dentro do app.
 - Cores, ladrilhos e textos vêm da primeira versão. O [React Bits](https://reactbits.dev/get-started/index) é só referência visual: nada dele é instalado nem copiado.
