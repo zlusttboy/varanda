@@ -18,10 +18,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 
 use crate::app::{App, MAX_BODY, router};
-use crate::auth::Attempts;
+use crate::auth::Limit;
 use crate::db::{Db, Place, args, int, one, run};
 use crate::files::MAX_FILE;
-use crate::permissions::{ADMIN, ALL, Access, CONNECT, MANAGE_MESSAGES, MANAGE_ROLES, SEND, SPEAK, VIEW};
+use crate::permissions::{ADMIN, ALL, Access, BAN, CONNECT, KICK, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, MUTE, SEND, SPEAK, VIEW};
 use crate::realtime::Hub;
 use crate::voice::Voice;
 
@@ -33,6 +33,11 @@ struct Reply {
     status: u16,
     body: Value,
     set_cookie: String,
+}
+
+/// Um robô manda a chave; uma pessoa, o cookie da sessão.
+fn credential(who: &str) -> header::HeaderName {
+    if who.starts_with("Bot ") { header::AUTHORIZATION } else { header::COOKIE }
 }
 
 impl Reply {
@@ -49,7 +54,7 @@ impl Server {
 
     async fn with(voice: Option<Voice>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Attempts::default(), hub: Hub::default(), voice }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -61,7 +66,7 @@ impl Server {
     }
 
     async fn call(&self, method: &str, path: &str, cookie: &str, body: Value) -> Reply {
-        let req = Call::builder().method(method).uri(path).header(header::COOKIE, cookie);
+        let req = Call::builder().method(method).uri(path).header(credential(cookie), cookie);
         self.send(req.body(Payload::from(body.to_string())).unwrap()).await
     }
 
@@ -222,8 +227,6 @@ async fn only_the_admin_creates_a_reset_code_and_it_works_once() {
     assert_eq!(server.call("GET", "/api/me", ana.cookie(), json!({})).await.status, 401);
     assert_eq!(server.login("ana", "outra-senha").await.status, 200);
 }
-
-const BAN: i64 = 128;
 
 /// Servidor 1 com a dona (1) e Ana (2); `geral` é o canal 1, `Sala` o 2 e Todos o cargo 1.
 struct Home {
@@ -723,7 +726,7 @@ struct Live {
 impl Live {
     async fn open(address: &str, cookie: &str, origin: Option<&str>) -> Result<Live, Error> {
         let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
-        request.headers_mut().insert("cookie", cookie.parse().unwrap());
+        request.headers_mut().insert(credential(cookie), cookie.parse().unwrap());
         if let Some(origin) = origin {
             request.headers_mut().insert("origin", origin.parse().unwrap());
         }
@@ -1234,4 +1237,275 @@ async fn direct_chats_take_calls_until_someone_blocks() {
     his.until("call.lost", |_| true).await;
     media.removed(&channel, 3).await;
     assert_eq!(circle.status("POST", &call, leo, json!({})).await, 403);
+}
+
+/// Servidor com a dona, Ana moderadora e Leo.
+struct Watch {
+    circle: Circle,
+    role: i64,
+}
+
+impl Watch {
+    async fn start(perms: i64) -> Self {
+        let circle = Circle::start().await;
+        let role = circle.home.role("Moderação", perms).await;
+        circle.home.server.must("PUT", &format!("/api/roles/{role}/members/2"), &circle.home.owner, json!({})).await;
+        Watch { circle, role }
+    }
+
+    fn server(&self) -> &Server {
+        &self.circle.home.server
+    }
+
+    /// Ações do registro, da mais nova para a mais antiga.
+    async fn audit(&self) -> Vec<String> {
+        let reply = self.server().must("GET", "/api/spaces/1/audit", &self.circle.home.owner, json!({})).await;
+        reply["entries"].as_array().unwrap().iter().map(|entry| entry["action"].as_str().unwrap().to_owned()).collect()
+    }
+
+    async fn bot(&self, body: Value) -> (i64, String) {
+        let bot = self.server().must("POST", "/api/spaces/1/bots", &self.circle.home.owner, body).await;
+        (bot["id"].as_i64().unwrap(), bot["token"].as_str().unwrap().to_owned())
+    }
+}
+
+#[tokio::test]
+async fn kicking_needs_the_permission_and_a_higher_role_and_cuts_access_at_once() {
+    let watch = Watch::start(0).await;
+    let (server, owner, ana, leo) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana, &watch.circle.leo);
+    assert_eq!(server.status("DELETE", "/api/spaces/1/members/3", ana, json!({})).await, 403);
+    server.must("PATCH", &format!("/api/roles/{}", watch.role), owner, json!({ "perms": KICK })).await;
+    // Nem a dona, nem a si mesma, nem quem está fora.
+    for (target, status) in [(1, 403), (2, 403), (4, 404)] {
+        assert_eq!(server.status("DELETE", &format!("/api/spaces/1/members/{target}"), ana, json!({})).await, status);
+    }
+    let his = server.must("POST", "/api/spaces/1/invites", leo, json!({})).await;
+    let address = watch.circle.home.listen().await;
+    let mut live = Live::open(&address, leo, None).await.unwrap();
+    server.must("DELETE", "/api/spaces/1/members/3", ana, json!({})).await;
+    live.until("space.changed", |_| true).await;
+    assert_eq!(server.status("GET", "/api/spaces/1", leo, json!({})).await, 404);
+    assert_eq!(server.status("POST", GERAL, leo, json!({ "body": "oi" })).await, 404);
+    // O convite que ele tinha criado também acabou.
+    assert_eq!(server.status("POST", "/api/invites/accept", leo, his).await, 404);
+    assert_eq!(server.status("GET", "/api/spaces/1/audit", ana, json!({})).await, 403);
+    assert_eq!(watch.audit().await[0], "expulsou leo (leo)");
+}
+
+#[tokio::test]
+async fn a_ban_holds_against_new_invites_until_it_is_lifted() {
+    let watch = Watch::start(BAN).await;
+    let (server, owner, ana, leo) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana, &watch.circle.leo);
+    assert_eq!(server.status("PUT", "/api/spaces/1/bans/3", ana, json!({ "reason": "x".repeat(201) })).await, 400);
+    server.must("PUT", "/api/spaces/1/bans/3", ana, json!({ "reason": "briga" })).await;
+    let bans = server.must("GET", "/api/spaces/1/bans", ana, json!({})).await;
+    assert_eq!((bans["bans"][0]["username"].as_str(), bans["bans"][0]["reason"].as_str()), (Some("leo"), Some("briga")));
+    let invite = server.must("POST", "/api/spaces/1/invites", owner, json!({})).await;
+    assert_eq!(server.status("POST", "/api/invites/accept", leo, invite.clone()).await, 403);
+    assert_eq!(server.status("DELETE", "/api/spaces/1/bans/3", leo, json!({})).await, 404);
+    server.must("DELETE", "/api/spaces/1/bans/3", ana, json!({})).await;
+    assert_eq!(server.status("DELETE", "/api/spaces/1/bans/3", ana, json!({})).await, 404);
+    server.must("POST", "/api/invites/accept", leo, invite).await;
+    assert_eq!(watch.audit().await[..2], ["tirou o banimento de leo (leo)", "baniu leo (leo). Motivo: briga"]);
+}
+
+#[tokio::test]
+async fn silence_allows_reading_only_takes_powers_away_and_ends_alone() {
+    let watch = Watch::start(MUTE | MANAGE_CHANNELS).await;
+    let (server, owner, ana, leo) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana, &watch.circle.leo);
+    let id = watch.circle.home.say(owner, "oi").await;
+    let mute = async |who: &str, target: i64, minutes: i64| {
+        server.status("PUT", &format!("/api/spaces/1/mutes/{target}"), who, json!({ "minutes": minutes })).await
+    };
+    assert_eq!((mute(ana, 3, 40_321).await, mute(ana, 3, -1).await, mute(ana, 1, 5).await), (400, 400, 403));
+    assert_eq!(mute(ana, 3, 1440).await, 200);
+    let refused = server.call("POST", GERAL, leo, json!({ "body": "oi" })).await;
+    assert!(refused.status == 403 && refused.body["error"].as_str().unwrap().contains("silêncio"));
+    assert_eq!(server.status("GET", GERAL, leo, json!({})).await, 200);
+    assert_eq!(server.status("PUT", &format!("/api/messages/{id}/reactions"), leo, json!({ "emoji": "👍" })).await, 403);
+
+    assert_eq!(mute(owner, 2, 10).await, 200);
+    assert_eq!(server.status("POST", "/api/spaces/1/channels", ana, json!({ "kind": "text", "name": "x" })).await, 403);
+    assert_eq!(mute(ana, 3, 0).await, 403);
+    server.sql("UPDATE members SET muted_until = 1 WHERE user_id = 3").await;
+    assert_eq!(server.status("POST", GERAL, leo, json!({ "body": "voltei" })).await, 201);
+    assert_eq!(mute(owner, 2, 0).await, 200);
+    assert_eq!(watch.audit().await[..3], ["encerrou o silêncio de ana (ana)", "silenciou ana (ana) por 10 min", "silenciou leo (leo) por 1 dia"]);
+}
+
+#[tokio::test]
+async fn the_record_comes_in_pages() {
+    let home = Home::start().await;
+    for number in 0..60 {
+        home.server.must("PATCH", "/api/spaces/1", &home.owner, json!({ "name": format!("Quintal {number}") })).await;
+    }
+    let page = async |rest: &str| home.server.must("GET", &format!("/api/spaces/1/audit{rest}"), &home.owner, json!({})).await;
+    let first = page("").await;
+    let entries = first["entries"].as_array().unwrap();
+    assert_eq!((entries.len(), &first["more"]), (50, &json!(true)));
+    let second = page(&format!("?before={}", entries[49]["id"])).await;
+    assert_eq!((second["entries"].as_array().unwrap().len(), &second["more"]), (10, &json!(false)));
+    assert_eq!(second["entries"][9]["action"], "mudou o nome do servidor para Quintal 0");
+}
+
+#[tokio::test]
+async fn each_person_sees_their_invites_the_admin_sees_all_and_a_deleted_one_is_worthless() {
+    let circle = Circle::start().await;
+    let Home { server, owner, ana } = &circle.home;
+    let mine = server.must("POST", "/api/spaces/1/invites", ana, json!({})).await["code"].as_str().unwrap().to_owned();
+    let codes = async |who: &str| {
+        let reply = server.must("GET", "/api/spaces/1/invites", who, json!({})).await;
+        reply["invites"].as_array().unwrap().iter().map(|invite| invite["code"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(codes(ana).await, [mine.as_str()]);
+    assert!(codes(&circle.leo).await.is_empty() && codes(owner).await.contains(&mine));
+    let path = format!("/api/invites/{mine}");
+    assert_eq!((server.status("DELETE", &path, &circle.leo, json!({})).await, server.status("DELETE", &path, &circle.bia, json!({})).await), (404, 404));
+    server.must("DELETE", &path, owner, json!({})).await;
+    assert_eq!(server.status("POST", "/api/invites/accept", &circle.bia, json!({ "code": mine })).await, 404);
+}
+
+#[tokio::test]
+async fn a_bot_reads_and_writes_in_its_space_and_nothing_else() {
+    let watch = Watch::start(0).await;
+    let (server, owner, ana) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana);
+    assert_eq!(server.status("POST", "/api/spaces/1/bots", ana, json!({ "name": "Lembrete" })).await, 403);
+    let (id, token) = watch.bot(json!({ "name": "Lembrete" })).await;
+    let bot = format!("Bot {token}");
+    let address = watch.circle.home.listen().await;
+    let mut live = Live::open(&address, &bot, None).await.unwrap();
+    watch.circle.home.say(owner, "que horas?").await;
+    live.message("que horas?").await;
+    let sent = server.must("POST", GERAL, &bot, json!({ "body": "às 18h" })).await;
+    assert_eq!((&sent["message"]["author_bot"], &sent["message"]["author_id"]), (&json!(1), &json!(id)));
+    for (method, path) in [
+        ("POST", "/api/spaces"),
+        ("DELETE", "/api/spaces/1"),
+        ("POST", "/api/spaces/1/leave"),
+        ("POST", "/api/me/password"),
+        ("GET", "/api/people"),
+        ("POST", "/api/spaces/1/invites"),
+        ("GET", "/api/spaces/1/bots"),
+        ("POST", "/api/channels/2/call"),
+        ("PUT", "/api/alerts"),
+    ] {
+        assert_eq!(server.status(method, path, &bot, json!({})).await, 403, "{method} {path}");
+    }
+    // Sem senha, sem amizade, sem servidor para cuidar.
+    let space = server.must("GET", "/api/spaces/1", owner, json!({})).await;
+    let member = space["members"].as_array().unwrap().iter().find(|member| member["id"] == id).unwrap().clone();
+    let username = member["username"].as_str().unwrap();
+    assert_eq!((&member["bot"], server.login(username, "").await.status), (&json!(1), 401));
+    assert_eq!(server.status("POST", "/api/friends", ana, json!({ "username": username })).await, 404);
+    assert_eq!(server.status("POST", "/api/spaces/1/transfer", owner, json!({ "userId": id })).await, 400);
+    // A chave não aparece no banco nem na lista.
+    let list = server.must("GET", "/api/spaces/1/bots", owner, json!({})).await;
+    assert!(list["bots"][0]["display_name"] == "Lembrete" && !list.to_string().contains(&token));
+
+    server.must("DELETE", &format!("/api/spaces/1/bots/{id}"), owner, json!({})).await;
+    assert_eq!(server.status("GET", "/api/me", &bot, json!({})).await, 401);
+    while let Some(Ok(message)) = timeout(Duration::from_secs(5), live.socket.next()).await.expect("a conexão do robô não caiu") {
+        drop(message);
+    }
+    assert_eq!(watch.audit().await[..2], ["apagou o robô Lembrete", "criou o robô Lembrete"]);
+}
+
+#[tokio::test]
+async fn a_bot_moderates_only_with_a_role_and_loses_its_key_when_kicked() {
+    let watch = Watch::start(KICK).await;
+    let (server, owner, ana) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana);
+    let (id, token) = watch.bot(json!({ "name": "Porteiro" })).await;
+    let bot = format!("Bot {token}");
+    assert_eq!(server.status("DELETE", "/api/spaces/1/members/3", &bot, json!({})).await, 403);
+    let role = watch.circle.home.role("Portaria", KICK).await;
+    server.must("PUT", &format!("/api/roles/{role}/members/{id}"), owner, json!({})).await;
+    server.must("DELETE", "/api/spaces/1/members/3", &bot, json!({})).await;
+    server.must("DELETE", &format!("/api/spaces/1/members/{id}"), ana, json!({})).await;
+    assert_eq!(server.status("GET", "/api/me", &bot, json!({})).await, 401);
+}
+
+#[tokio::test]
+async fn a_webhook_writes_only_text_only_in_its_channel_and_30_times_a_minute() {
+    let watch = Watch::start(0).await;
+    let (server, owner) = (watch.server(), &watch.circle.home.owner);
+    for channel in [2, 99] {
+        assert_eq!(server.status("POST", "/api/spaces/1/bots", owner, json!({ "name": "Placar", "channelId": channel })).await, 400);
+    }
+    let (id, token) = watch.bot(json!({ "name": "Placar", "channelId": 1 })).await;
+    let path = format!("/api/webhooks/{token}");
+    let sent = server.must("POST", &path, "", json!({ "body": "2 a 1", "poll": { "options": ["a", "b"] } })).await;
+    let message = &sent["message"];
+    assert_eq!((&message["channel_id"], &message["author_name"], &message["poll"]), (&json!(1), &json!("Placar"), &Value::Null));
+    // O endereço não vale como chave de robô, e o webhook não é membro.
+    assert_eq!(server.status("GET", "/api/me", &format!("Bot {token}"), json!({})).await, 401);
+    let space = server.must("GET", "/api/spaces/1", owner, json!({})).await;
+    assert!(space["members"].as_array().unwrap().iter().all(|member| member["id"] != id));
+    assert_eq!(server.status("POST", "/api/webhooks/nada", "", json!({ "body": "oi" })).await, 404);
+    for _ in 0..29 {
+        assert_eq!(server.status("POST", &path, "", json!({ "body": "gol" })).await, 201);
+    }
+    assert_eq!(server.status("POST", &path, "", json!({ "body": "demais" })).await, 429);
+    server.must("DELETE", "/api/channels/1", owner, json!({})).await;
+    assert_eq!(server.status("POST", &path, "", json!({ "body": "gol" })).await, 404);
+}
+
+#[tokio::test]
+async fn alerts_follow_the_channel_then_the_space_and_only_reach_who_sees_it() {
+    let watch = Watch::start(0).await;
+    let (server, owner, ana, leo) = (watch.server(), &watch.circle.home.owner, &watch.circle.home.ana, &watch.circle.leo);
+    let address = watch.circle.home.listen().await;
+    let mut hers = Live::open(&address, ana, None).await.unwrap();
+    let mut his = Live::open(&address, leo, None).await.unwrap();
+    let mut own = Live::open(&address, owner, None).await.unwrap();
+    let set = async |who: &str, target: &str, id: i64, level: Value| {
+        server.status("PUT", "/api/alerts", who, json!({ "target": target, "targetId": id, "level": level })).await
+    };
+    watch.circle.home.say(owner, "primeira").await;
+    his.until("alert", |event| event["title"] == "dona em geral, Quintal" && event["body"] == "primeira").await;
+    hers.until("alert", |_| true).await;
+
+    assert_eq!(set(ana, "space", 1, json!("none")).await, 200);
+    assert_eq!(set(leo, "channel", 1, json!("none")).await, 200);
+    let space = server.must("GET", "/api/spaces/1", ana, json!({})).await;
+    assert_eq!((&space["alert"], &space["channels"][0]["alert"]), (&json!("none"), &Value::Null));
+    watch.circle.home.say(owner, "segunda").await;
+    // Quem silenciou recebe a mensagem, sem aviso e sem marca de novidade.
+    assert_eq!(server.must("GET", "/api/spaces", ana, json!({})).await["spaces"][0]["unread"], false);
+    // O canal vale mais que o servidor.
+    assert_eq!(set(ana, "channel", 1, json!("all")).await, 200);
+    assert_eq!(server.must("GET", "/api/spaces", ana, json!({})).await["spaces"][0]["unread"], true);
+    let third = watch.circle.home.say(owner, "terceira").await;
+    hers.until("alert", |event| event["body"] == "terceira").await;
+    assert!(!hers.events.iter().any(|event| event["type"] == "alert" && event["body"] == "segunda"));
+
+    // Voltou ao padrão. Tópico não avisa, e canal fechado não avisa quem não o vê.
+    assert_eq!(set(leo, "channel", 1, Value::Null).await, 200);
+    server.must("POST", GERAL, owner, json!({ "body": "no tópico", "thread": third })).await;
+    watch.circle.home.deny("user", 3, 0, VIEW).await;
+    watch.circle.home.say(owner, "quarta").await;
+    watch.circle.home.deny("user", 3, 0, 0).await;
+    watch.circle.home.say(owner, "quinta").await;
+    his.until("alert", |event| event["body"] == "quinta").await;
+    let told: Vec<_> = his.events.iter().filter(|event| event["type"] == "alert").map(|event| event["body"].as_str().unwrap()).collect();
+    assert_eq!(told, ["primeira", "quinta"]);
+    own.message("quinta").await;
+    assert!(!own.events.iter().any(|event| event["type"] == "alert"));
+
+    let refused = [set(&watch.circle.bia, "space", 1, json!("none")).await, set(ana, "channel", 99, json!("none")).await, set(ana, "space", 1, json!("tudo")).await];
+    assert_eq!(refused, [404, 404, 400]);
+}
+
+#[tokio::test]
+async fn a_direct_message_alerts_with_the_name_until_the_chat_is_muted() {
+    let circle = Circle::start().await;
+    let Home { server, owner, ana } = &circle.home;
+    let address = circle.home.listen().await;
+    let mut hers = Live::open(&address, ana, None).await.unwrap();
+    let chat = server.must("POST", "/api/direct", owner, json!({ "userIds": [2] })).await;
+    assert_eq!(circle.say(owner, &chat["channelId"]).await, 201);
+    hers.until("alert", |event| event["title"] == "dona" && event["direct"] == true && event["spaceId"] == chat["id"]).await;
+    server.must("PUT", "/api/alerts", ana, json!({ "target": "channel", "targetId": chat["channelId"], "level": "none" })).await;
+    hers.until("direct.changed", |_| true).await;
+    let list = server.must("GET", "/api/direct", ana, json!({})).await;
+    assert_eq!((&list["direct"][0]["alert"], &list["direct"][0]["unread"]), (&json!("none"), &json!(false)));
 }

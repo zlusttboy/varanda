@@ -7,26 +7,28 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use libsql::Connection;
 use serde_json::{Value, json};
 
-use crate::auth::{self, Attempts};
+use crate::auth::{self, Limit};
 use crate::db::{Db, Row, all, args, int};
 use crate::errors::{HttpError, Result, fail};
 use crate::files;
 use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
 use crate::voice::{self, Voice};
-use crate::{manage, people, spaces};
+use crate::permissions::Access;
+use crate::{alerts, manage, moderation, people, spaces};
 
 pub const MAX_BODY: usize = 1024 * 1024;
 
 pub struct App {
     pub db: Db,
     pub origin: String,
-    pub attempts: Attempts,
+    pub attempts: Limit,
+    pub hooks: Limit,
     pub hub: Hub,
     /// Sem LiveKit configurado, não há chamadas.
     pub voice: Option<Voice>,
@@ -62,7 +64,24 @@ impl<S: Send + Sync> FromRequest<S> for Body {
     }
 }
 
-/// Pessoa que fez o pedido. Usar isto na rota já exige que ela tenha entrado.
+/// Quem fez o pedido, pessoa ou robô. Usar isto na rota já exige que tenha entrado.
+struct Anyone(Row);
+
+impl Anyone {
+    fn id(&self) -> i64 {
+        int(&self.0, "id")
+    }
+}
+
+impl FromRequestParts<Arc<App>> for Anyone {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+        auth::require_user(&app.db, &parts.headers).await.map(Anyone)
+    }
+}
+
+/// Pessoa que fez o pedido. Conta, amigos, convites, chamadas e ajustes do servidor não são para robôs.
 struct User(Row);
 
 impl User {
@@ -75,7 +94,11 @@ impl FromRequestParts<Arc<App>> for User {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
-        auth::require_user(&app.db, &parts.headers).await.map(User)
+        let Anyone(user) = Anyone::from_request_parts(parts, app).await?;
+        if int(&user, "bot") == 1 {
+            return Err(fail(StatusCode::FORBIDDEN, "Robôs não podem usar esta função."));
+        }
+        Ok(User(user))
     }
 }
 
@@ -99,8 +122,12 @@ async fn members_of(connection: &Connection, space: i64) -> Result<Vec<i64>> {
 /// Avisa quem está no servidor que ele mudou; cada app busca de novo só o que pode ver.
 async fn changed(app: &App, connection: &Connection, space: i64) -> Result<Json<Value>> {
     let members = members_of(connection, space).await?;
-    app.hub.publish(&members, json!({ "type": "space.changed", "spaceId": space }));
-    Ok(done())
+    Ok(told(app, &members, space))
+}
+
+fn told(app: &App, members: &[i64], space: i64) -> Json<Value> {
+    app.hub.publish(members, json!({ "type": "space.changed", "spaceId": space }));
+    done()
 }
 
 async fn not_found() -> HttpError {
@@ -133,7 +160,7 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Result<Response> {
     Ok(with_cookie(StatusCode::OK, cookie, json!({ "ok": true })))
 }
 
-async fn me(User(user): User) -> Json<Value> {
+async fn me(Anyone(user): Anyone) -> Json<Value> {
     Json(json!({ "user": user }))
 }
 
@@ -157,7 +184,7 @@ async fn reset(State(app): Shared, Body(body): Body) -> Result<Response> {
 
 // Servidores
 
-async fn list_spaces(State(app): Shared, user: User) -> Result<Json<Value>> {
+async fn list_spaces(State(app): Shared, user: Anyone) -> Result<Json<Value>> {
     let spaces = spaces::list_spaces(&*app.db.lease().await?, user.id()).await?;
     Ok(Json(json!({ "spaces": spaces })))
 }
@@ -167,7 +194,7 @@ async fn create_space(State(app): Shared, user: User, Body(body): Body) -> Resul
     Ok(created(json!({ "space": space })))
 }
 
-async fn get_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+async fn get_space(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
     let mut detail = spaces::get_space(&*app.db.lease().await?, user.id(), id).await?;
     // Só os canais que a pessoa vê vêm em `channels`.
     let seen = |channel: i64| detail["channels"].as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == channel));
@@ -197,8 +224,7 @@ async fn rename_space(State(app): Shared, user: User, Path(id): Path<i64>, Body(
 
 async fn delete_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
     let members = manage::delete_space(&*app.db.lease().await?, user.id(), id).await?;
-    app.hub.publish(&members, json!({ "type": "space.changed", "spaceId": id }));
-    Ok(done())
+    Ok(told(&app, &members, id))
 }
 
 async fn transfer_space(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
@@ -209,8 +235,7 @@ async fn transfer_space(State(app): Shared, user: User, Path(id): Path<i64>, Bod
 
 async fn leave_space(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
     let members = manage::leave_space(&*app.db.lease().await?, user.id(), id).await?;
-    app.hub.publish(&members, json!({ "type": "space.changed", "spaceId": id }));
-    Ok(done())
+    Ok(told(&app, &members, id))
 }
 
 // Categorias, canais e cargos
@@ -376,7 +401,7 @@ async fn remove_from_group(State(app): Shared, user: User, Path((id, target)): P
 
 // Mensagens. O aviso sai antes de devolver a vez no banco, para chegar na mesma ordem para todos.
 
-async fn list_messages(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
+async fn list_messages(State(app): Shared, user: Anyone, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
     Ok(Json(messages::list_messages(&*app.db.lease().await?, user.id(), id, &query).await?))
 }
 
@@ -394,23 +419,114 @@ fn updated(app: &App, seen: Seen) -> Json<Value> {
     Json(json!({ "message": seen.message }))
 }
 
-async fn send_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
+async fn send_message(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
     let connection = app.db.lease().await?;
-    let (seen, new) = messages::send_message(&connection, user.id(), id, &body).await?;
+    let sent = messages::send_message(&connection, user.id(), id, &body).await?;
+    delivered(&app, &connection, sent).await
+}
+
+/// Conta a quem vê o canal que a mensagem chegou, se ela é nova, e responde a quem enviou.
+async fn delivered(app: &App, connection: &Connection, (seen, new): (Seen, bool)) -> Result<Response> {
     if new {
         app.hub.publish(&seen.viewers(), json!({ "type": "message.created", "message": seen.message }));
-        thread_changed(&app, &connection, &seen).await?;
+        thread_changed(app, connection, &seen).await?;
+        if let Some((people, alert)) = alerts::alert(connection, &seen).await? {
+            app.hub.publish(&people, alert);
+        }
     }
     let status = if new { StatusCode::CREATED } else { StatusCode::OK };
     Ok((status, Json(json!({ "message": seen.message }))).into_response())
 }
 
-async fn edit_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+/// Quem tem o endereço do webhook publica no canal dele, sem conta. Só o texto é aceito.
+async fn webhook(State(app): Shared, Path(token): Path<String>, Body(body): Body) -> Result<Response> {
+    let connection = app.db.lease().await?;
+    let (author, channel) = moderation::webhook(&connection, &token).await?;
+    app.hooks.count(&author.to_string())?;
+    let access = Access::around(&connection, channel).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "Webhook não encontrado."))?;
+    let only: Row = body.into_iter().filter(|(field, _)| field == "body").collect();
+    let sent = messages::insert_message(&connection, access, author, channel, &only).await?;
+    delivered(&app, &connection, sent).await
+}
+
+// Moderação
+
+async fn kick(State(app): Shared, user: Anyone, Path((id, target)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let members = moderation::kick(&*app.db.lease().await?, user.id(), id, target).await?;
+    removed(&app, &members, id).await
+}
+
+/// Avisa todos, inclusive quem saiu. A conexão de um robô apagado cai.
+async fn removed(app: &App, members: &[i64], space: i64) -> Result<Json<Value>> {
+    realtime::drop_ended(app).await?;
+    Ok(told(app, members, space))
+}
+
+async fn ban(State(app): Shared, user: Anyone, Path((id, target)): Path<(i64, i64)>, Body(body): Body) -> Result<Json<Value>> {
+    let members = moderation::ban(&*app.db.lease().await?, user.id(), id, target, &body).await?;
+    removed(&app, &members, id).await
+}
+
+async fn unban(State(app): Shared, user: User, Path((id, target)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    moderation::unban(&*app.db.lease().await?, user.id(), id, target).await?;
+    Ok(done())
+}
+
+async fn list_bans(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let bans = moderation::list_bans(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(Json(json!({ "bans": bans })))
+}
+
+async fn mute(State(app): Shared, user: Anyone, Path((id, target)): Path<(i64, i64)>, Body(body): Body) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    moderation::mute(&connection, user.id(), id, target, &body).await?;
+    changed(&app, &connection, id).await
+}
+
+async fn list_audit(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
+    let before = query.get("before").and_then(|before| before.parse().ok()).unwrap_or(i64::MAX);
+    Ok(Json(moderation::list_audit(&*app.db.lease().await?, user.id(), id, before).await?))
+}
+
+async fn list_invites(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let invites = moderation::list_invites(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(Json(json!({ "invites": invites })))
+}
+
+async fn delete_invite(State(app): Shared, user: User, Path(code): Path<String>) -> Result<Json<Value>> {
+    moderation::delete_invite(&*app.db.lease().await?, user.id(), &code).await?;
+    Ok(done())
+}
+
+async fn list_bots(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    let bots = moderation::list_bots(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(Json(json!({ "bots": bots })))
+}
+
+async fn create_bot(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
+    let connection = app.db.lease().await?;
+    let bot = moderation::create_bot(&connection, user.id(), id, &body).await?;
+    let _ = changed(&app, &connection, id).await?;
+    Ok(created(bot))
+}
+
+async fn delete_bot(State(app): Shared, user: User, Path((id, bot)): Path<(i64, i64)>) -> Result<Json<Value>> {
+    let members = moderation::delete_bot(&*app.db.lease().await?, user.id(), id, bot).await?;
+    removed(&app, &members, id).await
+}
+
+/// Os outros lugares em que a pessoa está com o app aberto também ficam sabendo.
+async fn set_alert(State(app): Shared, user: User, Body(body): Body) -> Result<Json<Value>> {
+    let (space, direct) = alerts::set_alert(&*app.db.lease().await?, user.id(), &body).await?;
+    Ok(if direct { direct_changed(&app, &[user.id()], space) } else { told(&app, &[user.id()], space) })
+}
+
+async fn edit_message(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     Ok(updated(&app, messages::edit_message(&connection, user.id(), id, &body).await?))
 }
 
-async fn delete_message(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+async fn delete_message(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     let seen = messages::delete_message(&connection, user.id(), id).await?;
     app.hub.publish(&seen.viewers(), json!({ "type": "message.deleted", "id": id, "channelId": seen.channel() }));
@@ -418,50 +534,50 @@ async fn delete_message(State(app): Shared, user: User, Path(id): Path<i64>) -> 
     Ok(done())
 }
 
-async fn react(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+async fn react(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     Ok(updated(&app, messages::set_reaction(&connection, user.id(), id, &body, true).await?))
 }
 
-async fn unreact(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+async fn unreact(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     Ok(updated(&app, messages::set_reaction(&connection, user.id(), id, &body, false).await?))
 }
 
-async fn vote(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+async fn vote(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
     Ok(updated(&app, messages::vote(&connection, user.id(), id, &body).await?))
 }
 
-async fn search(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
+async fn search(State(app): Shared, user: Anyone, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
     Ok(Json(messages::search(&*app.db.lease().await?, user.id(), id, &query).await?))
 }
 
-async fn upload(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Payload) -> Result<Response> {
+async fn upload(State(app): Shared, user: Anyone, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Payload) -> Result<Response> {
     let name = query.get("name").map_or("", String::as_str);
     let file = files::save_file(&app.db, user.id(), id, name, body).await?;
     Ok(created(json!({ "file": file })))
 }
 
-async fn download(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Response> {
+async fn download(State(app): Shared, user: Anyone, Path(id): Path<String>) -> Result<Response> {
     files::send_file(app, user.id(), id).await
 }
 
-async fn save_preview(State(app): Shared, user: User, Path(id): Path<String>, body: Bytes) -> Result<Json<Value>> {
+async fn save_preview(State(app): Shared, user: Anyone, Path(id): Path<String>, body: Bytes) -> Result<Json<Value>> {
     files::save_preview(&*app.db.lease().await?, user.id(), &id, body.into()).await?;
     Ok(done())
 }
 
-async fn send_preview(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Response> {
+async fn send_preview(State(app): Shared, user: Anyone, Path(id): Path<String>) -> Result<Response> {
     files::send_preview(&*app.db.lease().await?, user.id(), &id).await
 }
 
-async fn mark_read(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+async fn mark_read(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     messages::mark_read(&*app.db.lease().await?, user.id(), id, &body).await?;
     Ok(done())
 }
 
-async fn typing(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+async fn typing(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
     let access = messages::require_send(&*app.db.lease().await?, user.id(), id).await?;
     let event = json!({ "type": "typing", "channelId": id, "userId": user.id(), "name": user.0["display_name"] });
     app.hub.publish(&access.viewers(id), event);
@@ -474,10 +590,11 @@ async fn join_call(State(app): Shared, user: User, Path(id): Path<i64>) -> Resul
 
 /// Pedidos que não mudam quem pode o quê.
 fn only_talk(path: &str) -> bool {
-    path.starts_with("/api/messages/") || path.starts_with("/api/files/") || ["/messages", "/read", "/typing", "/files"].iter().any(|end| path.ends_with(end))
+    ["/api/messages/", "/api/files/", "/api/webhooks/", "/api/alerts"].iter().any(|start| path.starts_with(start))
+        || ["/messages", "/read", "/typing", "/files"].iter().any(|end| path.ends_with(end))
 }
 
-async fn live(State(app): Shared, user: User, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
+async fn live(State(app): Shared, user: Anyone, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let session = auth::session_key(&headers).unwrap_or_default();
     upgrade.max_message_size(1024).on_upgrade(move |socket| realtime::serve(app, socket, user.id(), session))
 }
@@ -515,7 +632,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/spaces/{id}", get(get_space).patch(rename_space).delete(delete_space))
         .route("/api/spaces/{id}/transfer", post(transfer_space))
         .route("/api/spaces/{id}/leave", post(leave_space))
-        .route("/api/spaces/{id}/invites", post(create_invite))
+        .route("/api/spaces/{id}/invites", get(list_invites).post(create_invite))
+        .route("/api/invites/{code}", delete(delete_invite))
         .route("/api/invites/accept", post(accept_invite))
         .route("/api/spaces/{id}/categories", post(create_category))
         .route("/api/categories/{id}", patch(update_category).delete(delete_category))
@@ -525,6 +643,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/spaces/{id}/roles", post(create_role))
         .route("/api/roles/{id}", patch(update_role).delete(delete_role))
         .route("/api/roles/{id}/members/{target}", put(give_role).delete(take_role))
+        .route("/api/spaces/{id}/members/{target}", delete(kick))
+        .route("/api/spaces/{id}/bans", get(list_bans))
+        .route("/api/spaces/{id}/bans/{target}", put(ban).delete(unban))
+        .route("/api/spaces/{id}/mutes/{target}", put(mute))
+        .route("/api/spaces/{id}/audit", get(list_audit))
+        .route("/api/spaces/{id}/bots", get(list_bots).post(create_bot))
+        .route("/api/spaces/{id}/bots/{bot}", delete(delete_bot))
+        .route("/api/webhooks/{token}", post(webhook))
+        .route("/api/alerts", put(set_alert))
         .route("/api/people", get(list_people))
         .route("/api/friends", post(request_friend))
         .route("/api/friends/{id}", put(accept_friend).delete(remove_friend))

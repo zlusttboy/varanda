@@ -18,8 +18,6 @@ pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expir
 const COOKIE: &str = "varanda_sid";
 const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS: i64 = 24 * 60 * 60 * 1000;
-const WINDOW: Duration = Duration::from_secs(10 * 60);
-const MAX_ATTEMPTS: u32 = 10;
 
 /// Cada cálculo de senha usa 16 MB; o servidor grátis tem 512 MB.
 static HASHING: Semaphore = Semaphore::const_new(2);
@@ -28,7 +26,7 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
 }
 
-fn hash_token(token: &str) -> String {
+pub fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
@@ -38,7 +36,7 @@ fn random<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn new_token() -> Result<String> {
+pub fn new_token() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(random::<32>()?))
 }
 
@@ -152,30 +150,44 @@ pub async fn register(db: &Db, body: &Row) -> Result<Row> {
     Ok(user)
 }
 
-/// Tentativas de entrar por usuário.
+/// Quantas vezes algo pode ser feito em um período, por usuário ou webhook.
 // shortcut: em memória, zera ao reiniciar; levar ao banco se houver mais de um servidor.
-#[derive(Default)]
-pub struct Attempts(Mutex<HashMap<String, (u32, Instant)>>);
+pub struct Limit {
+    most: u32,
+    window: Duration,
+    refusal: &'static str,
+    used: Mutex<HashMap<String, (u32, Instant)>>,
+}
 
-impl Attempts {
-    /// Conta antes de conferir a senha, para tentativas simultâneas não passarem do limite.
-    fn count(&self, username: &str) -> Result<()> {
-        let mut attempts = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        attempts.retain(|_, (_, start)| start.elapsed() < WINDOW);
-        let (count, _) = attempts.entry(username.to_owned()).or_insert_with(|| (0, Instant::now()));
-        if *count >= MAX_ATTEMPTS {
-            return Err(fail(StatusCode::TOO_MANY_REQUESTS, "Muitas tentativas. Espere 10 minutos e tente de novo."));
+impl Limit {
+    pub fn logins() -> Self {
+        let refusal = "Muitas tentativas. Espere 10 minutos e tente de novo.";
+        Limit { most: 10, window: Duration::from_secs(10 * 60), refusal, used: Mutex::default() }
+    }
+
+    pub fn hooks() -> Self {
+        let refusal = "Um webhook publica até 30 mensagens por minuto.";
+        Limit { most: 30, window: Duration::from_secs(60), refusal, used: Mutex::default() }
+    }
+
+    /// Conta antes de fazer, para pedidos simultâneos não passarem do limite.
+    pub fn count(&self, who: &str) -> Result<()> {
+        let mut used = self.used.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        used.retain(|_, (_, start)| start.elapsed() < self.window);
+        let (count, _) = used.entry(who.to_owned()).or_insert_with(|| (0, Instant::now()));
+        if *count >= self.most {
+            return Err(fail(StatusCode::TOO_MANY_REQUESTS, self.refusal));
         }
         *count += 1;
         Ok(())
     }
 
-    fn clear(&self, username: &str) {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(username);
+    fn clear(&self, who: &str) {
+        self.used.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(who);
     }
 }
 
-pub async fn login(db: &Db, attempts: &Attempts, body: &Row) -> Result<Row> {
+pub async fn login(db: &Db, attempts: &Limit, body: &Row) -> Result<Row> {
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let password = password_from(body.get("password"))?;
     attempts.count(&username)?;
@@ -191,8 +203,11 @@ pub async fn login(db: &Db, attempts: &Attempts, body: &Row) -> Result<Row> {
     user_by_id(&*db.lease().await?, number(&found, "id")).await
 }
 
-/// Identifica a sessão sem expor o token.
+/// Identifica a sessão sem expor o token. Um robô manda a chave dele em `Authorization: Bot <chave>`.
 pub fn session_key(headers: &HeaderMap) -> Option<String> {
+    if let Some(key) = headers.get(header::AUTHORIZATION) {
+        return key.to_str().ok()?.strip_prefix("Bot ").map(hash_token);
+    }
     let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
     cookies.split(';').find_map(|part| part.trim().strip_prefix(COOKIE)?.strip_prefix('=')).map(hash_token)
 }
@@ -225,9 +240,12 @@ pub async fn require_user(db: &Db, headers: &HeaderMap) -> Result<Row> {
     session_user(db, &key).await?.ok_or_else(refuse)
 }
 
-/// Dono de uma sessão que ainda vale.
+/// Dono de uma sessão que ainda vale, ou o robô dono da chave. O endereço de um webhook não entra por aqui.
 pub async fn session_user(db: &Db, key: &str) -> Result<Option<Row>> {
-    let sql = format!("SELECT {USER} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?");
+    let sql = format!(
+        "SELECT {USER} FROM users u WHERE u.id = (SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2
+         UNION ALL SELECT user_id FROM bots WHERE token_hash = ?1 AND channel_id IS NULL)"
+    );
     Ok(one(&*db.lease().await?, &sql, args![key, now()]).await?)
 }
 

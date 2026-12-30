@@ -94,10 +94,22 @@ fn require_target(access: &Access, target: i64) -> Result<()> {
     Err(fail(StatusCode::NOT_FOUND, "Essa pessoa não está no servidor."))
 }
 
+/// Só se mexe com quem está no servidor e abaixo de quem pede. Ninguém está abaixo de si mesmo.
+pub fn require_lower(access: &Access, user: i64, target: i64) -> Result<()> {
+    require_target(access, target)?;
+    if access.rank(target) >= access.rank(user) {
+        return Err(fail(StatusCode::FORBIDDEN, "Essa pessoa está no mesmo nível ou acima de você."));
+    }
+    Ok(())
+}
+
 pub async fn transfer_space(connection: &Connection, user: i64, space: i64, body: &Row) -> Result<()> {
     let access = require_owner(connection, user, space).await?;
     let target = whole(body.get("userId")).unwrap_or(0);
     require_target(&access, target)?;
+    if one(connection, "SELECT 1 FROM users WHERE id = ? AND bot = 0", args![target]).await?.is_none() {
+        return Err(fail(StatusCode::BAD_REQUEST, "Um robô não pode ser dono do servidor."));
+    }
     run(connection, "UPDATE spaces SET owner_id = ? WHERE id = ?", args![target, space]).await?;
     audit(connection, space, user, "transferiu o servidor").await
 }
@@ -336,12 +348,7 @@ pub async fn set_override(connection: &Connection, user: i64, id: i64, body: &Ro
                 return Err(fail(StatusCode::NOT_FOUND, "Cargo não encontrado."));
             }
         }
-        "user" => {
-            require_target(&access, target)?;
-            if access.rank(target) >= access.rank(user) {
-                return Err(fail(StatusCode::FORBIDDEN, "Essa pessoa está no mesmo nível ou acima de você."));
-            }
-        }
+        "user" => require_lower(&access, user, target)?,
         _ => return Err(fail(StatusCode::BAD_REQUEST, "A exceção precisa ser de um cargo ou de uma pessoa.")),
     }
     let allow = mask(body.get("allow"), CHANNEL_PERMS, "permitir")?;

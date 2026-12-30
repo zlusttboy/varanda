@@ -17,7 +17,7 @@ const CLOSED: &str = "Esta conversa não recebe novas mensagens.";
 /// Os mesmos emojis que a janela oferece.
 const EMOJIS: &str = include_str!("../../emojis.txt");
 /// Traz a mensagem completa de uma vez, porque no Turso cada consulta é uma ida e volta.
-const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id,
+const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, u.bot AS author_bot, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id,
   (SELECT json_object('id', r.id, 'author_name', a.display_name, 'body', substr(r.body, 1, 200))
      FROM messages r JOIN users a ON a.id = r.author_id WHERE r.id = m.reply_to) AS reply,
   (SELECT json_group_array(json_object('emoji', emoji, 'users', json(users))) FROM
@@ -167,6 +167,11 @@ async fn target(connection: &Connection, channel: i64, body: &Row, field: &str, 
 /// `true` se a mensagem é nova; um envio repetido devolve a que já existia.
 pub async fn send_message(connection: &Connection, user: i64, channel: i64, body: &Row) -> Result<(Seen, bool)> {
     let access = require_send(connection, user, channel).await?;
+    insert_message(connection, access, user, channel, body).await
+}
+
+/// Sem conferir permissão: quem chama já conferiu, ou é um webhook preso ao canal.
+pub async fn insert_message(connection: &Connection, access: Access, user: i64, channel: i64, body: &Row) -> Result<(Seen, bool)> {
     let files = file_ids(body)?;
     let content = content(body, !files.is_empty())?;
     let nonce = match body.get("nonce") {

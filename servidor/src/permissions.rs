@@ -14,10 +14,12 @@ pub const MANAGE_MESSAGES: i64 = 4;
 pub const MANAGE_CHANNELS: i64 = 8;
 pub const MANAGE_ROLES: i64 = 16;
 pub const INVITE: i64 = 32;
+pub const KICK: i64 = 64;
+pub const BAN: i64 = 128;
+pub const MUTE: i64 = 256;
 pub const CONNECT: i64 = 512;
 pub const SPEAK: i64 = 1024;
 pub const ADMIN: i64 = 2048;
-/// Inclui expulsar (64), banir (128) e silenciar (256).
 pub const ALL: i64 = 4095;
 pub const DEFAULT: i64 = VIEW | SEND | INVITE | CONNECT | SPEAK;
 /// Numa conversa direta todos podem o mesmo, e ninguém administra.

@@ -1,3 +1,4 @@
+mod alerts;
 mod app;
 mod auth;
 mod db;
@@ -5,6 +6,7 @@ mod errors;
 mod files;
 mod manage;
 mod messages;
+mod moderation;
 mod people;
 mod permissions;
 mod realtime;
@@ -17,7 +19,7 @@ use std::env;
 use std::sync::Arc;
 
 use app::App;
-use auth::Attempts;
+use auth::Limit;
 use db::{Db, Place};
 use realtime::Hub;
 use voice::Voice;
@@ -68,7 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(place, Place::Memory) {
         println!("Só para experimentar: contas e mensagens somem quando ele fecha.");
     }
-    let app = App { db: Db::open(place).await?, origin, attempts: Attempts::default(), hub: Hub::default(), voice: voice()? };
+    let app = App { db: Db::open(place).await?, origin, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()? };
     let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Varanda aberto em {}", app.origin);

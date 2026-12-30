@@ -163,6 +163,7 @@ fn only_friends() -> HttpError {
 pub async fn list_direct(connection: &Connection, user: i64) -> Result<Vec<Row>> {
     let sql = format!(
         "SELECT s.id, NULLIF(s.name, '') AS name, s.owner_id, s.pair_key IS NULL AS grouped, {BLOCKED} AS blocked, c.id AS channel_id,
+           (SELECT level FROM alerts WHERE user_id = mb.user_id AND target = 'channel' AND target_id = c.id) AS alert,
            COALESCE((SELECT created_at FROM messages WHERE channel_id = c.id ORDER BY id DESC LIMIT 1), s.created_at) AS last_at,
            (SELECT json_group_array(json_object('id', id, 'username', username, 'display_name', display_name)) FROM
               (SELECT u.id, u.username, u.display_name FROM members m JOIN users u ON u.id = m.user_id

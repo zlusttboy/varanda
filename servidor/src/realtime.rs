@@ -203,7 +203,8 @@ fn presence(user: i64, online: bool) -> Json {
 
 /// Fecha as conexões cuja sessão deixou de valer.
 pub async fn drop_ended(app: &App) -> Result<()> {
-    let sessions = all(&*app.db.lease().await?, "SELECT token_hash FROM sessions WHERE expires_at > ?", args![now()]).await?;
+    let sql = "SELECT token_hash FROM sessions WHERE expires_at > ? UNION ALL SELECT token_hash FROM bots WHERE channel_id IS NULL";
+    let sessions = all(&*app.db.lease().await?, sql, args![now()]).await?;
     let valid: HashSet<&str> = sessions.iter().map(|row| string(row, "token_hash")).collect();
     app.hub.board().clients.retain(|_, client| valid.contains(client.session.as_str()));
     Ok(())
