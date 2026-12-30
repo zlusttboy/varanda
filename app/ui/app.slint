@@ -89,7 +89,7 @@ component Entrance inherits VerticalLayout {
 
     if root.creating: Field {
         label: "Código do convite";
-        hint: "Só a primeira conta dispensa o convite.";
+        hint: "Peça a quem já está no Varanda.";
         text <=> root.invite-code;
         accepted => { root.submit(); }
     }

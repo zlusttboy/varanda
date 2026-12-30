@@ -86,6 +86,10 @@ async fn receive(db: &Db, id: &str, body: Body) -> Result<(&'static str, i64)> {
             size += chunk.len();
             // Depois do limite, lê sem gravar: assim a resposta 413 chega a quem enviou.
             if size > MAX_FILE {
+                // Um envio sem fim não prende o servidor.
+                if size > 4 * MAX_FILE {
+                    break;
+                }
                 part = Vec::new();
                 continue;
             }

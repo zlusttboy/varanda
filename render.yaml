@@ -1,0 +1,26 @@
+# O Render lê este arquivo para criar o servidor. As chaves são digitadas lá, nunca aqui.
+services:
+  - type: web
+    name: varanda
+    runtime: docker
+    plan: free
+    # Perto do banco: cada pedido faz várias consultas.
+    region: virginia
+    branch: ajusta-telas-entrada
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths: [servidor/**, Cargo.toml, Cargo.lock, emojis.txt, Dockerfile]
+    healthCheckPath: /api/health
+    envVars:
+      - key: FIRST_INVITE
+        generateValue: true
+      - key: TURSO_URL
+        sync: false
+      - key: TURSO_TOKEN
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false

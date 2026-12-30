@@ -27,6 +27,8 @@ pub const MAX_BODY: usize = 1024 * 1024;
 pub struct App {
     pub db: Db,
     pub origin: String,
+    /// Código que a primeira conta precisa informar. Sem ele, ela entra direto, o que só serve para experimentar.
+    pub first_invite: Option<String>,
     pub attempts: Limit,
     pub hooks: Limit,
     pub hub: Hub,
@@ -139,7 +141,7 @@ async fn health() -> Json<Value> {
 }
 
 async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
-    let user = auth::register(&app.db, &body).await?;
+    let user = auth::register(&app.db, app.first_invite.as_deref(), &body).await?;
     let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
     let connection = app.db.lease().await?;
     for space in all(&connection, "SELECT space_id FROM members WHERE user_id = ?", args![int(&user, "id")]).await? {

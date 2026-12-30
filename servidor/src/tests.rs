@@ -53,8 +53,12 @@ impl Server {
     }
 
     async fn with(voice: Option<Voice>) -> Self {
+        Server::open(voice, None).await
+    }
+
+    async fn open(voice: Option<Voice>, first_invite: Option<String>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -147,6 +151,27 @@ async fn first_account_is_admin_and_the_rest_need_a_valid_invite() {
     assert_eq!(server.join("leo", "uma-vez").await.status, 403);
     let connection = server.0.db.lease().await.unwrap();
     assert!(one(&connection, "SELECT 1 FROM members WHERE space_id = 1 AND user_id = 2", args![]).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_become_the_admin_of_a_new_server() {
+    let server = Server::open(None, Some("codigo-do-dono".into())).await;
+    assert_eq!((server.join("intruso", "").await.status, server.join("intruso", "chute").await.status), (403, 403));
+    let owner = server.join("dona", "codigo-do-dono").await;
+    assert_eq!((owner.status, &owner.body["user"]["admin"]), (201, &json!(1)));
+    // O código só vale para a primeira conta.
+    assert_eq!(server.join("ana", "codigo-do-dono").await.status, 403);
+}
+
+#[tokio::test]
+async fn a_flood_of_logins_is_turned_away_instead_of_piling_up() {
+    let server = Server::start().await;
+    let tries = (0..60).map(|number| {
+        let server = &server;
+        async move { server.login(&format!("pessoa{number}"), "errada").await.status }
+    });
+    let statuses = futures_util::future::join_all(tries).await;
+    assert!(statuses.contains(&401) && statuses.contains(&429));
 }
 
 #[tokio::test]

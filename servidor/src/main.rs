@@ -65,12 +65,16 @@ async fn stop() {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = setting("PORT").unwrap_or_else(|| "4310".into());
     let host = setting("HOST").unwrap_or_else(|| "127.0.0.1".into());
-    let origin = setting("ORIGIN").unwrap_or_else(|| format!("http://localhost:{port}"));
+    let origin = setting("ORIGIN").or_else(|| setting("RENDER_EXTERNAL_URL")).unwrap_or_else(|| format!("http://localhost:{port}"));
     let place = place()?;
+    let first_invite = setting("FIRST_INVITE");
     if matches!(place, Place::Memory) {
         println!("Só para experimentar: contas e mensagens somem quando ele fecha.");
+    } else if first_invite.is_none() {
+        // Sem isto, o primeiro estranho a achar o endereço viraria o administrador.
+        return Err("Preencha FIRST_INVITE com o código que a primeira conta vai usar.".into());
     }
-    let app = App { db: Db::open(place).await?, origin, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()? };
+    let app = App { db: Db::open(place).await?, origin, first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()? };
     let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Varanda aberto em {}", app.origin);

@@ -1,0 +1,8 @@
+*
+!Cargo.toml
+!Cargo.lock
+!emojis.txt
+!servidor
+!app/Cargo.toml
+!app/build.rs
+!app/src/main.rs

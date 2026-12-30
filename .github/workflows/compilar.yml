@@ -80,6 +80,44 @@ jobs:
       - run: cargo metadata --format-version 1 > /dev/null; git diff Cargo.lock
         if: failure()
 
+  # A mesma imagem que vai ao ar, com um banco igual ao do Turso.
+  imagem:
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir -p saida
+          set -o pipefail
+          bash servidor/ensaio.sh 2>&1 | tee saida/imagem.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida-imagem
+          path: saida
+
+  # Falhas de segurança já conhecidas nas bibliotecas.
+  falhas:
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          gh release download cargo-audit/v0.23.0 -R rustsec/rustsec -p 'cargo-audit-x86_64-unknown-linux-gnu-*.tgz' -O audit.tgz
+          tar xzf audit.tgz --strip-components=1
+          mkdir -p saida
+          set -o pipefail
+          ./cargo-audit audit 2>&1 | tee saida/falhas.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida-falhas
+          path: saida
+
   app:
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
     if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') }}
@@ -165,7 +203,7 @@ jobs:
   # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
   # e ele não executa o código do projeto.
   guardar:
-    needs: [app, checar, servidor]
+    needs: [app, checar, servidor, imagem, falhas]
     # Também quando um teste falha: a foto ajuda a achar o motivo.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -179,7 +217,7 @@ jobs:
       RUN: ${{ github.run_id }}
     steps:
       - run: |
-          for parte in saida-servidor saida-peso; do gh run download "$RUN" -n "$parte" -D saida || true; done
+          for parte in saida-servidor saida-peso saida-imagem saida-falhas; do gh run download "$RUN" -n "$parte" -D saida || true; done
           for nome in telas saida; do
             gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
             (

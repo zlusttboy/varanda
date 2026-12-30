@@ -8,7 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use libsql::Connection;
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::db::{Db, Row, args, begin, number, one, run};
 use crate::errors::{Result, fail, internal, text};
@@ -21,6 +21,12 @@ const RESET_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Cada cálculo de senha usa 16 MB; o servidor grátis tem 512 MB.
 static HASHING: Semaphore = Semaphore::const_new(2);
+/// Quem pode esperar por esse cálculo. Sem um teto, uma enxurrada de tentativas travaria o servidor para todos.
+static ENTERING: Semaphore = Semaphore::const_new(20);
+
+fn enter() -> Result<SemaphorePermit<'static>> {
+    ENTERING.try_acquire().map_err(|_| fail(StatusCode::TOO_MANY_REQUESTS, "Muita gente entrando agora. Espere um pouco e tente de novo."))
+}
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
@@ -93,16 +99,17 @@ async fn user_by_id(connection: &Connection, id: i64) -> Result<Row> {
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Pessoa não encontrada."))
 }
 
-async fn may_register(connection: &Connection, invite: &str) -> Result<bool> {
+async fn may_register(connection: &Connection, invite: &str, first_invite: Option<&str>) -> Result<bool> {
     if one(connection, "SELECT 1 FROM users LIMIT 1", args![]).await?.is_none() {
-        return Ok(true);
+        return Ok(first_invite.is_none_or(|code| code == invite));
     }
     let sql = format!("SELECT 1 FROM invites WHERE code = ? AND {VALID_INVITE}");
     Ok(one(connection, &sql, args![invite, now()]).await?.is_some())
 }
 
-/// A primeira conta administra a instalação; as outras precisam de convite.
-pub async fn register(db: &Db, body: &Row) -> Result<Row> {
+/// A primeira conta administra a instalação e usa o código definido por quem hospeda; as outras precisam de convite.
+pub async fn register(db: &Db, first_invite: Option<&str>, body: &Row) -> Result<Row> {
+    let _place = enter()?;
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.';
     if username.len() < 3 || !username.chars().all(valid) {
@@ -118,7 +125,7 @@ pub async fn register(db: &Db, body: &Row) -> Result<Row> {
     let refuse = || fail(StatusCode::FORBIDDEN, "Este convite não vale mais. Peça outro a quem convidou você.");
 
     // Confere antes de calcular a senha, que é caro; a decisão final fica na transação.
-    if !may_register(&*db.lease().await?, invite).await? {
+    if !may_register(&*db.lease().await?, invite, first_invite).await? {
         return Err(refuse());
     }
     let hash = hash_password(password).await?;
@@ -188,6 +195,7 @@ impl Limit {
 }
 
 pub async fn login(db: &Db, attempts: &Limit, body: &Row) -> Result<Row> {
+    let _place = enter()?;
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let password = password_from(body.get("password"))?;
     attempts.count(&username)?;
