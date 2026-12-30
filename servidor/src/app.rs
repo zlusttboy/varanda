@@ -139,8 +139,12 @@ async fn not_found() -> HttpError {
     fail(StatusCode::NOT_FOUND, "Não encontrado.")
 }
 
-async fn health() -> Json<Value> {
-    done()
+/// Diz também que versão do app o servidor oferece, para conferir de fora se ela subiu.
+async fn health(State(app): Shared) -> Json<Value> {
+    match &app.program {
+        Some(program) => Json(json!({ "ok": true, "build": program.info["build"] })),
+        None => done(),
+    }
 }
 
 async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {

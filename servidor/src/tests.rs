@@ -149,6 +149,7 @@ async fn only_members_download_the_program_and_a_half_written_one_is_ignored() {
     let server = Server::offering(None, None, Program::open(&folder)).await;
     let owner = server.owner().await;
     std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(server.must("GET", "/api/health", "", json!({})).await, json!({ "ok": true, "build": 7 }));
     for path in ["/api/program", "/api/program/file"] {
         assert_eq!(server.status("GET", path, "", json!({})).await, 401);
     }
