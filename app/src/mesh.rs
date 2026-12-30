@@ -327,10 +327,10 @@ impl Mesh {
                 let Some(encoding) = parameters.encodings.first_mut() else { continue };
                 encoding.active = self.on[slot] && peer.watching;
                 let (most, frames, smaller) = match (slot, crowd) {
-                    (SCREEN, 0..=2) => (2_500_000, screen::FRAMES, 1.0),
+                    (SCREEN, 0 | 1 | 2) => (2_500_000, screen::FRAMES, 1.0),
                     (SCREEN, _) => (1_500_000, screen::FRAMES, 1.5),
-                    (_, 0..=1) => (1_200_000, 24, 1.0),
-                    (_, 2..=3) => (600_000, 24, 2.0),
+                    (_, 0 | 1) => (1_200_000, 24, 1.0),
+                    (_, 2 | 3) => (600_000, 24, 2.0),
                     _ => (300_000, 15, 3.0),
                 };
                 encoding.max_bitrate = Some(most);
