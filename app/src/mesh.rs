@@ -29,10 +29,15 @@ const FINDING: Duration = Duration::from_secs(15);
 /// Quem caiu do servidor continua na chamada por este tempo, enquanto volta.
 const GRACE: Duration = Duration::from_secs(20);
 
+/// Bits por segundo do som da tela.
+const MUSIC: u32 = 128_000;
+
 /// Posição de cada mídia na ligação, igual dos dois lados.
 pub const VOICE: usize = 0;
 pub const CAMERA: usize = 1;
 pub const SCREEN: usize = 2;
+/// Som dos programas, junto com a tela.
+pub const SOUND: usize = 3;
 
 /// O que uma ligação conta, com o número dela, para o que sobrou de uma antiga não valer.
 pub type Note = (i64, u64, Heard);
@@ -76,9 +81,10 @@ pub struct Mesh {
     pub voice: NativeAudioSource,
     pub camera: NativeVideoSource,
     pub screen: NativeVideoSource,
-    tracks: [MediaStreamTrack; 3],
-    /// Se a câmera e a tela estão saindo.
-    on: [bool; 3],
+    pub sound: NativeAudioSource,
+    tracks: [MediaStreamTrack; 4],
+    /// Se cada mídia está saindo.
+    on: [bool; 4],
     watching: bool,
     peers: HashMap<i64, Peer>,
     count: u64,
@@ -93,12 +99,14 @@ impl Mesh {
         let voice = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
         let camera = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
         let screen = NativeVideoSource::new(VideoResolution { width: LARGEST.0, height: LARGEST.1 }, true);
+        let sound = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
         let tracks = [
             factory.create_audio_track("voz", voice.clone()).into(),
             factory.create_video_track("camera", camera.clone()).into(),
             factory.create_video_track("tela", screen.clone()).into(),
+            factory.create_audio_track("som da tela", sound.clone()).into(),
         ];
-        Mesh { me, factory, voice, camera, screen, tracks, on: [true, false, false], watching: true, peers: HashMap::new(), count: 0, notes, letters }
+        Mesh { me, factory, voice, camera, screen, sound, tracks, on: [true, false, false, false], watching: true, peers: HashMap::new(), count: 0, notes, letters }
     }
 
     fn write(&self, person: i64, letter: Value) {
@@ -129,7 +137,7 @@ impl Mesh {
             let slot = event.transceiver.mid().and_then(|mid| mid.parse().ok()).unwrap_or(usize::MAX);
             let _ = notes.send((person, number, Heard::Track(slot, event.track)));
         })));
-        // As três mídias entram já na abertura e só ligam e desligam depois, sem negociar de novo.
+        // As mídias entram já na abertura e só ligam e desligam depois, sem negociar de novo.
         let senders: Vec<RtpSender> = self.tracks.iter().filter_map(|track| connection.add_track(track.clone(), &["varanda"]).ok()).collect();
         if senders.len() != self.tracks.len() {
             connection.close();
@@ -245,7 +253,7 @@ impl Mesh {
 
     async fn accept(&mut self, person: i64, letter: &Value, kind: SdpType) {
         let Some(peer) = self.peers.get_mut(&person) else { return };
-        let Ok(text) = SessionDescription::parse(letter["sdp"].as_str().unwrap_or_default(), kind) else { return };
+        let Ok(text) = SessionDescription::parse(&richer(letter["sdp"].as_str().unwrap_or_default()), kind) else { return };
         let connection = peer.connection.clone();
         if connection.set_remote_description(text).await.is_err() {
             return;
@@ -325,6 +333,12 @@ impl Mesh {
             for (slot, sender) in peer.senders.iter().enumerate().skip(CAMERA) {
                 let mut parameters = sender.parameters();
                 let Some(encoding) = parameters.encodings.first_mut() else { continue };
+                if slot == SOUND {
+                    encoding.active = self.on[slot];
+                    encoding.max_bitrate = Some(MUSIC as u64);
+                    let _ = sender.set_parameters(parameters);
+                    continue;
+                }
                 encoding.active = self.on[slot] && peer.watching;
                 let (most, frames, smaller) = match (slot, crowd) {
                     (SCREEN, 0 | 1 | 2) => (2_500_000, screen::FRAMES, 1.0),
@@ -340,6 +354,18 @@ impl Mesh {
             }
         }
     }
+}
+
+/// Pede ao codificador qualidade de música para o som da tela. Sem isto, ele trata jogo e filme como voz.
+pub fn richer(description: &str) -> String {
+    let parts = description.split("\r\nm=").map(|part| {
+        let opus = part.lines().find_map(|line| line.strip_prefix("a=rtpmap:")?.split_once(" opus/")).map(|(number, _)| number);
+        match opus.filter(|_| part.contains(&format!("a=mid:{SOUND}\r\n"))) {
+            Some(number) => part.replace(&format!("a=fmtp:{number} "), &format!("a=fmtp:{number} stereo=1;maxaveragebitrate={MUSIC};")),
+            None => part.to_owned(),
+        }
+    });
+    parts.collect::<Vec<_>>().join("\r\nm=")
 }
 
 impl Drop for Mesh {

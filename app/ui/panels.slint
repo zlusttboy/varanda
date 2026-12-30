@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
 import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider } from "widgets.slint";
@@ -1516,6 +1516,53 @@ component Screens inherits Frame {
             }
         }
     }
+
+    if Home.sources.length > 0: Line { }
+
+    if Home.sources.length > 0: ProgramList { }
+}
+
+/// Quais programas os outros ouvem junto com a tela.
+component ProgramList inherits VerticalLayout {
+    spacing: 4px;
+
+    Heading {
+        text: "Sons que eles podem ouvir";
+    }
+
+    for item[index] in Home.programs: Check {
+        text: item.label;
+        checked: item.on;
+        toggled => { Home.toggle-program(index); }
+    }
+
+    Text {
+        text: "Vale para a tela inteira. Ao mostrar uma janela, passa só o som dela.";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+}
+
+component Programs inherits Frame {
+    title: "Som da tela";
+    wide: 520px;
+    init => { self.rest(); }
+
+    ProgramList { }
+}
+
+component About inherits Frame {
+    title: "Sobre o Varanda";
+    init => { self.rest(); }
+
+    HorizontalLayout {
+        alignment: center;
+
+        AboutSlint {
+            preferred-width: 260px;
+        }
+    }
 }
 
 component Sounds inherits Frame {
@@ -1771,6 +1818,8 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.volume: Volume { }
     if Home.panel == Panel.watch: Watch { }
     if Home.panel == Panel.alerts: Alerts { }
+    if Home.panel == Panel.programs: Programs { }
+    if Home.panel == Panel.about: About { }
     if Home.panel == Panel.bans: Ledger {
         title: "Pessoas banidas";
         empty: "Ninguém foi banido.";

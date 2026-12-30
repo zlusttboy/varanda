@@ -7,6 +7,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
 use crate::call::{self, Key, News, Order, Setup, Shown, Sight};
+use crate::programs::{self, Allowed, Program};
 use crate::screen::{self, Source};
 use crate::sound::{self, Gadget};
 use crate::{SeatItem, camera, keys};
@@ -61,10 +62,18 @@ impl State {
 }
 
 /// Microfones, saídas de som e câmeras ligados ao computador.
-#[derive(Default)]
 pub(super) struct Shelf {
     gadgets: [Vec<Gadget>; 3],
     sources: Vec<Source>,
+    /// Programas com som aberto, e quais os outros podem ouvir. A escolha vale até fechar o Varanda.
+    programs: Vec<Program>,
+    allowed: Allowed,
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Shelf { gadgets: Default::default(), sources: Vec::new(), programs: Vec::new(), allowed: Allowed { chosen: HashMap::new(), others: true } }
+    }
 }
 
 impl Varanda {
@@ -156,7 +165,7 @@ impl Varanda {
             let (setup, orders, news, sight) = {
                 let settings = this.settings.borrow().clone();
                 let mut state = this.state.borrow_mut();
-                let (me, people) = (state.me, state.company());
+                let (me, people, allowed) = (state.me, state.company(), state.shelf.allowed.clone());
                 let Some(call) = state.call.as_mut().filter(|call| call.turn == turn) else { return };
                 let pass = match pass {
                     Ok(pass) => pass,
@@ -178,6 +187,7 @@ impl Varanda {
                     talk_key: settings.talk_key,
                     volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
                     gadgets: settings.gadgets,
+                    allowed,
                 };
                 let (sender, news) = unbounded_channel();
                 (setup, (wanted, sender), news, call.sight.clone())
@@ -254,7 +264,7 @@ impl Varanda {
         self.report();
         // Um painel da chamada não faz sentido sem ela.
         self.home(|home| {
-            if matches!(home.get_panel(), Panel::Watch | Panel::Screens | Panel::Sounds | Panel::Volume) {
+            if matches!(home.get_panel(), Panel::Watch | Panel::Screens | Panel::Programs | Panel::Sounds | Panel::Volume) {
                 self.close_panel();
             }
         });
@@ -302,6 +312,7 @@ impl Varanda {
         }
         self.state.borrow_mut().shelf.sources.clear();
         self.open_panel(Panel::Screens, 0);
+        self.look_for_programs();
         let this = self.clone();
         self.spawn(async move {
             let sources = this.run(heavy(screen::sources)).await.unwrap_or_default();
@@ -311,6 +322,44 @@ impl Varanda {
             this.state.borrow_mut().shelf.sources = sources;
             this.paint();
         });
+    }
+
+    /// Muda o que os outros ouvem sem parar de mostrar a tela.
+    pub(super) fn open_programs(&self) {
+        self.open_panel(Panel::Programs, 0);
+        self.look_for_programs();
+    }
+
+    fn look_for_programs(&self) {
+        let this = self.clone();
+        self.spawn(async move {
+            let programs = this.run(heavy(programs::programs)).await.unwrap_or_default();
+            this.state.borrow_mut().shelf.programs = programs;
+            this.paint();
+        });
+    }
+
+    /// A última linha vale para os programas que tocarem depois.
+    pub(super) fn toggle_program(&self, index: usize) {
+        let allowed = {
+            let Shelf { programs, allowed, .. } = &mut self.state.borrow_mut().shelf;
+            match programs.get(index) {
+                Some(program) => {
+                    let now = !allowed.passes(&program.path);
+                    allowed.chosen.insert(program.path.clone(), now);
+                }
+                None => {
+                    // Quem já está na lista fica como aparece nela.
+                    for program in programs.iter() {
+                        let now = allowed.passes(&program.path);
+                        allowed.chosen.insert(program.path.clone(), now);
+                    }
+                    allowed.others = !allowed.others;
+                }
+            }
+            allowed.clone()
+        };
+        self.with_call(|call| call.order(Order::Allow(allowed)));
     }
 
     pub(super) fn pick_screen(&self, index: usize) {
@@ -611,6 +660,12 @@ impl Varanda {
     }
 
     pub(super) fn paint_call_panel(&self, home: &Home, panel: Panel, state: &State) {
+        if matches!(panel, Panel::Screens | Panel::Programs) {
+            let Shelf { programs, allowed, .. } = &state.shelf;
+            let rows = programs.iter().map(|program| CheckItem { id: 0, label: program.name.as_str().into(), on: allowed.passes(&program.path) });
+            let later = CheckItem { id: 0, label: "Programas que tocarem depois".into(), on: allowed.others };
+            view::sync(&self.lists.programs, rows.chain([later]).collect());
+        }
         let settings = self.settings.borrow();
         match panel {
             Panel::Voice => {

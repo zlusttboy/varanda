@@ -34,6 +34,7 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 use crate::camera::{self, Shot, Switch};
 use crate::keys;
 use crate::mesh::{self, Mesh, Step};
+use crate::programs::{self, Allowed};
 use crate::screen::{self, Source};
 use crate::sound::{self, BLOCK, Echo, Mixer, RATE, locked};
 
@@ -66,6 +67,8 @@ pub enum Order {
     Deafened(bool),
     Camera(bool),
     Screen(Option<Source>),
+    /// Que programas os outros ouvem junto com a tela inteira.
+    Allow(Allowed),
     Volume(i64, f32),
     /// Tecla de falar; 0 deixa o microfone sempre aberto.
     TalkKey(i32),
@@ -124,6 +127,7 @@ pub struct Setup {
     pub talk_key: i32,
     pub volumes: HashMap<i64, f32>,
     pub gadgets: Gadgets,
+    pub allowed: Allowed,
 }
 
 /// Última imagem de cada vídeo e o tamanho em que ela aparece.
@@ -193,6 +197,17 @@ enum Inside {
     /// O aparelho de som sumiu.
     MicrophoneLost,
     SpeakerLost,
+    /// O Windows não deixou ouvir os programas.
+    SoundRefused,
+}
+
+/// O som dos programas, que sai junto com a tela.
+struct Playing {
+    publication: Option<LocalTrackPublication>,
+    allowed: Arc<Mutex<Allowed>>,
+    /// Mostra a tela inteira: segue a escolha da pessoa, e não o programa de uma janela.
+    whole: bool,
+    _switch: Switch,
 }
 
 /// Vídeo que sai daqui.
@@ -220,8 +235,10 @@ fn hear_level(loud: &Loud, person: i64, samples: &[i16]) {
 struct Call {
     link: Link,
     people: HashMap<i64, Shown>,
-    /// Quem está com o microfone desligado: o que chegar dele não toca.
-    quiet: Arc<Mutex<HashSet<i64>>>,
+    /// Pessoa e mídia que ela desligou: o que chegar por ali não toca.
+    quiet: Arc<Mutex<HashSet<(i64, usize)>>>,
+    allowed: Allowed,
+    shared: Option<Playing>,
     loud: Loud,
     speaking: HashSet<i64>,
     shaky: bool,
@@ -356,6 +373,9 @@ impl Call {
         let sending = if screen { self.screen.take() } else { self.camera.take() };
         let Some(Sending { publication, switch }) = sending else { return };
         drop(switch);
+        if screen {
+            self.stop_sound().await;
+        }
         match &mut self.link {
             Link::Direct(mesh) => mesh.turn(if screen { mesh::SCREEN } else { mesh::CAMERA }, false),
             Link::Relay(room) => {
@@ -371,6 +391,49 @@ impl Call {
             self.sight.drop_key(key);
             self.tell(News::Gone(key));
             self.tell(News::Camera(false));
+        }
+    }
+
+    async fn start_sound(&mut self, wanted: &Source) {
+        let (source, publication) = match &mut self.link {
+            Link::Direct(mesh) => {
+                mesh.turn(mesh::SOUND, true);
+                (mesh.sound.clone(), None)
+            }
+            Link::Relay(room) => {
+                let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
+                let track = LocalAudioTrack::create_audio_track("som da tela", RtcAudioSource::Native(source.clone()));
+                let options = TrackPublishOptions { source: TrackSource::ScreenshareAudio, dtx: false, ..Default::default() };
+                let Ok(publication) = room.local_participant().publish_track(LocalTrack::Audio(track), options).await else {
+                    return self.tell(News::Trouble("A tela está sem som: não foi possível mandar o som.".into()));
+                };
+                (source, Some(publication))
+            }
+        };
+        let allowed = if wanted.window { Allowed::only(wanted.id) } else { self.allowed.clone() };
+        let allowed = Arc::new(Mutex::new(allowed));
+        let (blocks, mut heard) = unbounded_channel::<Vec<i16>>();
+        let inside = self.inside.clone();
+        let switch = programs::start(allowed.clone(), move |block| drop(blocks.send(block)), move || drop(inside.send(Inside::SoundRefused)));
+        // Termina quando a captura é solta.
+        tokio::spawn(async move {
+            while let Some(block) = heard.recv().await {
+                let frame = AudioFrame { data: block.into(), sample_rate: RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
+                let _ = source.capture_frame(&frame).await;
+            }
+        });
+        self.shared = Some(Playing { publication, allowed, whole: !wanted.window, _switch: switch });
+    }
+
+    async fn stop_sound(&mut self) {
+        let Some(playing) = self.shared.take() else { return };
+        match &mut self.link {
+            Link::Direct(mesh) => mesh.turn(mesh::SOUND, false),
+            Link::Relay(room) => {
+                if let Some(publication) = playing.publication {
+                    let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+                }
+            }
         }
     }
 
@@ -402,6 +465,7 @@ impl Call {
         self.stop_video(true).await;
         let source = self.video_source(true);
         let (target, inside) = (source.clone(), self.inside.clone());
+        let shown = wanted.clone();
         let mut whole = I420Buffer::new(2, 2);
         let shot = move |shot: livekit::webrtc::desktop_capturer::DesktopFrame| {
             let (width, height) = (shot.width() as u32, shot.height() as u32);
@@ -420,6 +484,9 @@ impl Call {
         };
         let switch = screen::start(wanted, shot, move |problem| drop(inside.send(Inside::ScreenLost(problem))));
         self.screen = self.publish_video(source, true, switch).await;
+        if self.screen.is_some() {
+            self.start_sound(&shown).await;
+        }
         self.report(true);
     }
 
@@ -440,8 +507,10 @@ impl Call {
                 let mut voice = NativeAudioStream::new(track, RATE as i32, 1);
                 tokio::spawn(async move {
                     while let Some(frame) = voice.next().await {
-                        if !locked(&quiet).contains(&from) {
-                            hear_level(&loud, from, &frame.data);
+                        if !locked(&quiet).contains(&(from, slot)) {
+                            if slot == mesh::VOICE {
+                                hear_level(&loud, from, &frame.data);
+                            }
                             locked(&mixer).voice(&line, from, &frame.data);
                         }
                     }
@@ -469,7 +538,7 @@ impl Call {
         match step {
             Step::Track(from, slot, track) => self.receive_direct(from, slot, track),
             Step::Gone(from) => {
-                for slot in [mesh::VOICE, mesh::CAMERA, mesh::SCREEN] {
+                for slot in [mesh::VOICE, mesh::CAMERA, mesh::SCREEN, mesh::SOUND] {
                     let line = format!("{from}/{slot}");
                     if let Some(task) = self.playing.remove(&line) {
                         task.abort();
@@ -492,7 +561,11 @@ impl Call {
     async fn meet(&mut self, people: HashMap<i64, Shown>, first: bool) {
         let Link::Direct(mesh) = &mut self.link else { return };
         mesh.people(people.keys().copied()).await;
-        *locked(&self.quiet) = people.iter().filter(|(_, shown)| shown.muted).map(|(person, _)| *person).collect();
+        *locked(&self.quiet) = people
+            .iter()
+            .flat_map(|(person, shown)| [(shown.muted, (*person, mesh::VOICE)), (!shown.screen, (*person, mesh::SOUND))])
+            .filter_map(|(off, line)| off.then_some(line))
+            .collect();
         let old = std::mem::replace(&mut self.people, people);
         for (person, was) in &old {
             let now = self.people.get(person).copied().unwrap_or(*was);
@@ -611,6 +684,12 @@ impl Call {
             Order::Camera(false) => self.stop_video(false).await,
             Order::Screen(Some(source)) if self.speak => self.start_screen(source).await,
             Order::Screen(None) => self.stop_video(true).await,
+            Order::Allow(allowed) => {
+                if let Some(playing) = self.shared.as_ref().filter(|playing| playing.whole) {
+                    *locked(&playing.allowed) = allowed.clone();
+                }
+                self.allowed = allowed;
+            }
             Order::Volume(person, volume) => locked(&self.mixer).volume(person, volume),
             Order::Gadgets(gadgets) => {
                 let old = std::mem::replace(&mut self.gadgets, gadgets);
@@ -658,6 +737,7 @@ impl Call {
                 self.stop_video(true).await;
                 self.tell(News::Trouble(problem));
             }
+            Inside::SoundRefused => self.tell(News::Trouble("O Windows não deixou passar o som. A tela continua, sem ele.".into())),
             // O aparelho sumiu: volta para o padrão do Windows, com um respiro para ele se ajeitar.
             Inside::SpeakerLost => {
                 sleep(Duration::from_millis(500)).await;
@@ -725,6 +805,8 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
         link,
         people: HashMap::new(),
         quiet: Arc::default(),
+        allowed: setup.allowed,
+        shared: None,
         loud: Arc::default(),
         speaking: HashSet::new(),
         shaky: false,

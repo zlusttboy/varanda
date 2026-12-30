@@ -86,7 +86,8 @@ Regras:
 - Cada vídeo sai uma vez para cada pessoa, então fica menor com mais gente. O planejado é cerca de 8 pessoas em voz e 4 com câmera ou tela.
 - Se dois computadores não se acham em 15 segundos, a chamada inteira muda para o LiveKit, com um passe curto do servidor. A chave do LiveKit nunca vai para o app.
 - Na ligação direta, quem está na chamada consegue descobrir o endereço de internet dos outros.
-- O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit. A tela é mostrada sem o som do computador.
+- O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit.
+- A tela inteira passa o som só dos programas que a pessoa permite, e uma janela passa só o som dela. O Windows entrega o som de um programa junto com o dos que ele abriu; quem abriu um programa proibido fica de fora, para nada vazar. As vozes da chamada nunca voltam. Os sons do próprio Windows não passam.
 - Os ajustes deste computador (aparelhos de voz, tecla de falar, volumes e o que acontece ao fechar a janela) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
 - Fechar a janela deixa o Varanda ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
 - Robôs usam só as rotas deles, com os cargos que receberem. Um webhook só escreve texto no canal dele. O banco guarda o resumo da chave, nunca a chave.

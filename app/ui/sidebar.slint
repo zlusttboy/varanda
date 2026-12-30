@@ -334,6 +334,15 @@ component Switcher inherits VerticalLayout {
                 Home.open-panel(Panel.join, 0);
             }
         }
+
+        ActionRow {
+            icon: @image-url("icones/sobre.svg");
+            label: "Sobre o Varanda";
+            clicked => {
+                root.open = false;
+                Home.open-panel(Panel.about, 0);
+            }
+        }
     }
 
     Rectangle {

@@ -398,6 +398,7 @@ struct Lists {
     rules: Rc<VecModel<RuleItem>>,
     seats: Rc<VecModel<SeatItem>>,
     ledger: Rc<VecModel<LedgerItem>>,
+    programs: Rc<VecModel<CheckItem>>,
 }
 
 type Bell = Box<dyn Fn(&str, &str)>;
@@ -486,6 +487,7 @@ impl Varanda {
         home.set_rules(self.lists.rules.clone().into());
         home.set_seats(self.lists.seats.clone().into());
         home.set_ledger(self.lists.ledger.clone().into());
+        home.set_programs(self.lists.programs.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         home.on_tile(view::tile);
@@ -669,6 +671,8 @@ impl Varanda {
         on!(home.on_toggle_deaf, |this| this.toggle_deaf());
         on!(home.on_toggle_camera, |this| this.toggle_camera());
         on!(home.on_toggle_screen, |this| this.toggle_screen());
+        on!(home.on_toggle_program, |this, index| this.toggle_program(index as usize));
+        on!(home.on_open_programs, |this| this.open_programs());
         on!(home.on_pick_screen, |this, index| this.pick_screen(index as usize));
         on!(home.on_go_to_call, |this| this.go_to_call());
         on!(home.on_show_stage, |this, on| {

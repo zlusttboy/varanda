@@ -8,6 +8,7 @@ mod files;
 mod home;
 mod keys;
 mod mesh;
+mod programs;
 mod screen;
 mod settings;
 mod sound;

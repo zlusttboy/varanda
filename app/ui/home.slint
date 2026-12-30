@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about }
 
 export struct Tile { first: color, second: color, corners: string, center: string }
 
@@ -179,6 +179,8 @@ export global Home {
     in property <image> watched;
     in property <bool> watched-screen;
     in property <[CheckItem]> sources;
+    /// Programas que os outros podem ouvir junto com a tela inteira.
+    in property <[CheckItem]> programs;
     in property <[string]> sounds;
     in property <[string]> microphones;
     in property <int> microphone;
@@ -342,6 +344,8 @@ export global Home {
     /// Abre a escolha da tela ou, se já há uma saindo, para.
     callback toggle-screen();
     callback pick-screen(index: int);
+    callback open-programs();
+    callback toggle-program(index: int);
     callback go-to-call();
     callback show-stage(on: bool);
     callback play-sound(index: int);

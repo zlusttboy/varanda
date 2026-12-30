@@ -12,6 +12,7 @@ use futures_util::StreamExt;
 use livekit::options::TrackPublishOptions;
 use livekit::prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
 use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::media_stream_track::MediaStreamTrack;
@@ -34,6 +35,7 @@ use crate::call::{Gadgets, picture, shrink};
 use crate::home::Varanda;
 use crate::mesh::{self, Mesh, Step};
 use crate::settings::Settings;
+use crate::programs::{Allowed, plan, programs};
 use crate::sound::{self, BLOCK, Mixer};
 use crate::tray::{self, Tap};
 use crate::{AppWindow, Home, LedgerItem, MessageItem, Panel, Theme, files, view};
@@ -838,6 +840,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_panel(Panel::Voice, 0);
     screen.turn();
     screen.photo("ajustes-de-voz", 1100, 720);
+    screen.home().invoke_open_panel(Panel::About, 0);
+    screen.photo("sobre", 1100, 720);
     screen.home().invoke_open_panel(Panel::Sounds, 0);
     screen.home().invoke_play_sound(0);
     screen.photo("sons", 1100, 720);
@@ -861,9 +865,20 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_toggle_screen();
     screen.until("listar as telas", |home| home.get_sources().row_count() > 0);
     screen.photo("mostrar-tela", 1100, 720);
+    screen.photo("mostrar-tela-estreita", 720, 660);
+    // Quem tocar depois passa, até a pessoa tirar.
+    let later = |home: &Home| home.get_programs().iter().last().unwrap().on;
+    assert!(later(&screen.home()));
+    let last_row = screen.home().get_programs().row_count() as i32 - 1;
+    screen.home().invoke_toggle_program(last_row);
+    assert!(!later(&screen.home()));
+    screen.home().invoke_toggle_program(last_row);
     screen.home().invoke_pick_screen(0);
     screen.until("mostrar a tela para a amiga", |home| home.get_screen_on() && guest.seen.lock().unwrap().screens.contains("1"));
     screen.photo("mostrando-a-tela", 1100, 720);
+    screen.home().invoke_open_programs();
+    screen.photo("som-da-tela", 1100, 720);
+    screen.home().invoke_close_panel();
     screen.home().invoke_toggle_screen();
     screen.until("parar de mostrar a tela", |home| !home.get_screen_on());
 
@@ -1209,4 +1224,99 @@ fn an_alert_is_cut_to_fit_without_breaking_an_emoji() {
     let mut place = [0u16; 7];
     tray::write(&mut place, "olá 🎲🎲");
     assert_eq!(String::from_utf16(&place).unwrap(), "olá 🎲\0");
+}
+
+#[test]
+fn only_allowed_programs_are_heard_and_a_forbidden_one_never_leaks() {
+    // O 1 abriu o 2 e o 3; o 3 abriu o 4.
+    let parents = [(2, 1), (3, 1), (4, 3)].into();
+    let heard = |sounding: &[(u32, bool)]| plan(sounding, &parents);
+    assert_eq!(heard(&[(2, true), (4, false)]), [2]);
+    // Capturar o 1 traria o som do 4, que não pode.
+    assert_eq!(heard(&[(1, true), (2, true), (4, false)]), [2]);
+    // Podendo todos, o 1 já traz o 4: não vem em dobro.
+    assert_eq!(heard(&[(4, true), (1, true)]), [1]);
+    assert!(plan(&[(5, true), (6, false)], &[(5, 6), (6, 5)].into()).is_empty());
+
+    let allowed = Allowed { chosen: [("jogo".into(), true), ("musica".into(), false)].into(), others: false };
+    assert!(allowed.passes("jogo") && !allowed.passes("musica") && !allowed.passes("outro"));
+    // Listar não pode quebrar nem em um computador sem som.
+    let own = std::env::current_exe().unwrap();
+    assert!(programs().iter().all(|program| !program.name.is_empty() && std::path::Path::new(&program.path) != own));
+}
+
+#[test]
+fn the_screen_sound_asks_for_music_quality_and_the_voice_does_not_change() {
+    let part = |kind: &str, mid: usize| format!("m={kind} 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:{mid}\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\n");
+    let text = format!("v=0\r\n{}{}", part("audio", 0), part("audio", mesh::SOUND));
+    let richer = mesh::richer(&text);
+    assert_eq!(richer.matches("stereo=1").count(), 1);
+    assert!(richer.starts_with(&format!("v=0\r\n{}", part("audio", 0))));
+    assert!(richer.ends_with("a=fmtp:111 stereo=1;maxaveragebitrate=128000;minptime=10\r\n"));
+}
+
+#[test]
+fn the_screen_sound_arrives_directly_and_only_while_it_is_on() {
+    let tasks = Runtime::new().unwrap();
+    let heard = tasks.block_on(async {
+        let (letters_a, mut from_a) = unbounded_channel();
+        let (letters_b, mut from_b) = unbounded_channel();
+        let (notes_a, mut noted_a) = unbounded_channel();
+        let (notes_b, mut noted_b) = unbounded_channel();
+        let (mut a, mut b) = (Mesh::new(1, notes_a, letters_a), Mesh::new(2, notes_b, letters_b));
+        let sound = a.sound.clone();
+        tokio::spawn(async move {
+            let tones = sound::tones("corneta", 0.8);
+            let mut clock = interval(Duration::from_millis(10));
+            for block in tones.chunks_exact(BLOCK).cycle() {
+                clock.tick().await;
+                let frame = AudioFrame { data: block.into(), sample_rate: sound::RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
+                let _ = sound.capture_frame(&frame).await;
+            }
+        });
+        a.people([2].into_iter()).await;
+        b.people([1].into_iter()).await;
+        let (loud, mut levels) = unbounded_channel();
+        let mut on = false;
+        let mut early = 0;
+        let mut wait = interval(Duration::from_millis(100));
+        for turn in 0..200 {
+            loop {
+                tokio::select! {
+                    Some((_, letter)) = from_a.recv() => drop(b.read(1, &letter).await),
+                    Some((_, letter)) = from_b.recv() => drop(a.read(2, &letter).await),
+                    Some(note) = noted_a.recv() => drop(a.note(note).await),
+                    Some(note) = noted_b.recv() => if let Some(Step::Track(1, mesh::SOUND, MediaStreamTrack::Audio(track))) = b.note(note).await {
+                        let loud = loud.clone();
+                        tokio::spawn(async move {
+                            let mut voice = NativeAudioStream::new(track, sound::RATE as i32, 1);
+                            while let Some(frame) = voice.next().await {
+                                let peak = frame.data.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+                                if peak > 1000 && loud.send(peak).is_err() {
+                                    return;
+                                }
+                            }
+                        });
+                    },
+                    _ = wait.tick() => break,
+                }
+            }
+            let mut count = 0;
+            while levels.try_recv().is_ok() {
+                count += 1;
+            }
+            if !on {
+                early += count;
+            } else if count > 0 {
+                return (early, true);
+            }
+            // Três segundos de ligação sem o som ligado, e então liga.
+            if turn == 30 {
+                on = true;
+                a.turn(mesh::SOUND, true);
+            }
+        }
+        (early, false)
+    });
+    assert_eq!(heard, (0, true));
 }

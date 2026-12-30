@@ -272,6 +272,12 @@ export component Stage inherits VerticalLayout {
             clicked => { Home.toggle-screen(); }
         }
 
+        if Home.screen-on: Control {
+            icon: @image-url("icones/voz.svg");
+            label: "Som da tela";
+            clicked => { Home.open-programs(); }
+        }
+
         if Home.call-speak: Control {
             icon: @image-url("icones/sons.svg");
             label: "Painel de sons";
