@@ -118,7 +118,8 @@ impl Mesinha {
             let friends = [(1, "Ana Clara", false), (2, "Leo", true), (3, "Bia", false)];
             state.people = json!({ "friends": friends.map(|(id, name, _)| json!({ "id": id, "display_name": name })) });
             state.calls = friends.map(|(id, _, muted)| (id, (1, json!({ "muted": muted })))).into();
-            state.call = Some(super::call::Calling { channel: 1, speaking: [1].into(), ..Default::default() });
+            let call = state.call.insert(Calling::default());
+            (call.channel, call.speaking) = (1, [1].into());
         }
         self.paint();
     }
