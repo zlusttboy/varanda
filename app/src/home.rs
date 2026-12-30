@@ -836,6 +836,7 @@ impl Varanda {
                 drop(state);
                 self.home(|home| home.set_connected(true));
                 self.report();
+                self.share_company();
                 self.reload();
                 return;
             }
@@ -863,6 +864,14 @@ impl Varanda {
             "sound" => {
                 drop(state);
                 return self.heard_sound(text(&event, "sound"));
+            }
+            "signal" => {
+                drop(state);
+                return self.heard_letter(&event);
+            }
+            "call.relay" => {
+                drop(state);
+                return self.relay_call(int(&event, "channelId"));
             }
             "call.lost" => {
                 drop(state);

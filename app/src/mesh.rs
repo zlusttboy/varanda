@@ -60,6 +60,8 @@ struct Peer {
     waiting: Vec<IceCandidate>,
     described: bool,
     connected: bool,
+    /// Já funcionou alguma vez.
+    met: bool,
     since: Instant,
     restarted: bool,
     reported: bool,
@@ -140,6 +142,7 @@ impl Mesh {
             waiting: Vec::new(),
             described: false,
             connected: false,
+            met: false,
             since: Instant::now(),
             restarted: false,
             reported: false,
@@ -270,7 +273,7 @@ impl Mesh {
             }
             Heard::Track(slot, track) => return Some(Step::Track(person, slot, track)),
             Heard::State(PeerConnectionState::Connected) => {
-                (peer.connected, peer.restarted, peer.reported) = (true, false, false);
+                (peer.connected, peer.met, peer.restarted, peer.reported) = (true, true, false, false);
                 self.tune();
             }
             Heard::State(PeerConnectionState::Failed) => {
@@ -301,7 +304,7 @@ impl Mesh {
 
     /// Alguém que já estava ligado parou de responder.
     pub fn shaky(&self) -> bool {
-        self.peers.values().any(|peer| peer.described && !peer.connected && peer.gone.is_none())
+        self.peers.values().any(|peer| peer.met && !peer.connected && peer.gone.is_none())
     }
 
     pub fn turn(&mut self, slot: usize, on: bool) {

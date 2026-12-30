@@ -14,6 +14,7 @@ use livekit::prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteTrack
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use livekit::webrtc::media_stream_track::MediaStreamTrack;
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
@@ -25,12 +26,13 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent, set_platform};
 use slint::{ComponentHandle, EventLoopError, Global, LogicalPosition, Model, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::interval;
 
-use crate::api::Api;
+use crate::api::{Api, Signal};
 use crate::call::{Gadgets, picture, shrink};
 use crate::home::Varanda;
+use crate::mesh::{self, Mesh, Step};
 use crate::settings::Settings;
 use crate::sound::{self, BLOCK, Mixer};
 use crate::tray::{self, Tap};
@@ -216,14 +218,74 @@ struct Guest {
 }
 
 impl Friend<'_> {
-    /// Conexão ao vivo dela: conta em que chamada está.
-    fn wire(&self) -> UnboundedSender<String> {
+    /// Conexão ao vivo dela: conta em que chamada está e recebe os recados da ligação direta.
+    fn wire(&self) -> (UnboundedSender<String>, UnboundedReceiver<Value>) {
         let (signals, mut heard) = unbounded_channel();
         let (sayings, wire) = unbounded_channel();
         self.1.spawn(self.0.clone().listen(signals, wire));
         self.1.block_on(heard.recv()).expect("a conexão ao vivo não abriu");
-        self.1.spawn(async move { while heard.recv().await.is_some() {} });
-        sayings
+        let (letters, read) = unbounded_channel();
+        self.1.spawn(async move {
+            while let Some(signal) = heard.recv().await {
+                if let Signal::Event(event) = signal
+                    && event["type"] == "signal"
+                {
+                    let _ = letters.send(event["data"].clone());
+                }
+            }
+        });
+        (sayings, read)
+    }
+
+    /// Ela na chamada direta com a dona, com voz, câmera e tela inventadas.
+    fn stand_by(&self, say: UnboundedSender<String>, mut read: UnboundedReceiver<Value>) -> Arc<Mutex<Seen>> {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let kept = seen.clone();
+        self.1.spawn(async move {
+            let (letters, mut written) = unbounded_channel();
+            let (notes, mut noted) = unbounded_channel();
+            let mut mesh = Mesh::new(2, notes, letters);
+            let (voice, camera, shared) = (mesh.voice.clone(), mesh.camera.clone(), mesh.screen.clone());
+            tokio::spawn(async move {
+                let tones = sound::tones("corneta", 0.8);
+                let mut clock = interval(Duration::from_millis(10));
+                for (step, block) in tones.chunks_exact(BLOCK).cycle().enumerate() {
+                    clock.tick().await;
+                    let frame = AudioFrame { data: block.into(), sample_rate: sound::RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
+                    let _ = voice.capture_frame(&frame).await;
+                    if step % 7 == 0 {
+                        camera.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, stripes(640, 360, step as u32 / 7)));
+                        shared.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, stripes(1280, 720, step as u32 / 7)));
+                    }
+                }
+            });
+            mesh.turn(mesh::CAMERA, true);
+            mesh.turn(mesh::SCREEN, true);
+            mesh.people([1].into_iter()).await;
+            loop {
+                let step = tokio::select! {
+                    Some(letter) = read.recv() => mesh.read(1, &letter).await,
+                    Some(note) = noted.recv() => mesh.note(note).await,
+                    Some((to, letter)) = written.recv() => {
+                        let _ = say.send(json!({ "type": "signal", "to": to, "data": letter }).to_string());
+                        None
+                    }
+                    else => return,
+                };
+                if let Some(Step::Track(from, mesh::SCREEN, MediaStreamTrack::Video(track))) = step {
+                    let notes = kept.clone();
+                    tokio::spawn(async move {
+                        let mut video = NativeVideoStream::new(track);
+                        while let Some(frame) = video.next().await {
+                            if frame.buffer.width() > 16 {
+                                notes.lock().unwrap().screens.insert(from.to_string());
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        seen
     }
 
     fn join_call(&self, channel: i32) -> Guest {
@@ -724,17 +786,20 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_save("Praia".into(), 0);
     screen.until("mudar o nome do grupo", |home| home.get_channel_name() == "Praia" && home.get_panel() == Panel::None);
 
-    // Chamada no canal de voz. Aqui não há microfone nem câmera, e ela segue assim mesmo.
+    // Chamada no canal de voz, como se a ligação direta tivesse falhado para alguém: vai pelo LiveKit. Aqui não há microfone nem câmera, e ela segue assim mesmo.
     screen.home().invoke_open_space(1);
     screen.until("voltar ao servidor", |home| home.get_space_ready() && !home.get_direct());
     let (geral, sala) = (channel(&screen.home(), "geral").unwrap().id, channel(&screen.home(), "Sala").unwrap().id);
     screen.home().invoke_open_channel(sala);
     screen.until("abrir o canal de voz", |home| home.get_channel() == sala && home.get_may_connect());
     screen.photo("chamada-vazia", 1100, 720);
-    let hers = ana.wire();
-    let guest = ana.join_call(sala);
+    let (hers, letters) = ana.wire();
     let on = |channel: i32| json!({ "type": "voice", "state": { "channelId": channel, "camera": true, "screen": true } }).to_string();
     hers.send(on(sala)).unwrap();
+    let relay = || hers.send(json!({ "type": "relay" }).to_string()).unwrap();
+    relay();
+    screen.until("mudar para o LiveKit", |_| ana.ask(Method::POST, &format!("/api/channels/{sala}/call"), Value::Null)["token"].is_string());
+    let guest = ana.join_call(sala);
     screen.until("ver a amiga na chamada", |home| seats(home) == [("Ana Clara".into(), false, false)]);
     assert!(screen.home().get_channels().iter().any(|item| item.kind == "person" && item.name == "Ana Clara"));
     screen.photo("chamada-de-fora", 1100, 720);
@@ -824,6 +889,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     // Uma amiga liga na conversa a dois, com o Varanda atrás de outra janela.
     varanda.set_awake(false);
     hers.send(on(private)).unwrap();
+    let seen = ana.stand_by(hers.clone(), letters);
     screen.until("tocar", |home| home.get_ringing() == private && home.get_ringer_name() == "Ana Clara");
     assert!(alerted("Ana Clara está ligando", "Abra o Varanda para atender."));
     varanda.set_awake(true);
@@ -831,7 +897,18 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("amiga-ligando-estreita", 720, 660);
     screen.home().invoke_answer(true);
     screen.until("atender", |home| home.get_call() == private && home.get_stage() && home.get_call_status() == 1 && seats(home).len() == 2);
+    // Direto de um computador ao outro: voz, câmera e tela, para os dois lados.
+    screen.until("ver e ouvir direto", |home| hears(home) && seats(home).first() == Some(&("Ana Clara".into(), true, true)));
     screen.photo("chamada-direta", 1100, 720);
+    screen.home().invoke_toggle_screen();
+    screen.until("listar as telas de novo", |home| home.get_sources().row_count() > 0);
+    screen.home().invoke_pick_screen(0);
+    screen.until("mostrar a tela direto", |home| home.get_screen_on() && seen.lock().unwrap().screens.contains("1"));
+    // A ligação direta falha para alguém: a chamada segue pelo LiveKit sem a pessoa fazer nada.
+    relay();
+    screen.until("trocar de caminho", |home| home.get_call_status() == 2);
+    screen.photo("chamada-trocando", 1100, 720);
+    screen.until("seguir pelo LiveKit", |home| home.get_call() == private && home.get_call_status() == 1);
     screen.home().invoke_show_stage(false);
     screen.until("voltar às mensagens", |home| !home.get_stage() && home.get_loaded());
     screen.photo("chamada-direta-mensagens", 1100, 720);

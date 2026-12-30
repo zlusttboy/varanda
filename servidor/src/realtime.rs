@@ -310,7 +310,10 @@ async fn heard(app: &App, id: u64, user: i64, text: &str) {
         if !voice::still_allowed(app, user, next.channel).await {
             return;
         }
-        next.muted |= app.hub.allowed(next.channel, user) != Some(true);
+        // Quem não pode falar também não mostra nada: os outros computadores seguem o que este servidor conta.
+        if app.hub.allowed(next.channel, user) != Some(true) {
+            (next.muted, next.camera, next.screen) = (true, false, false);
+        }
     }
     set_call(app, id, user, next, false).await;
 }

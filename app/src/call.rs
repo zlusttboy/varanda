@@ -1,28 +1,31 @@
-//! A chamada em si: conecta ao LiveKit, publica o microfone, a câmera e a tela, e recebe o que os outros mandam.
+//! A chamada em si: manda o microfone, a câmera e a tela, e recebe o que os outros mandam.
+//! Vai direto de um computador ao outro (`mesh`) ou, se isso falhar para alguém, pelo LiveKit.
 //! Corre fora da janela e conversa com ela por `Order` e `News`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::Stream;
 use futures_util::StreamExt;
 use livekit::options::{TrackPublishOptions, VideoEncoding};
 use livekit::prelude::{
-    LocalAudioTrack, LocalTrack, LocalTrackPublication, LocalVideoTrack, Participant, RemoteTrack, RemoteTrackPublication, TrackKind, TrackSid, TrackSource,
+    LocalAudioTrack, LocalTrack, LocalTrackPublication, LocalVideoTrack, Participant, RemoteTrack, RemoteTrackPublication, TrackKind, TrackSource,
 };
 use livekit::track::VideoQuality;
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use livekit::webrtc::media_stream_track::MediaStreamTrack;
 use livekit::webrtc::native::yuv_helper::{argb_to_i420, i420_to_abgr, nv12_to_i420};
 use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::{DisconnectReason, Room, RoomEvent, RoomOptions};
+use serde_json::Value;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, spawn_blocking};
@@ -30,11 +33,24 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 
 use crate::camera::{self, Shot, Switch};
 use crate::keys;
+use crate::mesh::{self, Mesh, Step};
 use crate::screen::{self, Source};
 use crate::sound::{self, BLOCK, Echo, Mixer, RATE, locked};
 
 /// Uma tela maior que isto é reduzida antes de sair.
-const LARGEST: (u32, u32) = (1920, 1080);
+pub const LARGEST: (u32, u32) = (1920, 1080);
+
+/// Volume a partir do qual a pessoa conta como falando, e por quanto tempo depois dele.
+const LOUD: i64 = 500;
+const LINGER: Duration = Duration::from_millis(350);
+
+/// Como outra pessoa está na chamada, pelo que o servidor conta.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub muted: bool,
+    pub camera: bool,
+    pub screen: bool,
+}
 
 /// Vídeo na chamada: de quem é, e se é a tela ou a câmera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +74,12 @@ pub enum Order {
     /// Se os vídeos estão na tela agora. Fora dela, nem são baixados.
     Watching(bool),
     Sound(String),
+    /// Quem mais está na chamada.
+    People(HashMap<i64, Shown>),
+    /// A pessoa saiu, ou foi tirada: desliga dela na hora.
+    Left(i64),
+    /// Recado de outro computador da chamada.
+    Letter(i64, Value),
 }
 
 /// O que a chamada conta à janela.
@@ -78,6 +100,10 @@ pub enum News {
     /// Algo não deu certo, mas a chamada continua.
     Trouble(String),
     Over(String),
+    /// Recado para o computador de outra pessoa.
+    Letter(i64, Value),
+    /// A ligação direta com a pessoa não funcionou.
+    Stuck(i64),
 }
 
 /// Aparelhos escolhidos; vazio é o padrão do Windows.
@@ -90,8 +116,9 @@ pub struct Gadgets {
 
 pub struct Setup {
     pub me: i64,
-    pub url: String,
-    pub token: String,
+    /// Endereço e passe do LiveKit. Sem eles, a chamada é direta.
+    pub relay: Option<(String, String)>,
+    pub people: HashMap<i64, Shown>,
     pub speak: bool,
     pub muted: bool,
     pub talk_key: i32,
@@ -170,12 +197,34 @@ enum Inside {
 
 /// Vídeo que sai daqui.
 struct Sending {
-    publication: LocalTrackPublication,
+    /// Só pelo LiveKit.
+    publication: Option<LocalTrackPublication>,
     switch: Switch,
 }
 
+enum Link {
+    Relay(Room),
+    Direct(Mesh),
+}
+
+/// Quem falou alto há pouco.
+type Loud = Arc<Mutex<HashMap<i64, Instant>>>;
+
+fn hear_level(loud: &Loud, person: i64, samples: &[i16]) {
+    let level = samples.iter().map(|sample| (*sample as i64).pow(2)).sum::<i64>() / samples.len().max(1) as i64;
+    if level > LOUD * LOUD {
+        locked(loud).insert(person, Instant::now());
+    }
+}
+
 struct Call {
-    room: Room,
+    link: Link,
+    people: HashMap<i64, Shown>,
+    /// Quem está com o microfone desligado: o que chegar dele não toca.
+    quiet: Arc<Mutex<HashSet<i64>>>,
+    loud: Loud,
+    speaking: HashSet<i64>,
+    shaky: bool,
     me: i64,
     speak: bool,
     gadgets: Gadgets,
@@ -188,12 +237,12 @@ struct Call {
     microphone: Option<Stream>,
     /// Se a voz sai agora: sempre, ou só com a tecla apertada.
     open: Arc<AtomicBool>,
-    voice: Option<(NativeAudioSource, LocalTrackPublication)>,
+    voice: Option<(NativeAudioSource, Option<LocalTrackPublication>)>,
     muted: bool,
     camera: Option<Sending>,
     screen: Option<Sending>,
     watching: bool,
-    playing: HashMap<TrackSid, JoinHandle<()>>,
+    playing: HashMap<String, JoinHandle<()>>,
 }
 
 /// Abrir aparelhos demora; não pode parar o resto da chamada.
@@ -222,7 +271,7 @@ impl Call {
         self.microphone = None;
         let Some((source, publication)) = &self.voice else { return };
         if self.muted {
-            return publication.mute();
+            return publication.iter().for_each(LocalTrackPublication::mute);
         }
         let (wanted, echo, open, inside) = (self.gadgets.microphone.clone(), self.echo.clone(), self.open.clone(), self.inside.clone());
         let (blocks, mut heard) = unbounded_channel::<Vec<i16>>();
@@ -231,18 +280,19 @@ impl Call {
         match opened {
             Ok(microphone) => {
                 self.microphone = Some(microphone);
-                publication.unmute();
-                let source = source.clone();
+                publication.iter().for_each(LocalTrackPublication::unmute);
+                let (source, loud, me) = (source.clone(), self.loud.clone(), self.me);
                 // Termina quando o microfone é solto.
                 tokio::spawn(async move {
                     while let Some(block) = heard.recv().await {
+                        hear_level(&loud, me, &block);
                         let frame = AudioFrame { data: block.into(), sample_rate: RATE, num_channels: 1, samples_per_channel: BLOCK as u32 };
                         let _ = source.capture_frame(&frame).await;
                     }
                 });
             }
             Err(problem) => {
-                publication.mute();
+                publication.iter().for_each(LocalTrackPublication::mute);
                 self.muted = true;
                 self.tell(News::Muted);
                 self.tell(News::Trouble(problem));
@@ -251,16 +301,40 @@ impl Call {
     }
 
     async fn publish_voice(&mut self) {
+        let room = match &self.link {
+            Link::Direct(mesh) => {
+                self.voice = Some((mesh.voice.clone(), None));
+                return;
+            }
+            Link::Relay(room) => room,
+        };
         let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
         let track = LocalAudioTrack::create_audio_track("microfone", RtcAudioSource::Native(source.clone()));
         let options = TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() };
-        match self.room.local_participant().publish_track(LocalTrack::Audio(track), options).await {
-            Ok(publication) => self.voice = Some((source, publication)),
+        match room.local_participant().publish_track(LocalTrack::Audio(track), options).await {
+            Ok(publication) => self.voice = Some((source, Some(publication))),
             Err(_) => self.tell(News::Trouble("Não foi possível ligar sua voz na chamada. Saia e entre de novo.".into())),
         }
     }
 
-    async fn publish_video(&self, source: NativeVideoSource, screen: bool, switch: Switch) -> Option<Sending> {
+    /// Para onde vão as imagens da câmera ou da tela.
+    fn video_source(&self, screen: bool) -> NativeVideoSource {
+        match &self.link {
+            Link::Direct(mesh) if screen => mesh.screen.clone(),
+            Link::Direct(mesh) => mesh.camera.clone(),
+            Link::Relay(_) if screen => NativeVideoSource::new(VideoResolution { width: LARGEST.0, height: LARGEST.1 }, true),
+            Link::Relay(_) => NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false),
+        }
+    }
+
+    async fn publish_video(&mut self, source: NativeVideoSource, screen: bool, switch: Switch) -> Option<Sending> {
+        let room = match &mut self.link {
+            Link::Direct(mesh) => {
+                mesh.turn(if screen { mesh::SCREEN } else { mesh::CAMERA }, true);
+                return Some(Sending { publication: None, switch });
+            }
+            Link::Relay(room) => room,
+        };
         let name = if screen { "tela" } else { "camera" };
         let track = LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source));
         let options = TrackPublishOptions {
@@ -274,15 +348,22 @@ impl Call {
             simulcast: !screen,
             ..Default::default()
         };
-        let publication = self.room.local_participant().publish_track(LocalTrack::Video(track), options).await.ok()?;
-        Some(Sending { publication, switch })
+        let publication = room.local_participant().publish_track(LocalTrack::Video(track), options).await.ok()?;
+        Some(Sending { publication: Some(publication), switch })
     }
 
     async fn stop_video(&mut self, screen: bool) {
         let sending = if screen { self.screen.take() } else { self.camera.take() };
         let Some(Sending { publication, switch }) = sending else { return };
         drop(switch);
-        let _ = self.room.local_participant().unpublish_track(&publication.sid()).await;
+        match &mut self.link {
+            Link::Direct(mesh) => mesh.turn(if screen { mesh::SCREEN } else { mesh::CAMERA }, false),
+            Link::Relay(room) => {
+                if let Some(publication) = publication {
+                    let _ = room.local_participant().unpublish_track(&publication.sid()).await;
+                }
+            }
+        }
         if screen {
             self.tell(News::Screen(false));
         } else {
@@ -294,7 +375,7 @@ impl Call {
     }
 
     async fn start_camera(&mut self) {
-        let source = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
+        let source = self.video_source(false);
         let (key, target) = (Key { person: self.me, screen: false }, source.clone());
         let (sight, news, inside) = (self.sight.clone(), self.news.clone(), self.inside.clone());
         let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, I420Buffer::new(2, 2));
@@ -319,7 +400,7 @@ impl Call {
 
     async fn start_screen(&mut self, wanted: Source) {
         self.stop_video(true).await;
-        let source = NativeVideoSource::new(VideoResolution { width: LARGEST.0, height: LARGEST.1 }, true);
+        let source = self.video_source(true);
         let (target, inside) = (source.clone(), self.inside.clone());
         let mut whole = I420Buffer::new(2, 2);
         let shot = move |shot: livekit::webrtc::desktop_capturer::DesktopFrame| {
@@ -350,11 +431,109 @@ impl Call {
         }
     }
 
+    /// Mídia que chega direto do computador de outra pessoa.
+    fn receive_direct(&mut self, from: i64, slot: usize, track: MediaStreamTrack) {
+        let line = format!("{from}/{slot}");
+        let task = match track {
+            MediaStreamTrack::Audio(track) => {
+                let (mixer, line, loud, quiet) = (self.mixer.clone(), line.clone(), self.loud.clone(), self.quiet.clone());
+                let mut voice = NativeAudioStream::new(track, RATE as i32, 1);
+                tokio::spawn(async move {
+                    while let Some(frame) = voice.next().await {
+                        if !locked(&quiet).contains(&from) {
+                            hear_level(&loud, from, &frame.data);
+                            locked(&mixer).voice(&line, from, &frame.data);
+                        }
+                    }
+                })
+            }
+            MediaStreamTrack::Video(track) => {
+                let key = Key { person: from, screen: slot == mesh::SCREEN };
+                let (sight, news) = (self.sight.clone(), self.news.clone());
+                let mut video = NativeVideoStream::new(track);
+                tokio::spawn(async move {
+                    while let Some(frame) = video.next().await {
+                        if sight.put(key, picture(&mut frame.buffer.to_i420(), sight.size(key), false)) && news.send(News::Frame(key)).is_err() {
+                            return;
+                        }
+                    }
+                })
+            }
+        };
+        if let Some(old) = self.playing.insert(line, task) {
+            old.abort();
+        }
+    }
+
+    fn step(&mut self, step: Step) {
+        match step {
+            Step::Track(from, slot, track) => self.receive_direct(from, slot, track),
+            Step::Gone(from) => {
+                for slot in [mesh::VOICE, mesh::CAMERA, mesh::SCREEN] {
+                    let line = format!("{from}/{slot}");
+                    if let Some(task) = self.playing.remove(&line) {
+                        task.abort();
+                    }
+                    locked(&self.mixer).hang_up(&line);
+                }
+                self.close_video(Key { person: from, screen: false });
+                self.close_video(Key { person: from, screen: true });
+            }
+            Step::Stuck(from) => self.tell(News::Stuck(from)),
+        }
+    }
+
+    fn close_video(&self, key: Key) {
+        self.sight.drop_key(key);
+        self.tell(News::Gone(key));
+    }
+
+    /// Quem está na chamada agora. Pelo LiveKit, ele mesmo conta.
+    async fn meet(&mut self, people: HashMap<i64, Shown>, first: bool) {
+        let Link::Direct(mesh) = &mut self.link else { return };
+        mesh.people(people.keys().copied()).await;
+        *locked(&self.quiet) = people.iter().filter(|(_, shown)| shown.muted).map(|(person, _)| *person).collect();
+        let old = std::mem::replace(&mut self.people, people);
+        for (person, was) in &old {
+            let now = self.people.get(person).copied().unwrap_or(*was);
+            if was.camera && !now.camera {
+                self.close_video(Key { person: *person, screen: false });
+            }
+            if was.screen && !now.screen {
+                self.close_video(Key { person: *person, screen: true });
+            }
+        }
+        if !first && self.people.keys().any(|person| !old.contains_key(person)) {
+            self.effect("entrar");
+        }
+    }
+
+    /// Várias vezes por segundo: quem está falando e como está cada ligação.
+    fn pulse(&mut self, second: bool) {
+        let Link::Direct(mesh) = &mut self.link else { return };
+        let steps = if second { mesh.tick() } else { Vec::new() };
+        let shaky = mesh.shaky();
+        let now: HashSet<i64> = {
+            let mut loud = locked(&self.loud);
+            loud.retain(|_, at| at.elapsed() < LINGER);
+            loud.keys().copied().collect()
+        };
+        steps.into_iter().for_each(|step| self.step(step));
+        if self.shaky != shaky {
+            self.shaky = shaky;
+            self.tell(if shaky { News::Reconnecting } else { News::Back });
+        }
+        if self.speaking != now {
+            self.speaking = now.clone();
+            self.tell(News::Speaking(now));
+        }
+    }
+
     fn receive(&mut self, track: RemoteTrack, publication: &RemoteTrackPublication, from: i64) {
-        let sid = publication.sid();
+        let sid = publication.sid().to_string();
         let task = match track {
             RemoteTrack::Audio(track) => {
-                let (mixer, line) = (self.mixer.clone(), sid.to_string());
+                let (mixer, line) = (self.mixer.clone(), sid.clone());
                 let mut voice = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
                 tokio::spawn(async move {
                     while let Some(frame) = voice.next().await {
@@ -393,7 +572,7 @@ impl Call {
     }
 
     fn lose(&mut self, publication: &RemoteTrackPublication, from: i64) {
-        if let Some(task) = self.playing.remove(&publication.sid()) {
+        if let Some(task) = self.playing.remove(&publication.sid().to_string()) {
             task.abort();
         }
         locked(&self.mixer).hang_up(&publication.sid().to_string());
@@ -406,7 +585,11 @@ impl Call {
 
     fn watch(&mut self, watching: bool) {
         self.watching = watching;
-        for person in self.room.remote_participants().values() {
+        let room = match &mut self.link {
+            Link::Direct(mesh) => return mesh.watch(watching),
+            Link::Relay(room) => room,
+        };
+        for person in room.remote_participants().values() {
             for publication in person.track_publications().values().filter(|publication| publication.kind() == TrackKind::Video) {
                 publication.set_enabled(watching);
             }
@@ -444,6 +627,23 @@ impl Call {
             }
             Order::Watching(watching) => self.watch(watching),
             Order::Sound(name) => self.effect(&name),
+            Order::People(people) => self.meet(people, false).await,
+            Order::Left(person) => {
+                if let Link::Direct(mesh) = &mut self.link
+                    && let Some(step) = mesh.leave(person)
+                {
+                    self.people.remove(&person);
+                    self.step(step);
+                    self.effect("sair");
+                }
+            }
+            Order::Letter(person, letter) => {
+                if let Link::Direct(mesh) = &mut self.link
+                    && let Some(step) = mesh.read(person, &letter).await
+                {
+                    self.step(step);
+                }
+            }
             Order::Camera(_) | Order::Screen(_) | Order::TalkKey(_) => {}
         }
     }
@@ -503,18 +703,31 @@ impl Call {
 
 /// Uma chamada, da entrada à saída. Fechar `orders` sai dela.
 pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>, sight: Arc<Sight>) {
-    let mut options = RoomOptions::default();
-    options.dynacast = true;
-    let (room, mut events) = match Room::connect(&setup.url, &setup.token, options).await {
-        Ok(joined) => joined,
-        Err(_) => return drop(news.send(News::Over("Não foi possível entrar na chamada. Confira sua internet e tente de novo.".into()))),
+    let (letters, mut written) = unbounded_channel();
+    let (notes, mut noted) = unbounded_channel();
+    let (link, mut events) = match &setup.relay {
+        None => (Link::Direct(Mesh::new(setup.me, notes, letters)), None),
+        Some((url, token)) => {
+            let mut options = RoomOptions::default();
+            options.dynacast = true;
+            match Room::connect(url, token, options).await {
+                Ok((room, events)) => (Link::Relay(room), Some(events)),
+                Err(_) => return drop(news.send(News::Over("Não foi possível entrar na chamada. Confira sua internet e tente de novo.".into()))),
+            }
+        }
     };
+    let direct = events.is_none();
     let (inside, mut within) = unbounded_channel();
     let mut mixer = Mixer::default();
     setup.volumes.iter().for_each(|(person, volume)| mixer.volume(*person, *volume));
     let mut talk_key = setup.talk_key;
     let mut call = Call {
-        room,
+        link,
+        people: HashMap::new(),
+        quiet: Arc::default(),
+        loud: Arc::default(),
+        speaking: HashSet::new(),
+        shaky: false,
         me: setup.me,
         speak: setup.speak,
         gadgets: setup.gadgets,
@@ -536,6 +749,7 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     call.tell(News::On);
     call.open_speaker().await;
     call.effect("entrar");
+    call.meet(setup.people, true).await;
     if call.speak {
         call.publish_voice().await;
         call.apply_microphone().await;
@@ -543,6 +757,9 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
 
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut pulse = interval(Duration::from_millis(100));
+    pulse.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut pulses = 0u32;
     let ending = loop {
         tokio::select! {
             order = orders.recv() => match order {
@@ -553,7 +770,19 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
                 Some(order) => call.obey(order).await,
                 None => break None,
             },
-            event = events.recv() => match event {
+            Some((person, letter)) = written.recv() => call.tell(News::Letter(person, letter)),
+            Some(note) = noted.recv() => {
+                if let Link::Direct(mesh) = &mut call.link
+                    && let Some(step) = mesh.note(note).await
+                {
+                    call.step(step);
+                }
+            }
+            _ = pulse.tick(), if direct => {
+                pulses += 1;
+                call.pulse(pulses % 10 == 0);
+            }
+            event = async { events.as_mut().expect("só pelo LiveKit").recv().await }, if !direct => match event {
                 Some(event) => {
                     if let Some(reason) = call.happened(event) {
                         break Some(reason);
@@ -569,7 +798,9 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     call.stop_video(false).await;
     call.stop_video(true).await;
     call.microphone = None;
-    let _ = call.room.close().await;
+    if let Link::Relay(room) = &call.link {
+        let _ = room.close().await;
+    }
     if let Some(reason) = ending {
         call.tell(News::Over(reason));
     }

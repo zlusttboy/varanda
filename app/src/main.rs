@@ -7,6 +7,7 @@ mod camera;
 mod files;
 mod home;
 mod keys;
+mod mesh;
 mod screen;
 mod settings;
 mod sound;

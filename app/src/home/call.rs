@@ -6,7 +6,7 @@ use slint::Model;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
-use crate::call::{self, Key, News, Order, Setup, Sight};
+use crate::call::{self, Key, News, Order, Setup, Shown, Sight};
 use crate::screen::{self, Source};
 use crate::sound::{self, Gadget};
 use crate::{SeatItem, camera, keys};
@@ -47,6 +47,16 @@ impl Calling {
             // Falha só se a chamada acabou agora mesmo, e o aviso já está a caminho.
             let _ = orders.send(order);
         }
+    }
+}
+
+impl State {
+    /// Quem mais está na chamada da pessoa.
+    fn company(&self) -> HashMap<i64, Shown> {
+        let Some(channel) = self.call.as_ref().map(|call| call.channel) else { return HashMap::new() };
+        let there = self.calls.iter().filter(|(person, (place, _))| *place == channel && **person != self.me);
+        let shown = |how: &Value| Shown { muted: how["muted"] == true, camera: how["camera"] == true, screen: how["screen"] == true };
+        there.map(|(person, (_, how))| (*person, shown(how))).collect()
     }
 }
 
@@ -103,13 +113,50 @@ impl Varanda {
             turn
         };
         self.paint();
+        self.connect_call(channel, turn);
+    }
+
+    /// Alguém não conseguiu a ligação direta: a chamada recomeça pelo LiveKit, no mesmo lugar e do mesmo jeito.
+    pub(super) fn relay_call(&self, channel: i64) {
+        let turn = {
+            let mut state = self.state.borrow_mut();
+            state.turns += 1;
+            let turn = state.turns;
+            let Some(call) = state.call.as_mut().filter(|call| call.channel == channel) else { return };
+            // Descartar os pedidos encerra a ligação direta. A câmera e a tela a pessoa liga de novo.
+            call.orders = None;
+            call.turn = turn;
+            (call.camera, call.screen, call.status) = (false, false, 2);
+            call.pictures.clear();
+            call.speaking.clear();
+            turn
+        };
+        self.paint();
+        self.connect_call(channel, turn);
+    }
+
+    /// Conta à chamada quem está nela agora.
+    pub(super) fn share_company(&self) {
+        let state = self.state.borrow();
+        if let Some(call) = &state.call {
+            call.order(Order::People(state.company()));
+        }
+    }
+
+    pub(super) fn heard_letter(&self, event: &Value) {
+        if let Some(call) = &self.state.borrow().call {
+            call.order(Order::Letter(int(event, "userId"), event["data"].clone()));
+        }
+    }
+
+    fn connect_call(&self, channel: i64, turn: u64) {
         let this = self.clone();
         self.spawn(async move {
             let pass = this.call(Method::POST, format!("/api/channels/{channel}/call"), Value::Null).await;
             let (setup, orders, news, sight) = {
                 let settings = this.settings.borrow().clone();
                 let mut state = this.state.borrow_mut();
-                let me = state.me;
+                let (me, people) = (state.me, state.company());
                 let Some(call) = state.call.as_mut().filter(|call| call.turn == turn) else { return };
                 let pass = match pass {
                     Ok(pass) => pass,
@@ -119,15 +166,15 @@ impl Varanda {
                     }
                 };
                 call.speak = pass["speak"] == true;
-                call.muted = !call.speak;
+                call.muted |= !call.speak;
                 let (orders, wanted) = unbounded_channel();
                 call.orders = Some(orders);
                 let setup = Setup {
                     me,
-                    url: text(&pass, "url").into(),
-                    token: text(&pass, "token").into(),
+                    relay: pass["token"].as_str().map(|token| (text(&pass, "url").to_owned(), token.to_owned())),
+                    people,
                     speak: call.speak,
-                    muted: call.muted,
+                    muted: call.muted || call.deafened,
                     talk_key: settings.talk_key,
                     volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
                     gadgets: settings.gadgets,
@@ -137,6 +184,11 @@ impl Varanda {
             };
             let mut news = news;
             this.tasks.spawn(call::run(setup, orders.0, orders.1, sight));
+            this.with_call(|call| {
+                if call.deafened {
+                    call.order(Order::Deafened(true));
+                }
+            });
             while let Some(news) = news.recv().await {
                 if this.state.borrow().call.as_ref().is_none_or(|call| call.turn != turn) {
                     return;
@@ -164,6 +216,12 @@ impl Varanda {
             News::Screen(on) => self.with_call(|call| call.screen = on),
             News::Trouble(problem) => return self.tell(&problem),
             News::Over(reason) => return self.end_call(&reason),
+            News::Letter(person, letter) => return self.say(json!({ "type": "signal", "to": person, "data": letter })),
+            News::Stuck(person) => {
+                let name = self.state.borrow().person(person).map(|person| text(person, "display_name").to_owned()).unwrap_or_default();
+                self.tell(&format!("A ligação direta com {name} não funcionou. Procurando outro caminho…"));
+                return self.say(json!({ "type": "relay" }));
+            }
         }
         self.report();
     }
@@ -302,6 +360,12 @@ impl Varanda {
             if !state.calls.values().any(|(place, _)| *place == state.ringing) {
                 state.ringing = 0;
             }
+            if let Some(call) = state.call.as_ref().filter(|call| call.channel == channel && person != state.me)
+                && event["state"].is_null()
+                && event["dropped"] != true
+            {
+                call.order(Order::Left(person));
+            }
             let direct = state.directs.iter().any(|direct| int(direct, "channel_id") == channel);
             let busy = state.call.as_ref().is_some_and(|call| call.channel == channel);
             let ring = empty && direct && !busy && person != state.me && !event["state"].is_null() && !state.quiet(channel);
@@ -311,6 +375,7 @@ impl Varanda {
             }
             ring
         };
+        self.share_company();
         if ring {
             self.alert_ringing();
             self.ring(channel, RINGS);
