@@ -7140,6 +7140,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
