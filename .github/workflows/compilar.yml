@@ -67,7 +67,15 @@ jobs:
             target
           key: servidor-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: servidor-
-      - run: cargo test --locked -p varanda-servidor
+      - run: |
+          mkdir -p target/saida
+          set -o pipefail
+          cargo test --locked -p varanda-servidor 2>&1 | tee target/saida/servidor.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida-servidor
+          path: target/saida
       # O Cargo.lock é editado à mão, sem cargo no computador: aqui aparece o que falta nele.
       - run: cargo metadata --format-version 1 > /dev/null; git diff Cargo.lock
         if: failure()
@@ -145,9 +153,9 @@ jobs:
   # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
   # e ele não executa o código do projeto.
   guardar:
-    needs: [app, checar]
+    needs: [app, checar, servidor]
     # Também quando um teste falha: a foto ajuda a achar o motivo.
-    if: ${{ !cancelled() && (needs.app.result != 'skipped' || needs.checar.result != 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -159,8 +167,9 @@ jobs:
       RUN: ${{ github.run_id }}
     steps:
       - run: |
+          gh run download "$RUN" -n saida-servidor -D saida || true
           for nome in telas saida; do
-            gh run download "$RUN" -n "$nome" -D "$nome" || continue
+            gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
             (
               cd "$nome"
               git init -q -b "$nome"
