@@ -891,6 +891,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_panel(Panel::Voice, 0);
     screen.home().invoke_tune("gate".into(), 40);
     screen.home().invoke_tune("microphone".into(), 130);
+    assert_eq!((screen.home().get_gate(), screen.home().get_microphone_volume()), (40, 130));
     screen.photo("ajustes-voz", 1100, 1300);
     screen.photo("ajustes-voz-baixa", 1100, 720);
     screen.home().invoke_open_panel(Panel::Cues, 0);

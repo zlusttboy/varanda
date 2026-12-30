@@ -267,7 +267,7 @@ impl Mesinha {
             channel
         };
         self.paint();
-        self.tell("Marcada como não lida. O canal fica em destaque quando você sair dele.");
+        self.tell("Marcada como não lida.");
         self.tell_read(channel, json!({ "messageId": message, "unread": true }));
     }
 

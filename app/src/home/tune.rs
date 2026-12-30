@@ -69,7 +69,7 @@ impl Mesinha {
         if let Some(call) = &self.state.borrow().call {
             call.order(Order::Tune(tuning));
         }
-        self.paint();
+        self.show_tuning();
     }
 
     /// `what`: microphone, speaker, board, gate, echo ou noise. Nos dois últimos, o valor só inverte.
@@ -164,7 +164,7 @@ impl Mesinha {
             settings.mute_key = key;
             settings.save();
         }
-        self.paint();
+        self.show_tuning();
     }
 
     pub(super) fn pick_letter(&self, index: i32) {
