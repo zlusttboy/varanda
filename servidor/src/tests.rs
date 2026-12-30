@@ -58,8 +58,12 @@ impl Server {
     }
 
     async fn open(voice: Option<Voice>, first_invite: Option<String>) -> Self {
+        Server::offering(voice, first_invite, None).await
+    }
+
+    async fn offering(voice: Option<Voice>, first_invite: Option<String>, program: Option<Program>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program: None }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -139,10 +143,11 @@ async fn only_members_download_the_program_and_a_half_written_one_is_ignored() {
     std::fs::write(folder.join("versao.json"), r#"{ "build": 7 }"#).unwrap();
     assert!(Program::open(&folder).is_none());
     std::fs::write(folder.join("mesinha.exe.gz"), "\"programa\"").unwrap();
-    let mut server = Server::start().await;
+    let without = Server::start().await;
+    let owner = without.owner().await;
+    assert_eq!(without.status("GET", "/api/program", owner.cookie(), json!({})).await, 404);
+    let server = Server::offering(None, None, Program::open(&folder)).await;
     let owner = server.owner().await;
-    assert_eq!(server.status("GET", "/api/program", owner.cookie(), json!({})).await, 404);
-    Arc::get_mut(&mut server.0).unwrap().program = Program::open(&folder);
     std::fs::remove_dir_all(folder).unwrap();
     for path in ["/api/program", "/api/program/file"] {
         assert_eq!(server.status("GET", path, "", json!({})).await, 401);
