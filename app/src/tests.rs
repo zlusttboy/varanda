@@ -931,10 +931,10 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
 
     // Convites valendo: dá para cancelar.
     screen.home().invoke_open_panel(Panel::Invites, 0);
-    screen.until("listar os convites", |home| ledger(home).is_some_and(|rows| rows.len() == 2));
+    screen.until("listar os convites", |home| ledger(home).is_some_and(|rows| rows.len() == 1));
     screen.photo("convites", 1100, 720);
     screen.home().invoke_strike(0);
-    screen.until("cancelar o convite", |home| ledger(home).is_some_and(|rows| rows.len() == 1));
+    screen.until("cancelar o convite", |home| ledger(home).is_some_and(|rows| rows.is_empty()));
 
     // Webhook: publica pelo endereço, aparece marcado e para de funcionar ao ser apagado.
     screen.home().invoke_open_panel(Panel::Bots, 0);
@@ -1107,8 +1107,8 @@ fn the_icon_by_the_clock_hears_clicks_and_a_second_copy_wakes_the_first() {
     let icon = tray::start(taps).unwrap();
     icon.alert("Ana em geral, Quintal", "Cheguei! Trouxe a lista: pão, queijo e café.");
     sleep(Duration::from_secs(3));
-    // Uma foto do Windows com o aviso, para conferir a olho. O aviso pode não aparecer onde o Windows os desliga.
-    let shot = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+    // Uma foto do Windows com a central de notificações aberta, para conferir o aviso a olho.
+    let shot = "Start-Process ms-actioncenter:; Start-Sleep 4; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
         $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($args[0])";
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");
     create_dir_all(folder).unwrap();

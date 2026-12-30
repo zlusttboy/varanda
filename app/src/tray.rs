@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -168,7 +168,7 @@ impl Tray {
     pub fn alert(&self, title: &str, body: &str) {
         let mut data = data(self.window());
         data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+        data.dwInfoFlags = NIIF_USER;
         data.hBalloonIcon = HICON(self.icon as *mut _);
         write(&mut data.szInfoTitle, title);
         write(&mut data.szInfo, body);
