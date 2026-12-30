@@ -6,7 +6,7 @@ Data: 28/12/2026. Situação: aprovado, com servidor de mídia separado para cha
 
 - Um aplicativo que funcione como o Discord, com todas as funções.
 - Uso só entre o dono e os amigos. Não é produto público por enquanto.
-- Chamadas maiores, com servidor de mídia separado, mesmo exigindo mais instalação.
+- Chamadas maiores, com servidor de mídia separado, mesmo exigindo mais instalação. Trocado em 29/12/2026 por chamadas sem limite de minutos e com o menor atraso possível.
 - Tudo em Rust, telas e servidor, para o app ser bem leve (28/12/2026).
 - Só para PC com Windows. Não há versão de navegador nem de celular (28/12/2026).
 - Sem pagar, sem cartão de crédito e sem banco de dados no computador do dono (28/12/2026).
@@ -66,7 +66,7 @@ O restante é proposta minha para atender a isso.
 2. **App próprio com servidor de mídia separado, LiveKit (escolhido).** Aguenta chamadas maiores. Exige mais um programa rodando, portas abertas e uma máquina com boa internet.
 3. **Adaptar um projeto aberto pronto.** Chega mais rápido a muitas funções, mas o visual e o código ficam presos ao projeto original.
 
-O caminho 1 foi a minha recomendação inicial. O dono escolheu o 2 para ter chamadas maiores.
+O caminho 1 foi a minha recomendação inicial. O dono escolheu o 2 para ter chamadas maiores. Em 29/12/2026 ele pediu para falar sem limite de tempo e recusou usar o próprio PC como servidor. Como o LiveKit grátis para em 5.000 minutos por mês, a chamada passou a ser direta, e o LiveKit ficou só de reserva.
 
 ## Como será feito
 
@@ -81,8 +81,11 @@ Regras:
 - Hospedagem sem pagar e sem cartão:
   - Render grátis roda o servidor: 512 MB de memória e 5 GB de tráfego por mês. Dorme após 15 minutos sem uso, leva cerca de 1 minuto para acordar e perde o disco ao dormir, então nada é gravado nele.
   - Turso grátis guarda o banco e os arquivos enviados: 5 GB no total.
-  - LiveKit Cloud grátis faz as chamadas: 5.000 minutos por mês, somando cada pessoa. Ao acabar, a chamada para e nada é cobrado.
-- O app usa o kit oficial do LiveKit em Rust para voz, câmera e tela. O servidor confere a permissão e emite um passe curto para cada entrada em chamada. A chave do LiveKit nunca vai para o app.
+  - LiveKit Cloud grátis leva só as chamadas em que a ligação direta falha: 5.000 minutos por mês, somando cada pessoa. Ao acabar, essas chamadas param e nada é cobrado.
+- Voz, câmera e tela vão direto de um computador ao outro, com a parte de WebRTC do kit do LiveKit. O servidor confere a permissão e leva os recados com que dois computadores se acham. Se ele cair, a chamada continua.
+- Cada vídeo sai uma vez para cada pessoa, então fica menor com mais gente. O planejado é cerca de 8 pessoas em voz e 4 com câmera ou tela.
+- Se dois computadores não se acham em 15 segundos, a chamada inteira muda para o LiveKit, com um passe curto do servidor. A chave do LiveKit nunca vai para o app.
+- Na ligação direta, quem está na chamada consegue descobrir o endereço de internet dos outros.
 - O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit. A tela é mostrada sem o som do computador.
 - Os ajustes deste computador (aparelhos de voz, tecla de falar, volumes e o que acontece ao fechar a janela) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
 - Fechar a janela deixa o Varanda ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
