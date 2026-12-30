@@ -1,4 +1,5 @@
-//! Chamadas: o LiveKit leva o som e o vídeo, e este servidor decide quem entra.
+//! Chamadas: os computadores se ligam direto, e este servidor decide quem entra e apresenta um ao outro.
+//! O LiveKit só leva a chamada em que alguém não consegue a ligação direta.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -91,12 +92,12 @@ pub async fn join(app: &App, user: &Row, channel: i64) -> Result<Json> {
     let id = int(user, "id");
     let speak = allowed(&*app.db.lease().await?, id, channel).await?;
     let speak = speak.ok_or_else(|| fail(StatusCode::FORBIDDEN, "Você não pode entrar em chamada aqui."))?;
-    let Some(voice) = &app.voice else {
-        return Err(fail(StatusCode::SERVICE_UNAVAILABLE, "As chamadas ainda não estão ligadas neste Varanda."));
-    };
     // Toda escrita confere as chamadas de novo, inclusive esta: quem perder o acesso agora mesmo também sai.
     app.hub.allow(channel, id, speak);
-    Ok(voice.pass(user, channel, speak))
+    match &app.voice {
+        Some(voice) if app.hub.relayed(channel) => Ok(voice.pass(user, channel, speak)),
+        _ => Ok(json!({ "speak": speak })),
+    }
 }
 
 /// Sem passe registrado, o servidor reiniciou durante a chamada: confere de novo.

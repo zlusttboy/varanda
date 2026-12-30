@@ -1142,6 +1142,14 @@ impl Home {
 async fn a_call_pass_is_short_fits_one_channel_and_follows_the_permissions() {
     let (_, server) = Media::start().await;
     let home = Home::on(server).await;
+    // A chamada começa direta, sem passe nenhum do LiveKit.
+    assert_eq!(home.server.must("POST", SALA, &home.ana, json!({})).await, json!({ "speak": true }));
+    let address = home.listen().await;
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    owner.say(json!({ "type": "relay" })).await;
+    owner.enter(&json!(2)).await;
+    owner.say(json!({ "type": "relay" })).await;
+    owner.until("call.relay", |event| event["channelId"] == 2).await;
     let pass = home.server.must("POST", SALA, &home.ana, json!({})).await;
     let says = claims(pass["token"].as_str().unwrap());
     assert_eq!((&says["iss"], &says["sub"], &says["name"]), (&json!("chave"), &json!("2"), &json!("ana")));
@@ -1159,13 +1167,45 @@ async fn a_call_pass_is_short_fits_one_channel_and_follows_the_permissions() {
     assert_eq!(home.server.status("POST", SALA, &home.ana, json!({})).await, 403);
     home.sala(VIEW).await;
     assert_eq!(home.server.status("POST", SALA, &home.ana, json!({})).await, 404);
+
+    // Vazia, a chamada volta a ser direta.
+    home.sala(0).await;
+    owner.say(json!({ "type": "voice", "state": null })).await;
+    owner.until("voice", |event| event["state"].is_null()).await;
+    assert_eq!(home.server.must("POST", SALA, &home.ana, json!({})).await, json!({ "speak": true }));
 }
 
 #[tokio::test]
-async fn without_livekit_the_call_says_why() {
-    let home = Home::start().await;
-    let reply = home.server.call("POST", SALA, &home.ana, json!({})).await;
-    assert_eq!((reply.status, &reply.body["error"]), (503, &json!("As chamadas ainda não estão ligadas neste Varanda.")));
+async fn computers_find_each_other_only_inside_the_same_call_and_without_livekit() {
+    let circle = Circle::start().await;
+    let home = &circle.home;
+    let address = home.listen().await;
+    let mut owner = Live::open(&address, &home.owner, None).await.unwrap();
+    let mut ana = Live::open(&address, &home.ana, None).await.unwrap();
+    let mut leo = Live::open(&address, &circle.leo, None).await.unwrap();
+    let signal = |to: i64, text: &str| json!({ "type": "signal", "to": to, "data": { "sdp": text } });
+    // Quem está fora da chamada não manda nem recebe.
+    leo.say(signal(1, "de fora")).await;
+    owner.enter(&json!(2)).await;
+    leo.say(signal(1, "ainda de fora")).await;
+    owner.say(signal(3, "para fora")).await;
+    ana.enter(&json!(2)).await;
+    ana.say(signal(1, &"x".repeat(20_000))).await;
+    owner.until("signal", |event| event["userId"] == 2 && event["data"]["sdp"].as_str().unwrap().len() == 20_000).await;
+    // Sem LiveKit, não há para onde mudar.
+    ana.say(json!({ "type": "relay" })).await;
+    owner.say(signal(2, "resposta")).await;
+    ana.until("signal", |event| event["userId"] == 1 && event["data"]["sdp"] == "resposta").await;
+    assert!(!ana.events.iter().any(|event| event["type"] == "call.relay"));
+    assert_eq!(owner.events.iter().filter(|event| event["type"] == "signal").count(), 1);
+    assert!(!leo.events.iter().any(|event| event["type"] == "signal"));
+
+    // Cair é diferente de sair: quem caiu pode estar voltando.
+    drop(ana);
+    owner.until("voice", |event| event["userId"] == 2 && event["state"].is_null() && event["dropped"] == true).await;
+    leo.enter(&json!(2)).await;
+    leo.say(json!({ "type": "voice", "state": null })).await;
+    owner.until("voice", |event| event["userId"] == 3 && event["state"].is_null() && event["dropped"] == false).await;
 }
 
 #[tokio::test]

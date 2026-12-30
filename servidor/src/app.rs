@@ -598,7 +598,8 @@ fn only_talk(path: &str) -> bool {
 
 async fn live(State(app): Shared, user: Anyone, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let session = auth::session_key(&headers).unwrap_or_default();
-    upgrade.max_message_size(1024).on_upgrade(move |socket| realtime::serve(app, socket, user.id(), session))
+    // O maior recado é a descrição de uma ligação, com poucos KB.
+    upgrade.max_message_size(64 * 1024).on_upgrade(move |socket| realtime::serve(app, socket, user.id(), session))
 }
 
 /// O app não manda `Origin`. Um site que tente usar a sessão de alguém manda, e é recusado.

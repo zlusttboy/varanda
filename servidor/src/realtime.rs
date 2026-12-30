@@ -74,6 +74,24 @@ struct Board {
     /// Pessoa e chamada de cada conexão. Fica até a conexão terminar de fechar, mesmo que ela já não receba nada.
     calls: HashMap<u64, (i64, InCall)>,
     passes: Passes,
+    /// Canais em que a ligação direta falhou e a chamada passa pelo LiveKit, até esvaziar.
+    relayed: HashSet<i64>,
+}
+
+impl Board {
+    /// Manda para quem está na chamada do canal.
+    fn tell_call(&self, channel: i64, event: &Json) {
+        for (id, _) in self.calls.iter().filter(|(_, (_, call))| call.channel == channel) {
+            if let Some(client) = self.clients.get(id) {
+                client.send(event);
+            }
+        }
+    }
+
+    fn forget_empty(&mut self) {
+        let Board { calls, relayed, .. } = self;
+        relayed.retain(|channel| calls.values().any(|(_, call)| call.channel == *channel));
+    }
 }
 
 /// Quem está conectado agora e em que chamada.
@@ -116,6 +134,30 @@ impl Hub {
                 client.send(&json!({ "type": "call.lost" }));
             }
         }
+        board.forget_empty();
+    }
+
+    pub fn relayed(&self, channel: i64) -> bool {
+        self.board().relayed.contains(&channel)
+    }
+
+    /// Muda a chamada em que a conexão está para o LiveKit.
+    fn relay(&self, id: u64) {
+        let mut board = self.board();
+        let Some(channel) = board.calls.get(&id).map(|(_, call)| call.channel) else { return };
+        if board.relayed.insert(channel) {
+            board.tell_call(channel, &json!({ "type": "call.relay", "channelId": channel }));
+        }
+    }
+
+    /// Leva um recado entre dois computadores da mesma chamada, para eles se ligarem direto.
+    fn signal(&self, id: u64, to: i64, data: &Json) {
+        let board = self.board();
+        let Some((from, call)) = board.calls.get(&id) else { return };
+        let there = board.calls.iter().find(|(_, (person, other))| *person == to && other.channel == call.channel);
+        if let Some(client) = there.and_then(|(id, _)| board.clients.get(id)) {
+            client.send(&json!({ "type": "signal", "userId": from, "data": data }));
+        }
     }
 
     /// Quem está em chamada em cada canal.
@@ -136,9 +178,13 @@ impl Hub {
         // A pessoa fica em uma chamada só, mesmo com o app aberto em dois lugares.
         let old = board.calls.extract_if(|other, (person, _)| *other == id || (*person == user && next.is_some()));
         let mut from: Vec<i64> = old.map(|(_, (_, call))| call.channel).collect();
-        let Some(next) = next else { return (from, false) };
+        let Some(next) = next else {
+            board.forget_empty();
+            return (from, false);
+        };
         from.retain(|channel| *channel != next.channel);
         board.calls.insert(id, (user, next));
+        board.forget_empty();
         (from, true)
     }
 
@@ -158,11 +204,8 @@ impl Hub {
         }
         client.sounded = Some(Instant::now());
         let event = json!({ "type": "sound", "userId": user, "sound": sound });
-        for (other, (_, call)) in calls.iter() {
-            if let Some(client) = clients.get(other).filter(|_| call.channel == *channel) {
-                client.send(&event);
-            }
-        }
+        let channel = *channel;
+        board.tell_call(channel, &event);
     }
 
     /// Quem chama já decidiu, com as permissões de agora, quem recebe.
@@ -235,11 +278,14 @@ async fn tell(app: &App, channel: i64, event: Json) {
     app.hub.publish(&viewers, event);
 }
 
-async fn set_call(app: &App, id: u64, user: i64, next: Option<InCall>) {
+/// `dropped`: a conexão caiu, e a pessoa pode estar voltando.
+async fn set_call(app: &App, id: u64, user: i64, next: Option<InCall>, dropped: bool) {
     let event = next.as_ref().map(|next| (next.channel, next.event(user)));
     let (from, changed) = app.hub.set_call(id, user, next);
     for channel in from {
-        tell(app, channel, left(user, channel)).await;
+        let mut event = left(user, channel);
+        event["dropped"] = dropped.into();
+        tell(app, channel, event).await;
     }
     if let (Some((channel, event)), true) = (event, changed) {
         tell(app, channel, event).await;
@@ -252,8 +298,12 @@ async fn heard(app: &App, id: u64, user: i64, text: &str) {
     if message["type"] == "sound" {
         app.hub.sound(id, message["sound"].as_str().unwrap_or_default());
     }
-    if message["type"] != "voice" {
-        return;
+    match message["type"].as_str() {
+        Some("signal") => return app.hub.signal(id, message["to"].as_i64().unwrap_or(0), &message["data"]),
+        // Sem LiveKit não há para onde mudar, e quem não se achou fica sem se ouvir.
+        Some("relay") if app.voice.is_some() => return app.hub.relay(id),
+        Some("voice") => {}
+        _ => return,
     }
     let mut next = InCall::read(&message["state"]);
     if let Some(next) = &mut next {
@@ -262,7 +312,7 @@ async fn heard(app: &App, id: u64, user: i64, text: &str) {
         }
         next.muted |= app.hub.allowed(next.channel, user) != Some(true);
     }
-    set_call(app, id, user, next).await;
+    set_call(app, id, user, next, false).await;
 }
 
 /// Chamadas que a pessoa pode ver.
@@ -328,7 +378,7 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
         let reason = CloseFrame { code: SESSION_ENDED, reason: "Sessão encerrada".into() };
         send(&mut socket, Message::Close(Some(reason))).await;
     }
-    set_call(&app, id, user, None).await;
+    set_call(&app, id, user, None, !over).await;
     if app.hub.leave(id, user) {
         announce(&app, user, false).await;
     }
