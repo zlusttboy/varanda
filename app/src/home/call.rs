@@ -417,7 +417,7 @@ impl Mesinha {
             }
             let direct = state.directs.iter().any(|direct| int(direct, "channel_id") == channel);
             let busy = state.call.as_ref().is_some_and(|call| call.channel == channel);
-            let ring = empty && direct && !busy && person != state.me && !event["state"].is_null() && !state.quiet(channel);
+            let ring = empty && direct && !busy && person != state.me && !event["state"].is_null() && state.level(channel) != "none";
             if ring {
                 state.ringing = channel;
                 state.ringer = person;
