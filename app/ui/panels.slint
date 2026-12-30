@@ -1476,6 +1476,28 @@ component Picture inherits Rectangle {
     }
 }
 
+/// Quais programas os outros ouvem junto com a tela.
+component ProgramList inherits VerticalLayout {
+    spacing: 4px;
+
+    Heading {
+        text: "Sons que eles podem ouvir";
+    }
+
+    for item[index] in Home.programs: Check {
+        text: item.label;
+        checked: item.on;
+        toggled => { Home.toggle-program(index); }
+    }
+
+    Text {
+        text: "Vale para a tela inteira. Ao mostrar uma janela, passa só o som dela.";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+}
+
 /// Escolha da tela ou da janela que os outros vão ver.
 component Screens inherits Frame {
     title: "Mostrar a tela";
@@ -1520,28 +1542,6 @@ component Screens inherits Frame {
     if Home.sources.length > 0: Line { }
 
     if Home.sources.length > 0: ProgramList { }
-}
-
-/// Quais programas os outros ouvem junto com a tela.
-component ProgramList inherits VerticalLayout {
-    spacing: 4px;
-
-    Heading {
-        text: "Sons que eles podem ouvir";
-    }
-
-    for item[index] in Home.programs: Check {
-        text: item.label;
-        checked: item.on;
-        toggled => { Home.toggle-program(index); }
-    }
-
-    Text {
-        text: "Vale para a tela inteira. Ao mostrar uma janela, passa só o som dela.";
-        color: Theme.soft;
-        font-size: 14px;
-        wrap: word-wrap;
-    }
 }
 
 component Programs inherits Frame {
