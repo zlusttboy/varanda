@@ -791,6 +791,8 @@ impl Mesinha {
                     this.paint();
                     app.global::<Home>().set_me(id(&reply["user"]) as i32);
                     app.global::<Home>().set_connected(true);
+                    // Se a sessão acabar, a pessoa volta para "Entrar", mesmo que tenha acabado de criar a conta.
+                    app.set_creating(false);
                     app.set_person(text(&reply["user"], "display_name").into());
                     this.start_live();
                 }

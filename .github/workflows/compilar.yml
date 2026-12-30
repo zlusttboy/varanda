@@ -217,6 +217,33 @@ jobs:
           if ($app.HasExited) { throw 'A primeira cópia fechou junto com a segunda.' }
           $null = $app.CloseMainWindow()
           if (-not $app.WaitForExit(10000)) { throw 'O programa continuou aberto depois de fechar a janela.' }
+          # O painel por cima de uma tela cheia que imita um jogo: travado e, com o atalho, destravado.
+          $app = Start-Process $file -ArgumentList '--painel' -PassThru
+          Start-Sleep -Seconds 5
+          $game = @'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $form = New-Object System.Windows.Forms.Form
+          $form.FormBorderStyle = 'None'; $form.WindowState = 'Maximized'; $form.BackColor = 'SteelBlue'
+          $form.Add_Shown({ $form.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $form.Activate() })
+          $form.ShowDialog()
+          '@
+          $game | Out-File "$PWD/target/jogo.ps1" -Encoding utf8
+          $play = Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "$PWD/target/jogo.ps1" -PassThru
+          Start-Sleep -Seconds 7
+          Add-Type -Namespace Teclas -Name Uso -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);'
+          foreach ($name in 'painel', 'painel-destravado') {
+            $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $image.Save("$PWD/target/real/$name.png")
+            foreach ($step in @(0x10, 0), @(0xC0, 0), @(0xC0, 2), @(0x10, 2)) {
+              [Teclas.Uso]::keybd_event($step[0], 0, $step[1], [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 200
+            }
+            Start-Sleep -Seconds 1
+          }
+          $app.Refresh()
+          if ($app.HasExited) { throw "O painel derrubou o programa, com o código $($app.ExitCode)." }
+          Stop-Process -Id $app.Id, $play.Id -Force
           "$weight Segunda cópia e fechamento certos." | Out-File target/real/peso.txt -Encoding utf8
       - uses: actions/upload-artifact@v7
         if: always()

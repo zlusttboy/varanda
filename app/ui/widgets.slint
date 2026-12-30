@@ -88,10 +88,12 @@ export component Button inherits FocusScope {
     in property <bool> plain;
     in property <bool> quiet;
     in property <bool> danger;
+    /// O perigo é a ação principal do painel.
+    in property <bool> loud;
     callback clicked();
 
-    property <color> ink: root.quiet ? Theme.accent : root.danger ? #ffffff : root.plain ? Theme.text : Theme.on-action;
-    property <color> fill: root.quiet ? transparent : root.danger ? Theme.danger : root.plain ? Theme.raised : Theme.action;
+    property <color> ink: root.quiet ? Theme.accent : root.danger ? (root.loud ? #ffffff : Theme.error) : root.plain ? Theme.text : Theme.on-action;
+    property <color> fill: root.quiet ? transparent : root.danger ? (root.loud ? Theme.danger : Theme.danger.transparentize(80%)) : root.plain ? Theme.raised : Theme.action;
 
     height: 44px;
     min-width: face.preferred-width + (root.quiet ? 0px : 36px);
@@ -117,7 +119,7 @@ export component Button inherits FocusScope {
         width: parent.width - (touch.pressed ? 4px : 0px);
         height: parent.height - (touch.pressed ? 2px : 0px);
         background: root.quiet ? transparent
-            : touch.pressed ? root.fill.darker(18%) : touch.has-hover ? (root.plain ? root.fill.brighter(18%) : root.fill.darker(10%)) : root.fill;
+            : touch.pressed ? root.fill.darker(18%) : touch.has-hover ? (root.danger && !root.loud ? Theme.danger.transparentize(65%) : root.plain ? root.fill.brighter(18%) : root.fill.darker(10%)) : root.fill;
         animate background { duration: 120ms; easing: ease-out; }
     }
 

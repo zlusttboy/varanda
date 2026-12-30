@@ -43,6 +43,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesinha.stay_by_the_clock(tray, heard);
     }
     app.show()?;
+    if std::env::args().any(|word| word == "--painel") {
+        mesinha.pretend_call();
+    }
     let ended = slint::run_event_loop_until_quit();
     if let Some(tray) = tray {
         tray.remove();

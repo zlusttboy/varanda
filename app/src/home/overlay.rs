@@ -111,6 +111,18 @@ impl Mesinha {
         self.paint_overlay();
     }
 
+    /// Uma chamada de mentira, para fotografar o painel por cima de uma tela cheia: `mesinha --painel`.
+    pub fn pretend_call(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            let friends = [(1, "Ana Clara", false), (2, "Leo", true), (3, "Bia", false)];
+            state.people = json!({ "friends": friends.map(|(id, name, _)| json!({ "id": id, "display_name": name })) });
+            state.calls = friends.map(|(id, _, muted)| (id, (1, json!({ "muted": muted })))).into();
+            state.call = Some(super::call::Calling { channel: 1, speaking: [1].into(), ..Default::default() });
+        }
+        self.paint();
+    }
+
     /// Só o programa de verdade abre outras janelas; o teste tem uma só.
     fn windowed(&self) -> bool {
         self.window.upgrade().is_some_and(|app| app.window().has_winit_window())

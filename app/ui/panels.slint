@@ -612,7 +612,7 @@ component Roles inherits Frame {
         spacing: 6px;
 
         Text {
-            text: "Cor ao lado do nome";
+            text: "Cor do nome";
             color: Theme.text;
             font-size: 16px;
             font-weight: 600;
@@ -1921,6 +1921,7 @@ component Confirm inherits Frame {
 
         Button {
             danger: true;
+            loud: true;
             text: Home.confirm-action;
             enabled: !Home.busy;
             clicked => { Home.confirm(); }
