@@ -14,10 +14,10 @@ pub(super) struct Offer {
     words: Vec<String>,
 }
 
-/// O que está escrito entre o `@` e o cursor.
-fn typed(text: &str, cursor: usize) -> Option<(usize, &str)> {
+/// O que está escrito entre a marca, `@` ou `:`, e o cursor.
+fn typed(text: &str, cursor: usize, mark: char) -> Option<(usize, &str)> {
     let written = text.get(..cursor)?;
-    let at = written.rfind('@')?;
+    let at = written.rfind(mark)?;
     let word = &written[at + 1..];
     let glued = written[..at].chars().next_back().is_some_and(is_word);
     (!glued && !word.contains(char::is_whitespace)).then_some((at, word))
@@ -35,7 +35,7 @@ impl Mesinha {
         {
             let mut state = self.state.borrow_mut();
             state.offer = Offer::default();
-            if let Some((from, word)) = typed(body, cursor) {
+            if let Some((from, word)) = typed(body, cursor, '@') {
                 let everyone = state.channel_perms() & MANAGE_MESSAGES != 0;
                 let named = view::named(&state.detail);
                 let wanted = |who: &&Named| {
@@ -47,8 +47,13 @@ impl Mesinha {
                     name: who.shown.as_str().into(),
                     detail: if who.person != 0 { who.key.as_str() } else if who.key == EVERYONE { "Chama quem vê este canal" } else { "Cargo" }.into(),
                     color: view::color(&who.color),
+                    own: 0,
                 }).collect();
                 state.offer = Offer { from, to: cursor, words: found.iter().map(|who| format!("@{} ", who.key)).collect() };
+            } else if let Some((from, word)) = typed(body, cursor, ':').filter(|(_, word)| word.len() > 1) {
+                let found: Vec<Value> = list(&state.detail, "emojis").iter().filter(|emoji| text(emoji, "name").contains(&word.to_lowercase())).take(MOST).cloned().collect();
+                items = found.iter().map(|emoji| HintItem { own: id(emoji) as i32, name: format!(":{}:", text(emoji, "name")).into(), ..Default::default() }).collect();
+                state.offer = Offer { from, to: cursor, words: found.iter().map(|emoji| format!(":{}: ", text(emoji, "name"))).collect() };
             }
         }
         view::sync(&self.lists.hints, items);
@@ -67,6 +72,13 @@ impl Mesinha {
         let (Some(word), Some(start), Some(end)) = (offer.words.get(index), body.get(..offer.from), body.get(offer.to..)) else { return body.into() };
         self.home(|home| home.set_hint_cursor((start.len() + word.len()) as i32));
         format!("{start}{word}{}", end.strip_prefix(' ').unwrap_or(end))
+    }
+
+    /// Põe um emoji onde está o cursor.
+    pub(super) fn insert(&self, body: &str, cursor: usize, word: &str) -> String {
+        let (start, end) = body.split_at_checked(cursor).unwrap_or((body, ""));
+        self.home(|home| home.set_hint_cursor((start.len() + word.len()) as i32));
+        format!("{start}{word}{end}")
     }
 
     /// Clique dentro de uma mensagem. Só endereços da web saem do programa.
@@ -96,11 +108,11 @@ mod tests {
 
     #[test]
     fn suggestions_start_at_the_last_loose_at_sign() {
-        assert_eq!(typed("oi @an", 6), Some((3, "an")));
-        assert_eq!(typed("oi @", 4), Some((3, "")));
-        assert_eq!(typed("(@an) fim", 4), Some((1, "an")));
+        assert_eq!(typed("oi @an", 6, '@'), Some((3, "an")));
+        assert_eq!(typed("oi @", 4, '@'), Some((3, "")));
+        assert_eq!(typed("(@an) fim", 4, '@'), Some((1, "an")));
         for (text, cursor) in [("oi @ana e", 9), ("a@b", 3), ("oi", 2), ("é@", 1)] {
-            assert_eq!(typed(text, cursor), None, "{text}");
+            assert_eq!(typed(text, cursor, '@'), None, "{text}");
         }
         assert!(matches("Ana Clara", "cl") && matches("Érica", "ér") && !matches("Ana", "na"));
     }

@@ -769,12 +769,17 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("trocar o ícone", |home| home.invoke_pictured(1, 1, 0) && !home.get_busy());
     mesinha.use_image("cover", &draw("capa.png", [150, 80, 220]));
     screen.until("trocar a capa", |home| home.invoke_pictured(2, 1, 0) && !home.get_busy());
-    std::fs::remove_dir_all(folder).unwrap();
     screen.photo("servidor-ajustes", 1100, 1000);
+    screen.home().invoke_open_panel(Panel::Emojis, 0);
+    mesinha.use_image("emoji:gato", &draw("gato.png", [240, 160, 40]));
+    screen.until("criar o emoji", |home| home.get_own_emojis().row_count() == 1 && !home.get_busy());
+    screen.photo("emojis-ajustes", 1100, 720);
+    std::fs::remove_dir_all(folder).unwrap();
     screen.home().invoke_close_panel();
 
     // Chamar alguém: a sugestão completa o nome, e a mensagem de quem me chama se destaca.
     screen.turn();
+    screen.home().set_draft("".into());
     screen.write("Oi @cl");
     assert_eq!(screen.home().get_hints().iter().map(|hint| hint.name.into()).collect::<Vec<String>>(), ["Ana Clara"]);
     screen.photo("sugestoes-uma", 1100, 720);
@@ -803,6 +808,56 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("mencao", 1440, 900);
     screen.home().invoke_open_channel(geral);
     screen.until("ver a menção", |home| channel(home, "geral").unwrap().mentions == 0 && home.get_loaded());
+
+    // Emoji do servidor no texto, na reação e na sugestão.
+    ana.say(geral, "olha o :gato: na **janela**\n:nada: @dona");
+    ana.say(geral, ":gato: :gato:");
+    screen.until("receber os emojis", |home| last(home).is_some_and(|message| message.big && message.pieces.row_count() == 2));
+    let cats = last(&screen.home()).unwrap().id;
+    screen.home().invoke_react(cats, ":gato:".into());
+    screen.until("reagir com ele", |home| last(home).is_some_and(|message| message.reactions.row_data(0).is_some_and(|reaction| reaction.own != 0)));
+    screen.write("um :ga");
+    assert_eq!(screen.home().get_hints().row_count(), 1);
+    screen.photo("emojis", 1100, 720);
+    screen.press(Key::Tab);
+    assert_eq!(screen.home().get_draft(), "um :gato: ");
+    screen.home().set_draft("".into());
+
+    // Botão direito: fixar, ver as fixadas e marcar como não lida.
+    let position = LogicalPosition::new(640.0, 600.0);
+    app.window().dispatch_event(WindowEvent::PointerMoved { position });
+    app.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    app.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    screen.turn();
+    assert!(screen.home().get_menu_open());
+    screen.photo("menu-mensagem", 1100, 720);
+    screen.press(Key::Escape);
+    assert!(!screen.home().get_menu_open());
+    let pick = |kind: &str, target: i32, label: &str| {
+        screen.home().invoke_menu(kind.into(), target, 500.0, 300.0);
+        let index = screen.home().get_menu_items().iter().position(|item| item.label == label).unwrap_or_else(|| panic!("falta {label}"));
+        screen.home().invoke_pick_menu(index as i32);
+        screen.turn();
+    };
+    pick("message", cats, "Fixar no canal");
+    screen.until("fixar", |home| last(home).is_some_and(|message| message.pinned));
+    screen.home().invoke_open_panel(Panel::Pins, 0);
+    screen.until("listar as fixadas", |home| home.get_results().row_count() == 1);
+    screen.photo("fixadas", 1100, 720);
+    screen.home().invoke_close_panel();
+    pick("message", cats, "Marcar como não lida");
+    screen.home().invoke_open_channel(cartas);
+    screen.until("ficar em destaque", |home| channel(home, "geral").unwrap().unread);
+    pick("channel", geral, "Marcar como lido");
+    assert!(!channel(&screen.home(), "geral").unwrap().unread);
+    screen.home().invoke_menu("person".into(), 2, 900.0, 200.0);
+    screen.photo("menu-pessoa", 1440, 900);
+    screen.home().invoke_close_menu();
+    screen.home().invoke_menu("space".into(), 1, 60.0, 90.0);
+    screen.photo("menu-servidor", 1100, 720);
+    screen.home().invoke_close_menu();
+    screen.home().invoke_open_channel(geral);
+    screen.until("voltar ao geral", |home| home.get_channel() == geral && home.get_loaded());
 
     // Amigos: pedir pelo usuário, com erro perto do campo, e aceitar quem pediu.
     screen.home().invoke_open_direct(0);

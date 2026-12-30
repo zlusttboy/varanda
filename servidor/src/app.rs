@@ -666,6 +666,11 @@ async fn mark_read(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(b
     Ok(done())
 }
 
+async fn mark_space_read(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    messages::mark_space_read(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(done())
+}
+
 async fn typing(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Result<Json<Value>> {
     let access = messages::require_send(&*app.db.lease().await?, user.id(), id).await?;
     let event = json!({ "type": "typing", "channelId": id, "userId": user.id(), "name": user.0["display_name"] });
@@ -765,6 +770,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/messages/{id}/pin", put(pin).delete(unpin))
         .route("/api/channels/{id}/pins", get(list_pinned))
         .route("/api/spaces/{id}/search", get(search))
+        .route("/api/spaces/{id}/read", post(mark_space_read))
         .route("/api/channels/{id}/files", post(upload))
         .route("/api/files/{id}", get(download))
         .route("/api/files/{id}/preview", get(send_preview).put(save_preview))

@@ -4,6 +4,7 @@ mod alerts;
 mod call;
 mod faces;
 mod looks;
+mod menus;
 mod moderation;
 mod overlay;
 pub mod update;
@@ -35,12 +36,13 @@ use crate::settings::Settings;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, HintItem, Home, LedgerItem, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
 use faces::Faces;
 use looks::Trail;
+use menus::Menu;
 use overlay::Over;
 use words::Offer;
 
@@ -366,6 +368,13 @@ impl State {
         true
     }
 
+    fn seen(&mut self, channel: i64) {
+        if let Some(row) = self.row_mut(channel) {
+            row["unread"] = false.into();
+            row["mentions"] = 0.into();
+        }
+    }
+
     /// Menções ainda não vistas no servidor aberto.
     fn mentions(&self) -> i64 {
         list(&self.detail, "channels").iter().map(|row| int(row, "mentions")).sum()
@@ -439,6 +448,8 @@ struct Lists {
     ledger: Rc<VecModel<LedgerItem>>,
     programs: Rc<VecModel<CheckItem>>,
     hints: Rc<VecModel<HintItem>>,
+    menu: Rc<VecModel<DeedItem>>,
+    emojis: Rc<VecModel<EmojiItem>>,
 }
 
 type Bell = Box<dyn Fn(&str, &str)>;
@@ -462,6 +473,8 @@ pub struct Mesinha {
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
+    /// O que cada linha do menu aberto faz.
+    menu: Rc<RefCell<Menu>>,
     /// Versão nova que o servidor oferece, e o número desta.
     news: Rc<RefCell<Option<News>>>,
     pub build: Rc<Cell<i64>>,
@@ -515,6 +528,7 @@ impl Mesinha {
             backdrop: Rc::default(),
             over: Rc::default(),
             faces: Rc::default(),
+            menu: Rc::default(),
             news: Rc::default(),
             build: Rc::new(Cell::new(BUILD)),
         };
@@ -544,6 +558,8 @@ impl Mesinha {
         home.set_ledger(self.lists.ledger.clone().into());
         home.set_programs(self.lists.programs.clone().into());
         home.set_hints(self.lists.hints.clone().into());
+        home.set_own_emojis(self.lists.emojis.clone().into());
+        home.set_menu_items(self.lists.menu.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         home.on_initial(|name| view::initial(&name).into());
@@ -580,6 +596,8 @@ impl Mesinha {
         on!(home.on_send, |this, side, body| this.send(side, &body));
         on!(home.on_look_up, |this, side, body, cursor| this.offer(side, &body, cursor.max(0) as usize));
         on!(home.on_complete, |this, index, body| this.complete(index as usize, &body).into());
+        on!(home.on_insert, |this, body, cursor, word| this.insert(&body, cursor.max(0) as usize, &word).into());
+        on!(home.on_drop_emoji, |this, emoji| this.act(Method::DELETE, format!("/api/emojis/{emoji}"), Value::Null, |_, _| {}));
         on!(home.on_close_hints, |this| this.close_offer());
         on!(home.on_follow, |this, link| this.follow(&link));
         on!(home.on_pick_image, |this, what| this.pick_image(&what));
@@ -595,13 +613,10 @@ impl Mesinha {
         on!(home.on_edit, |this, side, message| this.edit(side, message.into()));
         on!(home.on_edit_last, |this, side| this.edit_last(side));
         on!(home.on_stop_editing, |this| this.stop_editing());
-        on!(home.on_reply, |this, side, message| {
-            let mut state = this.state.borrow_mut();
-            let reply = state.message(message.into()).cloned().unwrap_or_default();
-            state.draft(side).reply = reply;
-            drop(state);
-            this.paint();
-        });
+        on!(home.on_reply, |this, side, message| this.reply(side, message.into()));
+        on!(home.on_menu, |this, kind, target, x, y| this.open_menu(&kind, target.into(), x, y));
+        on!(home.on_close_menu, |this| this.close_menu());
+        on!(home.on_pick_menu, |this, index| this.pick_menu(index as usize));
         on!(home.on_react, |this, message, emoji| this.react(message.into(), &emoji));
         on!(home.on_vote, |this, message, option| this.vote(message.into(), option.into()));
         on!(home.on_open_thread, |this, message| this.open_thread(message.into()));
@@ -1396,18 +1411,11 @@ impl Mesinha {
             }
             state.read = last;
             let channel = state.channel;
-            if let Some(row) = state.row_mut(channel) {
-                row["unread"] = false.into();
-                row["mentions"] = 0.into();
-            }
+            state.seen(channel);
             (channel, last)
         };
         self.paint();
-        let this = self.clone();
-        self.spawn(async move {
-            // Se falhar, a próxima leitura marca de novo.
-            let _ = this.call(Method::POST, format!("/api/channels/{channel}/read"), json!({ "messageId": last })).await;
-        });
+        self.tell_read(channel, json!({ "messageId": last }));
     }
 
     fn write(&self, side: bool) {
@@ -1531,6 +1539,16 @@ impl Mesinha {
         let thread = Some(int(message, "thread_id")).filter(|thread| *thread != 0);
         let body = json!({ "body": message["body"], "nonce": nonce, "files": sent, "replyTo": message["reply"]["id"], "thread": thread });
         self.call(Method::POST, format!("/api/channels/{channel}/messages"), body).await
+    }
+
+    /// 0 desiste de responder.
+    fn reply(&self, side: bool, message: i64) {
+        {
+            let mut state = self.state.borrow_mut();
+            let reply = state.message(message).cloned().unwrap_or_default();
+            state.draft(side).reply = reply;
+        }
+        self.paint();
     }
 
     fn retry(&self, nonce: &str) {
@@ -1837,6 +1855,16 @@ impl Mesinha {
         });
     }
 
+    /// As fixadas usam a mesma lista da busca.
+    fn load_pins(&self) {
+        let channel = self.state.borrow().channel;
+        self.act(Method::GET, format!("/api/channels/{channel}/pins"), Value::Null, |this, reply| {
+            let none = list(&reply, "messages").is_empty();
+            this.state.borrow_mut().results = list(&reply, "messages").to_vec();
+            this.home(|home| home.set_search_note(if none { "Nada fixado neste canal ainda." } else { "" }.into()));
+        });
+    }
+
     fn open_result(&self, index: usize) {
         let Some(found) = self.state.borrow().results.get(index).cloned() else { return };
         self.close_panel();
@@ -1916,6 +1944,9 @@ impl Mesinha {
         }
         if panel == Panel::Voice {
             self.load_gadgets();
+        }
+        if panel == Panel::Pins {
+            self.load_pins();
         }
         self.open_ledger(panel);
     }
@@ -2219,6 +2250,8 @@ impl Mesinha {
             home.set_may_go_back(state.trail.has(-1));
             home.set_may_go_on(state.trail.has(1));
             view::sync(&self.lists.members, members);
+            let emojis = list(&state.detail, "emojis").iter().map(|emoji| EmojiItem { id: id(emoji) as i32, name: text(emoji, "name").into() });
+            view::sync(&self.lists.emojis, emojis.collect());
             let scene = Scene {
                 detail: &state.detail,
                 me: state.me,

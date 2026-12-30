@@ -11,12 +11,13 @@ pub(super) enum Kind {
     Person,
     Icon,
     Cover,
+    Emoji,
 }
 
 #[derive(Default)]
 pub(super) struct Faces {
-    /// Endereço da imagem de cada pessoa, ícone e capa.
-    chosen: [HashMap<i64, String>; 3],
+    /// Endereço da imagem de cada pessoa, ícone, capa e emoji.
+    chosen: [HashMap<i64, String>; 4],
     /// Vazias enquanto não chegam.
     images: HashMap<String, Option<Rc<RgbaImage>>>,
     /// Já no tamanho da tela.
@@ -45,6 +46,7 @@ impl Faces {
         }
         let image = match kind {
             Kind::Cover => art::photo_cover(&picture, width, height, radius),
+            Kind::Emoji => art::sticker(&picture, width),
             _ => art::photo(&picture, width, height, radius),
         };
         // shortcut: esvazia tudo quando enche; rever se houver centenas de fotos na mesma tela.
@@ -95,7 +97,7 @@ impl State {
         directs.iter_mut().chain(&mut main.messages).chain(&mut aside.messages).for_each(|value| wear(value, person, avatar));
     }
 
-    fn chosen(&self) -> [HashMap<i64, String>; 3] {
+    fn chosen(&self) -> [HashMap<i64, String>; 4] {
         let mut people = HashMap::new();
         // Quem escreveu e já saiu só está na mensagem; as listas são mais novas.
         for message in self.main.messages.iter().chain(&self.aside.messages) {
@@ -116,7 +118,8 @@ impl State {
             rows.iter().filter_map(|row| Some((id(row), row[field].as_str()?.to_owned()))).collect()
         };
         let icons = named(&self.spaces.iter().collect::<Vec<_>>(), "icon");
-        [people, icons, named(&[space], "cover")]
+        let emojis = named(&list(&self.detail, "emojis").iter().collect::<Vec<_>>(), "image");
+        [people, icons, named(&[space], "cover"), emojis]
     }
 }
 
@@ -130,6 +133,8 @@ impl Mesinha {
         home.on_cover(move |seed, width, height, radius, both, _| {
             if both { art::cover(seed, width, height, radius, true) } else { faces.borrow_mut().cover(seed, width, height, radius) }
         });
+        let faces = self.faces.clone();
+        home.on_sticker(move |emoji, size, _| faces.borrow_mut().cut(Kind::Emoji, emoji.into(), size, size, 0.0).unwrap_or_default());
         let faces = self.faces.clone();
         home.on_pictured(move |kind, id, _| {
             let kind = [Kind::Person, Kind::Icon, Kind::Cover][kind.clamp(0, 2) as usize];
@@ -196,7 +201,7 @@ impl Mesinha {
         }
     }
 
-    /// `what`: avatar, icon ou cover.
+    /// `what`: avatar, icon, cover ou `emoji:` e o nome dele.
     pub(super) fn pick_image(&self, what: &str) {
         let Some(app) = self.window.upgrade() else { return };
         let dialog = app.window().with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window));
@@ -211,14 +216,19 @@ impl Mesinha {
     }
 
     pub fn use_image(&self, what: &str, path: &Path) {
-        let (api, address, kind) = (self.api.clone(), self.image_path(what), what.to_owned());
+        // O emoji leva o nome junto: `emoji:gato`.
+        let (method, address, kind) = match what.strip_prefix("emoji:") {
+            Some(name) => (Method::POST, self.space_path(&format!("/emojis?{}", query(&[("name", name.to_owned())]))), "emoji"),
+            None => (Method::PUT, self.image_path(what), what),
+        };
+        let (api, kind) = (self.api.clone(), kind.to_owned());
         let file = Attachment::open(path);
         let this = self.clone();
         let work = async move {
             let file = file?;
             let ready = heavy(move || file.read().map(|data| files::emblem(&data, &kind))).await??;
             let ready = ready.ok_or("Não foi possível abrir essa imagem. Escolha outra.")?;
-            api.upload(Method::PUT, &address, ready).await
+            api.upload(method, &address, ready).await
         };
         self.work(async move { this.run(work).await }, |this, reply| this.wore(&reply));
     }

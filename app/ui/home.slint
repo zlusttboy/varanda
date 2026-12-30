@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -21,7 +21,13 @@ export struct SeatItem {
 /// `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
 export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image }
 
-export struct ReactionItem { emoji: string, count: int, mine: bool, who: string }
+export struct ReactionItem { emoji: string, own: int, count: int, mine: bool, who: string }
+
+/// Emoji do próprio servidor.
+export struct EmojiItem { id: int, name: string }
+
+/// Pedaço de uma mensagem com emojis do servidor: palavra, emoji (`own`) ou quebra de linha.
+export struct PieceItem { text: styled-text, own: int, line: bool }
 
 /// Opção de enquete. `share` vai de 0 a 1.
 export struct OptionItem { id: int, label: string, votes: int, share: float, mine: bool }
@@ -45,12 +51,17 @@ export struct MessageItem {
     body: string,
     /// O mesmo texto, já com a formatação.
     rich: styled-text,
+    /// Só vem quando há emoji do servidor no texto.
+    pieces: [PieceItem],
+    big: bool,
     /// Chama a própria pessoa.
     called: bool,
     grouped: bool,
     edited: bool,
     can-edit: bool,
     can-delete: bool,
+    pinned: bool,
+    can-pin: bool,
     state: int,
     reply-id: int,
     reply-author: string,
@@ -69,8 +80,11 @@ export struct MessageItem {
 /// `heading` só vem na primeira pessoa de cada grupo.
 export struct MemberItem { id: int, name: string, detail: string, color: color, colored: bool, online: bool, heading: string }
 
-/// Sugestão de quem chamar. `person` é 0 em cargo e em "todos".
-export struct HintItem { person: int, name: string, detail: string, color: color }
+/// Linha do menu de botão direito. `gap`: começa um grupo.
+export struct DeedItem { label: string, danger: bool, gap: bool }
+
+/// Sugestão de quem chamar, ou de emoji do servidor (`own`). `person` é 0 em cargo e em "todos".
+export struct HintItem { person: int, own: int, name: string, detail: string, color: color }
 
 export struct CheckItem { id: int, label: string, on: bool }
 
@@ -93,7 +107,7 @@ export global Home {
     in property <bool> connected: true;
     in-out property <Panel> panel;
     /// Com um painel aberto, a tela de trás não recebe o teclado.
-    out property <bool> covered: self.panel != Panel.none;
+    out property <bool> covered: self.panel != Panel.none || self.menu-open;
 
     in property <[SpaceItem]> spaces;
     /// Está nas conversas diretas, fora dos servidores.
@@ -160,6 +174,7 @@ export global Home {
     /// O último campo usado foi o do tópico.
     in-out property <bool> side;
     in property <[string]> emojis;
+    in property <[EmojiItem]> own-emojis;
     /// Recado que some sozinho.
     in-out property <string> told;
     /// Há um arquivo sendo arrastado sobre a janela.
@@ -270,6 +285,19 @@ export global Home {
     in property <bool> confirm-asks;
     in-out property <string> confirm-note;
 
+    // Menu de botão direito
+    in property <bool> menu-open;
+    in property <[DeedItem]> menu-items;
+    /// Mensagem que recebe as reações do alto do menu, ou 0.
+    in property <int> menu-message;
+    /// Onde o mouse estava, na janela.
+    in property <float> menu-x;
+    in property <float> menu-y;
+    /// `kind`: message, thread, person, channel, direct ou space.
+    callback menu(kind: string, id: int, x: float, y: float);
+    callback pick-menu(index: int);
+    callback close-menu();
+
     pure callback initial(name: string) -> string;
 
     // Aparência
@@ -294,9 +322,11 @@ export global Home {
     pure callback portrait(person: int, size: float, faces: int) -> image;
     pure callback badge(space: int, size: float, faces: int) -> image;
     pure callback cover(seed: int, width: float, height: float, radius: float, both: bool, faces: int) -> image;
+    /// Emoji do servidor.
+    pure callback sticker(emoji: int, size: float, faces: int) -> image;
     /// Se há imagem escolhida. `kind`: 0 pessoa, 1 ícone, 2 capa.
     pure callback pictured(kind: int, id: int, faces: int) -> bool;
-    /// `what`: avatar, icon ou cover.
+    /// `what`: avatar, icon, cover ou `emoji:` e o nome dele.
     callback pick-image(what: string);
     callback drop-image(what: string);
     pure callback thumb(scene: int, width: float, height: float, radius: float) -> image;
@@ -338,6 +368,9 @@ export global Home {
     /// Aceita a sugestão e devolve o texto inteiro.
     callback complete(index: int, text: string) -> string;
     callback close-hints();
+    /// Põe a palavra onde está o cursor e devolve o texto inteiro.
+    callback insert(text: string, cursor: int, word: string) -> string;
+    callback drop-emoji(id: int);
     /// Clique em link, nome ou spoiler.
     callback follow(link: string);
     callback retry(nonce: string);

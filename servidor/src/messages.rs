@@ -347,11 +347,32 @@ pub async fn list_pinned(connection: &Connection, user: i64, channel: i64) -> Re
     select(connection, "WHERE m.channel_id = ? AND m.pinned = 1 ORDER BY m.id DESC", args![channel]).await
 }
 
-/// Nunca passa da última mensagem do canal nem volta atrás.
+/// Dá todos os canais que a pessoa vê como lidos.
+pub async fn mark_space_read(connection: &Connection, user: i64, space: i64) -> Result<()> {
+    let access = Access::of_space(connection, user, space).await?;
+    let channels = all(connection, "SELECT id FROM channels WHERE space_id = ?", args![space]).await?;
+    let seen: Vec<i64> = channels.iter().map(|row| int(row, "id")).filter(|id| access.can(user, *id, VIEW)).collect();
+    let seen = json!(seen).to_string();
+    let sql = "INSERT INTO reads (user_id, channel_id, message_id)
+       SELECT ?1, channel_id, MAX(id) FROM messages WHERE channel_id IN (SELECT value FROM json_each(?2)) GROUP BY channel_id
+       ON CONFLICT DO UPDATE SET message_id = excluded.message_id";
+    run(connection, sql, args![user, seen.as_str()]).await?;
+    let sql = "UPDATE mentions SET seen = 1 WHERE user_id = ? AND seen = 0
+       AND message_id IN (SELECT id FROM messages WHERE channel_id IN (SELECT value FROM json_each(?)))";
+    run(connection, sql, args![user, seen]).await?;
+    Ok(())
+}
+
+/// Nunca passa da última mensagem do canal nem volta atrás, a não ser que a pessoa marque uma como não lida.
 pub async fn mark_read(connection: &Connection, user: i64, channel: i64, body: &Row) -> Result<()> {
     Access::of_channel(connection, user, channel).await?;
     let message = body.get("messageId").and_then(Json::as_i64);
     let message = message.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Informe a última mensagem lida."))?;
+    if body.get("unread") == Some(&Json::Bool(true)) {
+        let sql = "INSERT INTO reads (user_id, channel_id, message_id) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET message_id = excluded.message_id";
+        run(connection, sql, args![user, channel, message.max(1) - 1]).await?;
+        return Ok(());
+    }
     let sql = "INSERT INTO reads (user_id, channel_id, message_id)
        VALUES (?1, ?2, MIN(?3, (SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ?2)))
        ON CONFLICT DO UPDATE SET message_id = MAX(message_id, excluded.message_id)";

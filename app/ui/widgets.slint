@@ -273,6 +273,9 @@ export component RowButton inherits FocusScope {
     in property <bool> selected;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
+    /// Botão direito: o que abre no menu, e de quem.
+    in property <string> menu;
+    in property <int> menu-id;
 
     height: 40px;
     enabled: root.inside == Home.covered;
@@ -299,9 +302,96 @@ export component RowButton inherits FocusScope {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.menu != "") {
+                Home.menu(root.menu, root.menu-id, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
+            }
+        }
     }
 
     @children
+}
+
+/// Emoji do próprio servidor.
+export component Sticker inherits Image {
+    in property <int> emoji;
+
+    source: Home.sticker(root.emoji, root.width / 1px * Home.scale, Home.faces);
+    accessible-role: none;
+}
+
+/// Todos os emojis, os do servidor primeiro.
+export component EmojiGrid inherits Rectangle {
+    callback picked(emoji: string);
+    property <length> own: ceil(Home.own-emojis.length / 10) * 36px + (Home.own-emojis.length > 0 ? 9px : 0px);
+
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.card;
+
+    ScrollView {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        content-width: self.visible-width;
+        content-height: root.own + ceil(Home.emojis.length / 10) * 36px;
+
+        for emoji[index] in Home.own-emojis: Rectangle {
+            x: mod(index, 10) * 36px;
+            y: floor(index / 10) * 36px;
+            width: 36px;
+            height: 36px;
+            border-radius: 6px;
+            background: mine.has-hover ? Theme.chosen : transparent;
+            accessible-role: button;
+            accessible-label: emoji.name;
+            accessible-action-default => { mine.clicked(); }
+
+            Sticker {
+                width: 26px;
+                height: 26px;
+                emoji: emoji.id;
+            }
+
+            mine := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(":" + emoji.name + ":"); }
+            }
+        }
+
+        if Home.own-emojis.length > 0: Rectangle {
+            x: 4px;
+            y: root.own - 5px;
+            width: 352px;
+            height: 1px;
+            background: Theme.line;
+        }
+
+        for emoji[index] in Home.emojis: Rectangle {
+            x: mod(index, 10) * 36px;
+            y: root.own + floor(index / 10) * 36px;
+            width: 36px;
+            height: 36px;
+            border-radius: 6px;
+            background: spot.has-hover ? Theme.chosen : transparent;
+            accessible-role: button;
+            accessible-label: emoji;
+            accessible-action-default => { spot.clicked(); }
+
+            Text {
+                text: emoji;
+                font-size: 22px;
+                accessible-role: none;
+            }
+
+            spot := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(emoji); }
+            }
+        }
+    }
 }
 
 /// Quadrado macio do servidor: o ícone escolhido ou, sem ele, a arte que sai do número dele, com a primeira letra.

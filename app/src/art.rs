@@ -360,6 +360,22 @@ pub fn photo(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Image {
     framed(from, width, height, |x, y| (1.0, (0.5 - outside(x, y, width as f32, height as f32, radius)).clamp(0.0, 1.0)))
 }
 
+/// Imagem inteira, sem cortar, no meio de um quadrado transparente.
+pub fn sticker(from: &RgbaImage, side: u32) -> Image {
+    let share = side as f32 / from.width().max(from.height()) as f32;
+    let fit = |size: u32| ((size as f32 * share).round() as u32).clamp(1, side);
+    let small = resize(from, fit(from.width()), fit(from.height()), FilterType::Triangle);
+    let (left, top) = ((side - small.width()) / 2, (side - small.height()) / 2);
+    drawn(side, side, |at, _, _| {
+        let (x, y) = ((at as u32 % side).wrapping_sub(left), (at as u32 / side).wrapping_sub(top));
+        if x >= small.width() || y >= small.height() {
+            return Rgba8Pixel::default();
+        }
+        let [r, g, b, alpha] = small.get_pixel(x, y).0;
+        cut([r, g, b].map(f32::from), f32::from(alpha) / 255.0)
+    })
+}
+
 pub fn photo_cover(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Image {
     let (across, down) = (width as f32, height as f32);
     framed(from, width, height, |x, y| (hood(y, down), top(x, y, across, down, radius, false)))
@@ -460,6 +476,9 @@ mod tests {
         let face = photo(&wide, 20, 20, 10.0).to_rgba8_premultiplied().unwrap();
         assert_eq!((face.as_slice()[0].a, face.as_slice()[210]), (0, Rgba8Pixel { r: 0, g: 255, b: 0, a: 255 }));
         let cover = photo_cover(&wide, 60, 40, 8.0).to_rgba8_premultiplied().unwrap();
+        // O emoji não perde as pontas: sobra vazio em cima e embaixo.
+        let small = sticker(&wide, 30).to_rgba8_premultiplied().unwrap();
+        assert_eq!((small.as_slice()[0].a, small.as_slice()[15 * 30].r, small.as_slice()[15 * 30 + 29].b), (0, 255, 255));
         // O alto é mais escuro, e só o canto da esquerda é redondo.
         assert!(cover.as_slice()[0].a == 0 && cover.as_slice()[59].a == 255);
         assert!(cover.as_slice()[30].g < cover.as_slice()[60 * 39 + 30].g);

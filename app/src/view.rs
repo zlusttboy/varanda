@@ -9,7 +9,7 @@ use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 use crate::files::size_label;
 use crate::markup::{self, Named};
 use crate::mentions::EVERYONE;
-use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, ReactionItem, ResultItem};
+use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, PieceItem, ReactionItem, ResultItem};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -278,6 +278,50 @@ pub fn named(detail: &Value) -> Vec<Named> {
     people.chain(roles).chain([Named { key: EVERYONE.into(), shown: EVERYONE.into(), person: 0, color: PLAIN.into() }]).collect()
 }
 
+/// Texto e emojis do servidor em pedaços, porque a tela não põe imagem no meio de um texto. Vazio se não há nenhum.
+fn pieces(body: &str, named: &[Named], emojis: &[Value], id: i64, open: bool) -> Vec<PieceItem> {
+    let mut items = Vec::new();
+    if emojis.is_empty() || body.contains('`') {
+        return items;
+    }
+    let words = |items: &mut Vec<PieceItem>, text: &str| {
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                items.push(PieceItem { line: true, ..Default::default() });
+            }
+            // Um negrito de várias palavras não cabe em pedaços: elas vão sem ele.
+            let flat = markup::plain(line, named);
+            let apart: Vec<_> = line.split_whitespace().map(|word| markup::plain(word, named)).collect();
+            let line = if apart.join(" ") == flat.split_whitespace().collect::<Vec<_>>().join(" ") { line } else { flat.as_str() };
+            items.extend(line.split_whitespace().map(|word| PieceItem { text: markup::rich(word, named, id, open), ..Default::default() }));
+        }
+    };
+    let (mut start, mut at, mut found) = (0, 0, false);
+    while let Some(open) = body[at..].find(':').map(|found| at + found) {
+        let rest = &body[open + 1..];
+        let emoji = rest.find(':').and_then(|end| Some((end, emojis.iter().find(|emoji| text(emoji, "name") == &rest[..end])?)));
+        at = open + 1;
+        if let Some((end, emoji)) = emoji {
+            words(&mut items, &body[start..open]);
+            items.push(PieceItem { own: self::id(emoji) as i32, ..Default::default() });
+            at = open + end + 2;
+            start = at;
+            found = true;
+        }
+    }
+    if !found {
+        return Vec::new();
+    }
+    words(&mut items, &body[start..]);
+    items
+}
+
+/// Número do emoji do servidor em `:nome:`, ou 0.
+fn own(emoji: &str, emojis: &[Value]) -> i32 {
+    let name = emoji.strip_prefix(':').and_then(|name| name.strip_suffix(':'));
+    name.and_then(|name| emojis.iter().find(|emoji| text(emoji, "name") == name)).map_or(0, |emoji| id(emoji) as i32)
+}
+
 /// O que as mensagens precisam saber de fora delas.
 pub struct Scene<'a> {
     pub detail: &'a Value,
@@ -356,6 +400,7 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
     let Scene { detail, me, .. } = *scene;
     let mut items = Vec::new();
     let named = named(detail);
+    let emojis = list(detail, "emojis");
     let mut last: Option<(i64, i64)> = None;
     for row in rows {
         let (author, at) = (int(row, "author_id"), int(row, "created_at"));
@@ -366,10 +411,13 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
         let (options, poll_note) = if row["poll"].is_object() { poll(&row["poll"], me) } else { Default::default() };
         let reactions = list(row, "reactions").iter().map(|reaction| ReactionItem {
             emoji: text(reaction, "emoji").into(),
+            own: own(text(reaction, "emoji"), emojis),
             count: list(reaction, "users").len() as i32,
             mine: holds(&reaction["users"], me),
             who: people(detail, list(reaction, "users")).into(),
         });
+        let open = scene.revealed.contains(&id(row));
+        let pieces = pieces(text(row, "body"), &named, emojis, id(row), open);
         items.push(MessageItem {
             id: id(row) as i32,
             nonce: text(row, "nonce").into(),
@@ -381,12 +429,17 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             time: when(at).format("%H:%M").to_string().into(),
             day: if new_day { day_label(when(at), scene.today) } else { String::new() }.into(),
             body: text(row, "body").into(),
-            rich: markup::rich(text(row, "body"), &named, id(row), scene.revealed.contains(&id(row))),
+            rich: markup::rich(text(row, "body"), &named, id(row), open),
             called: holds(&row["mentions"], me),
+            // Só emojis: ficam grandes.
+            big: pieces.len() <= 10 && pieces.iter().all(|piece| piece.own != 0),
+            pieces: model(pieces),
             grouped: !new_day && row["reply"].is_null() && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
             edited: row["edited_at"].is_i64(),
             can_edit: mine && scene.may_send && options.is_empty(),
             can_delete: mine || scene.perms & MANAGE_MESSAGES != 0,
+            pinned: int(row, "pinned") == 1,
+            can_pin: sent && (scene.perms & MANAGE_MESSAGES != 0 || detail["direct"] == true && scene.may_send),
             state: int(row, "state") as i32,
             reply_id: id(&row["reply"]) as i32,
             reply_author: text(&row["reply"], "author_name").into(),
@@ -490,6 +543,7 @@ pub fn sync_messages(model: &VecModel<MessageItem>, mut items: Vec<MessageItem>)
     for item in &mut items {
         if let Some(old) = old.get(&key(item)) {
             reuse(&old.files, &mut item.files);
+            reuse(&old.pieces, &mut item.pieces);
             reuse(&old.reactions, &mut item.reactions);
             reuse(&old.options, &mut item.options);
         }

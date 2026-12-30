@@ -562,6 +562,12 @@ async fn unread_counts_only_messages_from_others_until_read() {
     home.say(owner, "de novo").await;
     server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": 1 })).await;
     assert!(unread(ana.clone()).await);
+    // Ler tudo de uma vez, e voltar atrás numa mensagem.
+    let last = home.say(owner, "a última").await;
+    server.must("POST", "/api/spaces/1/read", ana, json!({})).await;
+    assert!(!unread(ana.clone()).await);
+    server.must("POST", "/api/channels/1/read", ana, json!({ "messageId": last, "unread": true })).await;
+    assert!(unread(ana.clone()).await);
 }
 
 impl Home {

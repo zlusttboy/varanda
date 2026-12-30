@@ -74,6 +74,7 @@ component Spot inherits FocusScope {
     in property <string> label;
     in property <bool> current;
     in property <bool> fresh;
+    in property <int> space;
     in property <length> mouse;
     in property <bool> pointing;
     out property <bool> hovered: touch.has-hover;
@@ -124,6 +125,11 @@ component Spot inherits FocusScope {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && root.space != 0) {
+                Home.menu("space", root.space, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
+            }
+        }
     }
 
     Tooltip {
@@ -203,6 +209,7 @@ component Rail inherits Rectangle {
                     label: item.name;
                     current: item.id == Home.space && !Home.direct;
                     fresh: item.unread;
+                    space: item.id;
                     mouse: near.mouse-y - list.y;
                     pointing: near.has-hover;
                     clicked => { Home.open-space(item.id); }
@@ -264,6 +271,8 @@ component DirectRow inherits HorizontalLayout {
         height: 44px;
         label: root.direct.name + (root.fresh ? ", mensagens novas" : "") + (root.direct.calling ? ", em chamada" : "");
         selected: root.current;
+        menu: "direct";
+        menu-id: root.direct.id;
         clicked => { Home.open-direct(root.direct.id); }
 
         HorizontalLayout {
@@ -361,6 +370,8 @@ component ChannelRow inherits HorizontalLayout {
         horizontal-stretch: 1;
         height: 34px;
         label: root.channel.name + (root.fresh ? ", mensagens novas" : "") + (root.channel.mentions > 0 ? ", " + root.channel.mentions + (root.channel.mentions == 1 ? " menção" : " menções") : "");
+        menu: "channel";
+        menu-id: root.channel.id;
         clicked => { Home.open-channel(root.channel.id); }
 
         if root.fresh: Rectangle {
@@ -478,6 +489,8 @@ component Cover inherits Rectangle {
             horizontal-stretch: 1;
             height: 32px;
             label: "Servidor " + Home.space-name;
+            menu: "space";
+            menu-id: Home.space;
             clicked => { Home.open-panel(Panel.space, 0); }
 
             HorizontalLayout {
@@ -619,8 +632,17 @@ component Column inherits Rectangle {
                         }
                     }
 
-                    if item.kind == "person": VoiceRow {
-                        person: item;
+                    if item.kind == "person": voice := TouchArea {
+                        height: 32px;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && !Home.covered) {
+                                Home.menu("person", item.id, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
+                            }
+                        }
+
+                        VoiceRow {
+                            person: item;
+                        }
                     }
 
                     if item.kind != "category" && item.kind != "person": ChannelRow {
@@ -764,9 +786,12 @@ component MemberRow inherits VerticalLayout {
 
     RowButton {
         height: 46px;
-        enabled: !Home.covered && root.member.id != Home.me;
+        // Na própria linha, só o botão direito serve.
+        enabled: !Home.covered;
         label: root.member.name + ", " + root.member.detail;
-        clicked => { Home.open-panel(Panel.person, root.member.id); }
+        menu: "person";
+        menu-id: root.member.id;
+        clicked => { Home.open-panel(root.member.id == Home.me ? Panel.looks : Panel.person, root.member.id); }
 
         HorizontalLayout {
             padding-left: 8px;

@@ -17,6 +17,7 @@ const MAX_EMBLEM: usize = 512 * 1024;
 /// Foto de perfil e ícone, quadrados, e o espaço da capa.
 const FACE: u32 = 256;
 const COVER: (u32, u32) = (900, 500);
+const EMOJI: (u32, u32) = (96, 96);
 /// Espaço da foto na conversa e na tela inteira.
 pub const SMALL: (u32, u32) = (480, 360);
 pub const LARGE: (u32, u32) = (1600, 1200);
@@ -104,10 +105,14 @@ pub fn preview(data: &[u8]) -> Option<Vec<u8>> {
     pack(&shrink(decode(data)?, SMALL), MAX_PREVIEW)
 }
 
-/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon ou cover.
+/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon, cover ou emoji.
 pub fn emblem(data: &[u8], what: &str) -> Option<Vec<u8>> {
     let image = decode(data)?;
-    let image = if what == "cover" { shrink(image, COVER) } else { image.resize_to_fill(FACE, FACE, FilterType::Triangle) };
+    let image = match what {
+        "cover" => shrink(image, COVER),
+        "emoji" => shrink(image, EMOJI),
+        _ => image.resize_to_fill(FACE, FACE, FilterType::Triangle),
+    };
     pack(&image, MAX_EMBLEM)
 }
 

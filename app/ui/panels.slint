@@ -1,7 +1,7 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider, SpaceTile } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Slider, SpaceTile, Sticker } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -518,6 +518,11 @@ component EditSpace inherits Frame {
             clicked => { Home.open-panel(Panel.roles, 0); }
         }
 
+        if Home.may-channels: Way {
+            label: "Emojis do servidor";
+            clicked => { Home.open-panel(Panel.emojis, 0); }
+        }
+
         if Home.may-invite || Home.may-admin: Way {
             label: "Convites";
             clicked => { Home.open-panel(Panel.invites, 0); }
@@ -915,6 +920,85 @@ component Search inherits Frame {
             text: "Ver mais resultados";
             enabled: !Home.busy;
             clicked => { Home.more-results(); }
+        }
+    }
+}
+
+component Pins inherits Frame {
+    title: "Mensagens fixadas";
+    wide: 640px;
+    init => { self.rest(); }
+
+    if Home.search-note != "": Text {
+        text: Home.search-note;
+        color: Theme.soft;
+        font-size: 16px;
+    }
+
+    for result[index] in Home.results: Result {
+        result: result;
+        clicked => { Home.open-result(index); }
+    }
+}
+
+component Emojis inherits Frame {
+    title: "Emojis do servidor";
+    wide: 520px;
+    init => { name.focus(); }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        name := Field {
+            horizontal-stretch: 1;
+            label: "Nome do emoji novo";
+            accepted => { Home.pick-image("emoji:" + self.text); }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+
+            Button {
+                text: "Escolher imagem";
+                enabled: !Home.busy && name.text != "";
+                clicked => { Home.pick-image("emoji:" + name.text); }
+            }
+        }
+    }
+
+    for emoji in Home.own-emojis: HorizontalLayout {
+        height: 44px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Sticker {
+                width: 32px;
+                height: 32px;
+                emoji: emoji.id;
+            }
+        }
+
+        Text {
+            text: ":" + emoji.name + ":";
+            color: Theme.text;
+            font-size: 16px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                inside: true;
+                icon: @image-url("icones/apagar.svg");
+                label: "Apagar :" + emoji.name + ":";
+                clicked => { Home.drop-emoji(emoji.id); }
+            }
         }
     }
 }
@@ -2039,6 +2123,8 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.programs: Programs { }
     if Home.panel == Panel.about: About { }
     if Home.panel == Panel.looks: Looks { }
+    if Home.panel == Panel.pins: Pins { }
+    if Home.panel == Panel.emojis: Emojis { }
     if Home.panel == Panel.bans: Ledger {
         title: "Pessoas banidas";
         empty: "Ninguém foi banido.";

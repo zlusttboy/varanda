@@ -29,7 +29,7 @@ impl State {
     }
 
     /// O que dá para fazer com a pessoa, entre expulsar, banir e silenciar. O servidor confere de novo.
-    fn powers(&self, person: i64) -> i64 {
+    pub(super) fn powers(&self, person: i64) -> i64 {
         let here = !self.direct && find(list(&self.detail, "members"), person).is_some();
         if here && self.rank(person) < self.rank(self.me) { int(&self.detail, "perms") & (KICK | BAN | MUTE) } else { 0 }
     }
