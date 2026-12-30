@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Home, Tile } from "home.slint";
+import { Home } from "home.slint";
 import { Theme } from "theme.slint";
 
 /// Rótulo, campo de uma linha e, quando preciso, a regra que a pessoa não adivinha.
@@ -24,17 +24,18 @@ export component Field inherits VerticalLayout {
     Text {
         text: root.label;
         color: Theme.text;
-        font-size: 16px;
+        font-size: 14px;
         font-weight: 600;
         accessible-role: none;
     }
 
     box := Rectangle {
-        height: 44px;
-        border-radius: 8px;
-        border-width: input.has-focus ? 2px : 1px;
-        border-color: input.has-focus ? Theme.action : Theme.soft;
-        background: Theme.wall;
+        height: 46px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.action : Theme.line;
+        background: Theme.well;
+        animate border-color { duration: 150ms; easing: ease-out; }
 
         view := Rectangle {
             x: 12px;
@@ -53,8 +54,8 @@ export component Field inherits VerticalLayout {
                 input-type: root.secret ? InputType.password : InputType.text;
                 font-size: 16px;
                 color: Theme.text;
-                selection-background-color: Theme.action;
-                selection-foreground-color: Theme.on-action;
+                selection-background-color: Theme.brand;
+                selection-foreground-color: #ffffff;
                 accessible-label: root.label;
                 accessible-description: root.hint;
                 accepted => { root.accepted(); }
@@ -89,8 +90,8 @@ export component Button inherits FocusScope {
     in property <bool> danger;
     callback clicked();
 
-    property <color> ink: root.quiet ? Theme.action : root.danger ? Theme.error : root.plain ? Theme.text : Theme.on-action;
-    property <color> fill: root.quiet || root.danger ? transparent : root.plain ? Theme.raised : Theme.action;
+    property <color> ink: root.quiet ? Theme.accent : root.danger ? #ffffff : root.plain ? Theme.text : Theme.on-action;
+    property <color> fill: root.quiet ? transparent : root.danger ? Theme.danger : root.plain ? Theme.raised : Theme.action;
 
     height: 44px;
     min-width: face.preferred-width + (root.quiet ? 0px : 36px);
@@ -109,12 +110,14 @@ export component Button inherits FocusScope {
     }
 
     Rectangle {
-        border-radius: 8px;
-        border-width: root.has-focus ? 2px : root.danger || root.plain ? 1px : 0px;
-        border-color: root.has-focus ? Theme.text : root.danger ? Theme.error : Theme.line;
+        border-radius: 12px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: root.plain || root.quiet ? Theme.text : Theme.accent;
+        // Apertado, encolhe um pouco.
+        width: parent.width - (touch.pressed ? 4px : 0px);
+        height: parent.height - (touch.pressed ? 2px : 0px);
         background: root.quiet ? transparent
-            : root.danger ? (touch.has-hover ? Theme.error.transparentize(85%) : transparent)
-            : touch.pressed ? root.fill.darker(12%) : touch.has-hover ? root.fill.brighter(8%) : root.fill;
+            : touch.pressed ? root.fill.darker(18%) : touch.has-hover ? (root.plain ? root.fill.brighter(18%) : root.fill.darker(10%)) : root.fill;
         animate background { duration: 120ms; easing: ease-out; }
     }
 
@@ -132,7 +135,7 @@ export component Button inherits FocusScope {
         y: face.y + face.height;
         width: face.width;
         height: 1px;
-        background: Theme.action;
+        background: Theme.accent;
     }
 
     touch := TouchArea {
@@ -192,10 +195,10 @@ export component Glyph inherits VerticalLayout {
 export component Hint inherits Rectangle {
     in property <string> text;
 
-    border-radius: 6px;
+    border-radius: 8px;
     border-width: 1px;
     border-color: Theme.line;
-    background: Theme.raised;
+    background: Theme.base;
 
     HorizontalLayout {
         padding: 8px;
@@ -234,10 +237,10 @@ export component IconButton inherits FocusScope {
     }
 
     Rectangle {
-        border-radius: 6px;
+        border-radius: 8px;
         border-width: root.has-focus ? 2px : 0px;
-        border-color: Theme.action;
-        background: touch.pressed ? Theme.line : touch.has-hover ? Theme.raised : transparent;
+        border-color: Theme.accent;
+        background: touch.pressed ? Theme.chosen : touch.has-hover ? Theme.hover : transparent;
     }
 
     Image {
@@ -286,8 +289,8 @@ export component RowButton inherits FocusScope {
     Rectangle {
         border-radius: 8px;
         border-width: root.has-focus ? 2px : 0px;
-        border-color: Theme.action;
-        background: root.selected ? Theme.raised : touch.has-hover ? Theme.raised.transparentize(50%) : transparent;
+        border-color: Theme.accent;
+        background: root.selected ? Theme.chosen : touch.has-hover ? Theme.hover : transparent;
     }
 
     touch := TouchArea {
@@ -299,41 +302,151 @@ export component RowButton inherits FocusScope {
     @children
 }
 
-/// Ladrilho hidráulico do servidor, sorteado pelo número dele.
+/// Quadrado macio do servidor, com a primeira letra. A arte sai do número dele.
 export component SpaceTile inherits Rectangle {
     in property <int> space;
-    property <Tile> tile: Home.tile(root.space);
-
-    height: self.width;
-    border-radius: 6px;
-    clip: true;
-    background: #1c4a45;
-
-    for step in 2: Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 64;
-        viewbox-height: 64;
-        fill: step == 0 ? root.tile.first : root.tile.second;
-        commands: step == 0 ? root.tile.corners : root.tile.center;
-    }
-}
-
-export component Avatar inherits Rectangle {
-    in property <int> person;
     in property <string> name;
 
-    width: 36px;
-    height: 36px;
-    border-radius: self.width / 2;
-    background: Home.glaze(root.person);
+    height: self.width;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Home.badge(root.space, root.width / 1px * Home.scale);
+        accessible-role: none;
+    }
 
     Text {
         text: Home.initial(root.name);
-        color: #12312d;
-        font-size: max(16px, root.width * 0.42);
-        font-weight: 700;
+        color: #ffffff;
+        font-size: root.width * 0.45;
+        font-weight: 600;
         accessible-role: none;
+    }
+}
+
+/// Foto da pessoa. `presence`: 0 não mostra, 1 está aqui, 2 está fora. `behind` é a cor de trás, que recorta a bolinha.
+export component Avatar inherits Rectangle {
+    in property <int> person;
+    in property <string> name;
+    in property <int> presence;
+    in property <bool> speaking;
+    in property <color> behind: Theme.shutter;
+    in property <length> dot: max(12px, root.width * 0.38);
+
+    width: 36px;
+    height: 36px;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Home.portrait(root.person, root.width / 1px * Home.scale);
+        accessible-role: none;
+    }
+
+    Text {
+        text: Home.initial(root.name);
+        color: #ffffff;
+        font-size: root.width * 0.42;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    if root.speaking: Rectangle {
+        width: root.width + 6px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.voice;
+    }
+
+    if root.presence != 0: Rectangle {
+        x: root.width - self.width + 3px;
+        y: root.height - self.height + 3px;
+        width: root.dot;
+        height: root.dot;
+        border-radius: self.width / 2;
+        background: root.behind;
+
+        Rectangle {
+            width: parent.width - 6px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.presence == 1 ? #23a55a : #80848e;
+        }
+    }
+}
+
+/// Escolha entre poucas opções, lado a lado. A marca estica na direção em que anda.
+export component Segment inherits Rectangle {
+    in property <[string]> options;
+    in property <int> index;
+    in property <length> tall: 40px;
+    callback picked(index: int);
+    property <bool> forward;
+    property <length> cell: (root.width - 8px) / max(1, root.options.length);
+
+    function pick(index: int) {
+        if (index != root.index) {
+            root.forward = index > root.index;
+            root.picked(index);
+        }
+    }
+
+    height: root.tall + 8px;
+    border-radius: 12px;
+    background: #1e1e22;
+
+    Rectangle {
+        property <length> start: 4px + root.cell * root.index;
+        property <length> end: self.start + root.cell;
+        animate start { duration: root.forward ? 320ms : 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        animate end { duration: root.forward ? 160ms : 320ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+        x: self.start;
+        y: 4px;
+        width: self.end - self.start;
+        height: root.tall;
+        border-radius: 8px;
+        background: #303036;
+    }
+
+    for option[index] in root.options: scope := FocusScope {
+        x: 4px + root.cell * index;
+        y: 4px;
+        width: root.cell;
+        height: root.tall;
+        accessible-role: tab;
+        accessible-label: option;
+        accessible-item-selected: index == root.index;
+        accessible-action-default => { root.pick(index); }
+
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.pick(index);
+                return accept;
+            }
+            reject
+        }
+
+        if scope.has-focus: Rectangle {
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+
+        Text {
+            text: option;
+            color: index == root.index ? #ffffff : Theme.soft;
+            font-size: 14px;
+            font-weight: 600;
+            accessible-role: none;
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.pick(index); }
+        }
     }
 }
 
@@ -388,10 +501,10 @@ export component Choice inherits VerticalLayout {
         }
 
         Rectangle {
-            border-radius: 8px;
-            border-width: scope.has-focus ? 2px : 1px;
-            border-color: scope.has-focus ? Theme.action : Theme.soft;
-            background: Theme.wall;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: scope.has-focus ? Theme.action : Theme.line;
+            background: Theme.well;
         }
 
         HorizontalLayout {
@@ -437,7 +550,7 @@ export component Choice inherits VerticalLayout {
             height: min(248px, root.options.length * 40px + 8px);
 
             Rectangle {
-                border-radius: 8px;
+                border-radius: 12px;
                 border-width: 1px;
                 border-color: Theme.line;
                 background: Theme.raised;
@@ -453,7 +566,7 @@ export component Choice inherits VerticalLayout {
                         for option[index] in root.options: Rectangle {
                             height: 40px;
                             border-radius: 6px;
-                            background: item.has-hover || index == root.index ? Theme.line : transparent;
+                            background: item.has-hover || index == root.index ? Theme.chosen : transparent;
 
                             Text {
                                 x: 8px;
@@ -521,7 +634,7 @@ export component Slider inherits FocusScope {
             x: 0px;
             width: knob.x + knob.width / 2;
             border-radius: 3px;
-            background: Theme.action;
+            background: Theme.brand;
         }
     }
 
@@ -530,8 +643,8 @@ export component Slider inherits FocusScope {
         width: 20px;
         height: 20px;
         border-radius: 10px;
-        border-width: root.has-focus ? 2px : 0px;
-        border-color: Theme.text;
+        border-width: root.has-focus ? 3px : 0px;
+        border-color: Theme.brand;
         background: Theme.action;
     }
 
@@ -547,15 +660,15 @@ export component Slider inherits FocusScope {
     }
 }
 
-/// Caixa de marcar. Quem usa guarda o valor.
+/// Chave de ligar e desligar. Quem usa guarda o valor.
 export component Check inherits FocusScope {
     in property <string> text;
     in property <bool> checked;
     callback toggled();
 
-    height: 36px;
+    height: 44px;
     opacity: self.enabled ? 1 : 0.55;
-    accessible-role: checkbox;
+    accessible-role: switch;
     accessible-label: root.text;
     accessible-checkable: true;
     accessible-checked: root.checked;
@@ -570,27 +683,9 @@ export component Check inherits FocusScope {
         reject
     }
 
-    box := Rectangle {
-        x: 0px;
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
-        border-width: root.has-focus ? 2px : 1px;
-        border-color: root.has-focus ? Theme.text : root.checked ? Theme.action : Theme.soft;
-        background: root.checked ? Theme.action : Theme.wall;
-
-        if root.checked: Image {
-            width: 16px;
-            height: 16px;
-            source: @image-url("icones/certo.svg");
-            colorize: Theme.on-action;
-            accessible-role: none;
-        }
-    }
-
     Text {
-        x: 32px;
-        width: root.width - 32px;
+        x: 0px;
+        width: root.width - 60px;
         height: 100%;
         text: root.text;
         color: Theme.text;
@@ -598,6 +693,31 @@ export component Check inherits FocusScope {
         vertical-alignment: center;
         overflow: elide;
         accessible-role: none;
+    }
+
+    // Uma ponta sai antes da outra: a bola estica no caminho.
+    Rectangle {
+        property <length> start: root.checked ? 22px : 4px;
+        property <length> end: root.checked ? 42px : 24px;
+        animate start { duration: root.checked ? 220ms : 130ms; easing: ease-out; }
+        animate end { duration: root.checked ? 130ms : 220ms; easing: ease-out; }
+
+        x: root.width - self.width;
+        width: 46px;
+        height: 28px;
+        border-radius: 14px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        background: root.checked ? Theme.good : #4e5058;
+        animate background { duration: 180ms; easing: ease-out; }
+
+        Rectangle {
+            x: parent.start;
+            width: parent.end - parent.start;
+            height: 20px;
+            border-radius: 10px;
+            background: #ffffff;
+        }
     }
 
     TouchArea {

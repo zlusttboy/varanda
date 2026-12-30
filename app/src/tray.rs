@@ -21,7 +21,7 @@ use windows::core::{PCWSTR, w};
 
 /// O mesmo desenho de `icone.svg`, no tamanho que o Windows usa.
 const ICON: &[u8] = include_bytes!("../ui/icone.png");
-const CLASS: PCWSTR = w!("VarandaAoLadoDoRelogio");
+const CLASS: PCWSTR = w!("MesinhaAoLadoDoRelogio");
 const FROM_ICON: u32 = WM_APP + 1;
 /// Outra cópia do programa pede para esta aparecer.
 const CALLED: u32 = WM_APP + 2;
@@ -74,7 +74,7 @@ fn add(window: HWND) -> bool {
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = FROM_ICON;
     data.hIcon = INSIDE.with(|inside| inside.get().map(|inside| inside.icon)).unwrap_or_default();
-    write(&mut data.szTip, "Varanda");
+    write(&mut data.szTip, "Mesinha");
     unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool()
 }
 
@@ -90,8 +90,8 @@ fn tap(tap: Tap) {
 fn menu(window: HWND) -> Option<Tap> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Abrir o Varanda"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Fechar o Varanda"));
+        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Abrir a Mesinha"));
+        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Fechar a Mesinha"));
         let mut place = POINT::default();
         let _ = GetCursorPos(&mut place);
         // Sem isto, o menu não some ao clicar fora dele.
@@ -137,7 +137,7 @@ fn open(taps: UnboundedSender<Tap>) -> windows::core::Result<(HWND, HICON)> {
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         INSIDE.with(|inside| drop(inside.set(Inside { taps, icon, taskbar })));
         let window =
-            CreateWindowExW(WINDOW_EX_STYLE::default(), CLASS, w!("Varanda"), WINDOW_STYLE::default(), 0, 0, 0, 0, None, None, Some(module.into()), None)?;
+            CreateWindowExW(WINDOW_EX_STYLE::default(), CLASS, w!("Mesinha"), WINDOW_STYLE::default(), 0, 0, 0, 0, None, None, Some(module.into()), None)?;
         Ok((window, icon))
     }
 }
@@ -187,7 +187,7 @@ impl Tray {
     }
 }
 
-/// Mostra a janela do Varanda que já está aberto. Devolve se havia um.
+/// Mostra a janela da Mesinha que já está aberto. Devolve se havia um.
 pub fn wake_open_one() -> bool {
     unsafe {
         let Ok(window) = FindWindowW(CLASS, PCWSTR::null()) else { return false };

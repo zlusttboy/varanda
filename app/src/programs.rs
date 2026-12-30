@@ -134,7 +134,7 @@ fn sounding() -> Result<Vec<(u32, String)>> {
     Ok(found.into_iter().collect())
 }
 
-/// Programas que estão com som aberto agora, sem o Varanda.
+/// Programas que estão com som aberto agora, sem a Mesinha.
 pub fn programs() -> Vec<Program> {
     // Em outra linha de execução, para não mudar como a janela fala com o Windows.
     let work = || {

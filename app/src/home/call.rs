@@ -65,7 +65,7 @@ impl State {
 pub(super) struct Shelf {
     gadgets: [Vec<Gadget>; 3],
     sources: Vec<Source>,
-    /// Programas com som aberto, e quais os outros podem ouvir. A escolha vale até fechar o Varanda.
+    /// Programas com som aberto, e quais os outros podem ouvir. A escolha vale até fechar a Mesinha.
     programs: Vec<Program>,
     allowed: Allowed,
 }
@@ -76,7 +76,7 @@ impl Default for Shelf {
     }
 }
 
-impl Varanda {
+impl Mesinha {
     /// Muda a chamada, se ela existe, e redesenha.
     fn with_call(&self, change: impl FnOnce(&mut Calling)) {
         if let Some(call) = &mut self.state.borrow_mut().call {
@@ -500,6 +500,7 @@ impl Varanda {
     pub(super) fn stop_watching(&self) {
         if let Some(app) = self.window.upgrade() {
             app.window().set_fullscreen(false);
+            app.global::<Home>().set_whole(false);
         }
         if let Some(call) = &mut self.state.borrow_mut().call
             && let Some(key) = call.watched.take()
@@ -624,6 +625,7 @@ impl Varanda {
             home.set_deafened(call.deafened);
             home.set_camera_on(call.camera);
             home.set_screen_on(call.screen);
+            home.set_talking(call.speaking.contains(&state.me));
             home.set_may_connect(state.channel_perms() & view::CONNECT != 0);
             home.set_busy_line(here(state.channel));
             home.set_stage(state.direct && state.stage);

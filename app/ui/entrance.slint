@@ -1,0 +1,480 @@
+import { Home } from "home.slint";
+import { Theme } from "theme.slint";
+import { Button, Field, Segment } from "widgets.slint";
+
+/// O nome da Mesinha. As letras chegam uma depois da outra.
+component Logo inherits Rectangle {
+    property <bool> on;
+
+    width: 430px;
+    height: self.width * 148 / 887.92;
+    accessible-role: image;
+    accessible-label: "Mesinha";
+    // Depois do primeiro desenho, para haver de onde sair.
+    Timer {
+        interval: 20ms;
+        running: !root.on;
+        triggered() => { root.on = true; }
+    }
+
+    for letter[index] in [
+        @image-url("marca/0.svg"), @image-url("marca/1.svg"), @image-url("marca/2.svg"), @image-url("marca/3.svg"),
+        @image-url("marca/4.svg"), @image-url("marca/5.svg"), @image-url("marca/6.svg"), @image-url("marca/7.svg"),
+    ]: Image {
+        x: 0px;
+        y: root.on || Home.still ? 0px : -36px;
+        width: root.width;
+        height: root.height;
+        opacity: root.on || Home.still ? 1 : 0;
+        source: letter;
+        accessible-role: none;
+        animate y, opacity { delay: index * 50ms; duration: 550ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    }
+}
+
+component Problem inherits Text {
+    color: Theme.error;
+    accessible-live-region: assertive;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+/// Os três passos de criar a conta. A marca desliza de um para o outro.
+component Steps inherits Rectangle {
+    in property <int> step;
+    property <length> cell: (root.width - 8px) / 3;
+
+    height: 44px;
+    border-radius: 12px;
+    background: #1e1e22;
+
+    Rectangle {
+        x: 4px + root.cell * root.step;
+        y: 4px;
+        width: root.cell;
+        height: 36px;
+        border-radius: 8px;
+        background: #303036;
+        animate x { duration: 280ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    }
+
+    for name[index] in ["Convite", "Nome", "Senha"]: HorizontalLayout {
+        x: 4px + root.cell * index;
+        y: 4px;
+        width: root.cell;
+        height: 36px;
+        alignment: center;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                border-width: index < root.step ? 0px : 1.5px;
+                border-color: index == root.step ? #ffffff : Theme.soft;
+                background: index < root.step ? #ffffff : transparent;
+
+                if index >= root.step: Text {
+                    text: index + 1;
+                    color: index == root.step ? #ffffff : Theme.soft;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+
+                if index < root.step: Image {
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("icones/certo.svg");
+                    colorize: #0b0b0c;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        Text {
+            text: name;
+            color: index == root.step ? #ffffff : Theme.soft;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// Um passo entra pelo lado de onde a pessoa vem.
+component Slide inherits HorizontalLayout {
+    in property <bool> back;
+    property <bool> on;
+
+    Timer {
+        interval: 20ms;
+        running: !root.on;
+        triggered() => { root.on = true; }
+    }
+
+    padding-left: self.on || Home.still ? 0px : root.back ? -24px : 24px;
+    padding-right: -self.padding-left;
+    opacity: self.on || Home.still ? 1 : 0;
+    animate padding-left, opacity { duration: 240ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+}
+
+/// Escolhe o fundo. O destaque desliza entre as opções.
+component ScenePicker inherits FocusScope {
+    property <bool> open;
+    property <int> over: Home.scene;
+
+    width: 220px;
+    height: 40px;
+    accessible-role: button;
+    accessible-label: "Fundo da entrada: " + Home.scenes[Home.scene];
+    accessible-action-default => { root.toggle(); }
+
+    function toggle() {
+        root.over = Home.scene;
+        root.open = !root.open;
+    }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.toggle();
+            return accept;
+        }
+        if (event.text == Key.UpArrow && Home.scene > 0) {
+            Home.pick-scene(Home.scene - 1);
+            root.over = Home.scene;
+            return accept;
+        }
+        if (event.text == Key.DownArrow && Home.scene < Home.scenes.length - 1) {
+            Home.pick-scene(Home.scene + 1);
+            root.over = Home.scene;
+            return accept;
+        }
+        if (event.text == Key.Escape && root.open) {
+            root.open = false;
+            return accept;
+        }
+        reject
+    }
+    changed has-focus => {
+        if (!root.has-focus) {
+            root.open = false;
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        width: line.preferred-width;
+        height: 40px;
+        border-radius: 12px;
+        border-width: root.has-focus ? 2px : 1px;
+        border-color: root.has-focus ? Theme.accent : #ffffff1a;
+        background: #141417;
+
+        line := HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 12px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    width: 26px;
+                    height: 26px;
+                    source: Home.thumb(Home.scene, 26 * Home.scale, 26 * Home.scale, 7 * Home.scale);
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: Home.scenes[Home.scene];
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    width: 16px;
+                    height: 16px;
+                    source: @image-url("icones/trocar.svg");
+                    colorize: Theme.soft;
+                    accessible-role: none;
+                }
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.focus();
+                root.toggle();
+            }
+        }
+    }
+
+    // Sai do botão, crescendo para cima.
+    list := Rectangle {
+        property <length> full: Home.scenes.length * 40px + 12px;
+
+        x: 0px;
+        y: -self.height - 8px;
+        width: 220px;
+        height: root.open ? self.full : self.full * 0.9;
+        visible: self.opacity > 0;
+        opacity: root.open ? 1 : 0;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: #ffffff14;
+        background: #19191d;
+        clip: true;
+        animate height, opacity { duration: root.open ? 200ms : 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+        Rectangle {
+            x: 6px;
+            y: 6px + root.over * 40px;
+            width: parent.width - 12px;
+            height: 40px;
+            border-radius: 9px;
+            background: #2c2c32;
+            animate y { duration: 200ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        }
+
+        for name[index] in Home.scenes: HorizontalLayout {
+            x: 6px;
+            y: 6px + index * 40px;
+            width: list.width - 12px;
+            height: 40px;
+
+            spot := TouchArea {
+                mouse-cursor: pointer;
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.over = index;
+                    }
+                }
+                clicked => {
+                    Home.pick-scene(index);
+                    root.open = false;
+                }
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Image {
+                            width: 26px;
+                            height: 26px;
+                            source: Home.thumb(index, 26 * Home.scale, 26 * Home.scale, 7 * Home.scale);
+                            accessible-role: none;
+                        }
+                    }
+
+                    Text {
+                        text: name;
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Entrance inherits Rectangle {
+    in property <image> backdrop;
+    in property <bool> busy;
+    in-out property <string> error;
+    in-out property <bool> creating;
+    callback enter(username: string, password: string);
+    callback create(username: string, name: string, password: string, invite: string);
+
+    property <int> step;
+    property <bool> back;
+    property <string> username;
+    property <string> password;
+    property <string> given-name;
+    property <string> invite;
+
+    changed creating => {
+        root.error = "";
+        root.step = 0;
+    }
+
+    function submit() {
+        if (root.busy) {
+            return;
+        }
+        if (!root.creating) {
+            root.enter(root.username, root.password);
+        } else if (root.step < 2) {
+            root.back = false;
+            root.error = "";
+            root.step += 1;
+        } else {
+            root.create(root.username, root.given-name, root.password, root.invite);
+        }
+    }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.backdrop;
+        accessible-role: none;
+    }
+
+    // A moldura do cartão acende perto do mouse.
+    near := TouchArea {
+        logo := Logo {
+            x: (parent.width - self.width) / 2;
+            y: max(56px, (parent.height - self.height - 40px - card.height) / 2 - 8px);
+        }
+
+        card := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: logo.y + logo.height + 40px;
+            width: 422px;
+            height: body.preferred-height;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: Home.card(Home.scene, card.width / 1px * Home.scale, card.height / 1px * Home.scale, (near.has-hover ? near.mouse-x - card.x : card.width / 2) / 1px * Home.scale, (near.has-hover ? near.mouse-y - card.y : 0px) / 1px * Home.scale, Home.scale);
+                accessible-role: none;
+            }
+
+            body := VerticalLayout {
+                padding: 9px;
+                spacing: 20px;
+                alignment: start;
+
+                Segment {
+                    options: ["Entrar", "Criar conta"];
+                    index: root.creating ? 1 : 0;
+                    picked(index) => { root.creating = index == 1; }
+                }
+
+                VerticalLayout {
+                    padding-left: 15px;
+                    padding-right: 15px;
+                    padding-bottom: 15px;
+                    spacing: 16px;
+
+                    if !root.creating: VerticalLayout {
+                        spacing: 16px;
+
+                        Field {
+                            label: "Usuário";
+                            text <=> root.username;
+                            accepted => { root.submit(); }
+                            init => { self.focus(); }
+                        }
+
+                        Field {
+                            label: "Senha";
+                            text <=> root.password;
+                            secret: true;
+                            accepted => { root.submit(); }
+                        }
+                    }
+
+                    if root.creating: Steps {
+                        step: root.step;
+                    }
+
+                    if root.creating && root.step == 0: Slide {
+                        back: root.back;
+
+                        Field {
+                            label: "Código do convite";
+                            hint: "Peça a quem já está na Mesinha.";
+                            text <=> root.invite;
+                            accepted => { root.submit(); }
+                            init => { self.focus(); }
+                        }
+                    }
+
+                    if root.creating && root.step == 1: Slide {
+                        back: root.back;
+
+                        VerticalLayout {
+                            spacing: 16px;
+
+                            Field {
+                                label: "Usuário";
+                                hint: "De 3 a 24 letras sem acento, números, ponto ou _.";
+                                text <=> root.username;
+                                accepted => { root.submit(); }
+                                init => { self.focus(); }
+                            }
+
+                            Field {
+                                label: "Como quer ser chamado";
+                                text <=> root.given-name;
+                                accepted => { root.submit(); }
+                            }
+                        }
+                    }
+
+                    if root.creating && root.step == 2: Slide {
+                        back: root.back;
+
+                        Field {
+                            label: "Senha";
+                            hint: "Pelo menos 8 caracteres.";
+                            text <=> root.password;
+                            secret: true;
+                            accepted => { root.submit(); }
+                            init => { self.focus(); }
+                        }
+                    }
+
+                    if root.error != "": Problem {
+                        text: root.error;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        if root.creating && root.step > 0: Button {
+                            horizontal-stretch: 0;
+                            plain: true;
+                            text: "Voltar";
+                            enabled: !root.busy;
+                            clicked => {
+                                root.back = true;
+                                root.error = "";
+                                root.step -= 1;
+                            }
+                        }
+
+                        Button {
+                            horizontal-stretch: 1;
+                            text: root.busy ? "Conectando" : !root.creating ? "Entrar" : root.step < 2 ? "Continuar" : "Criar conta";
+                            enabled: !root.busy;
+                            clicked => { root.submit(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ScenePicker {
+        x: 24px;
+        y: root.height - self.height - 24px;
+    }
+}

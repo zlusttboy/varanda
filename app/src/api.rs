@@ -38,7 +38,7 @@ pub fn query(pairs: &[(&str, String)]) -> String {
     address.ok().and_then(|address| address.query().map(str::to_owned)).unwrap_or_default()
 }
 
-/// Conversa com o servidor do Varanda. A sessão fica na memória deste cliente.
+/// Conversa com o servidor da Mesinha. A sessão fica na memória deste cliente.
 #[derive(Clone)]
 pub struct Api {
     http: Client,

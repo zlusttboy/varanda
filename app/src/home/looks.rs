@@ -1,0 +1,206 @@
+//! A aparência: tema, fundo da entrada, barra de título e o caminho de volta.
+
+use slint::winit_030::winit::window::ResizeDirection;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+
+use super::*;
+use crate::art;
+
+const FRAME: Duration = Duration::from_millis(33);
+/// Lugares lembrados pelas setas da barra de título.
+const STEPS: usize = 50;
+
+/// Por onde a pessoa passou: conversa direta ou não, servidor e canal.
+#[derive(Default)]
+pub(super) struct Trail {
+    places: Vec<(bool, i64, i64)>,
+    at: usize,
+    /// Para onde uma seta está levando: o que aparece no caminho não conta.
+    going: Option<(bool, i64, i64)>,
+}
+
+impl Trail {
+    pub fn pass(&mut self, place: (bool, i64, i64)) {
+        if place.2 == 0 || self.places.get(self.at) == Some(&place) {
+            self.going = self.going.filter(|going| *going != place);
+            return;
+        }
+        if self.going.is_some() {
+            return;
+        }
+        self.places.truncate(self.at + 1);
+        self.places.push(place);
+        if self.places.len() > STEPS {
+            self.places.remove(0);
+        }
+        self.at = self.places.len() - 1;
+    }
+
+    pub fn has(&self, step: isize) -> bool {
+        self.at.checked_add_signed(step).is_some_and(|at| at < self.places.len())
+    }
+
+    pub fn step(&mut self, step: isize) -> Option<(bool, i64, i64)> {
+        if !self.has(step) {
+            return None;
+        }
+        self.at = self.at.checked_add_signed(step)?;
+        self.going = self.places.get(self.at).copied();
+        self.going
+    }
+}
+
+/// O Windows pediu menos movimento.
+fn still() -> bool {
+    let mut moves = 1i32;
+    let asked = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut moves).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    asked.is_ok() && moves == 0
+}
+
+impl Mesinha {
+    pub(super) fn bind_looks(&self, app: &AppWindow) {
+        let home = app.global::<Home>();
+        home.set_scale(app.window().scale_factor());
+        home.set_still(still());
+        home.set_scenes(ModelRc::new(art::SCENES.iter().map(|name| SharedString::from(*name)).collect::<VecModel<_>>()));
+        home.on_portrait(|person, size| art::portrait(person, size, true));
+        home.on_badge(|space, size| art::portrait(space, size, false));
+        home.on_cover(|seed, width, height, radius, both| art::cover(seed, width, height, radius, both));
+        home.on_thumb(|scene, width, height, radius| art::thumb(scene, width, height, radius));
+        home.on_card(|scene, width, height, x, y, scale| art::card(scene.max(0) as usize, width, height, (x, y), scale));
+        home.on_tint(art::tint);
+        home.on_spark(|width, height, strand, beat| art::spark(width, height, strand, beat).into());
+        self.show_looks();
+
+        let this = self.clone();
+        home.on_pick_look(move |look| this.change_looks(|settings| settings.look = look));
+        let this = self.clone();
+        home.on_pick_scene(move |scene| this.change_looks(|settings| settings.scene = scene));
+        let this = self.clone();
+        home.on_toggle_overlay(move || this.change_looks(|settings| settings.no_overlay = !settings.no_overlay));
+        let this = self.clone();
+        home.on_walk(move |step| this.walk(step as isize));
+        let this = self.clone();
+        home.on_window(move |what| this.window_do(&what));
+        self.paint_backdrop();
+    }
+
+    fn show_looks(&self) {
+        let Some(app) = self.window.upgrade() else { return };
+        let settings = self.settings.borrow();
+        app.global::<crate::Theme>().set_look(settings.look);
+        app.global::<Home>().set_scene(settings.scene);
+        app.global::<Home>().set_overlay(!settings.no_overlay);
+    }
+
+    fn change_looks(&self, change: impl FnOnce(&mut Settings)) {
+        {
+            let mut settings = self.settings.borrow_mut();
+            change(&mut settings);
+            settings.save();
+        }
+        self.show_looks();
+        self.draw_backdrop();
+    }
+
+    /// Anima o fundo enquanto a entrada aparece. Um computador lento recebe menos quadros, nunca mais que um quarto do processador.
+    pub(super) fn paint_backdrop(&self) {
+        let Some(app) = self.window.upgrade() else { return };
+        if !app.get_person().is_empty() {
+            // Dentro do app ela não aparece: devolve a memória.
+            app.set_backdrop(Image::default());
+            self.backdrop.set(false);
+            return;
+        }
+        self.backdrop.set(true);
+        let start = Instant::now();
+        let drawn = app.get_backdrop().size();
+        let resized = drawn != app.window().size();
+        if resized || (self.awake.get() && !app.global::<Home>().get_still()) {
+            self.draw_backdrop();
+        }
+        let this = self.clone();
+        Timer::single_shot(FRAME.max(start.elapsed() * 4), move || this.paint_backdrop());
+    }
+
+    pub(super) fn show_backdrop(&self) {
+        if !self.backdrop.get() {
+            self.paint_backdrop();
+        }
+    }
+
+    fn draw_backdrop(&self) {
+        let Some(app) = self.window.upgrade().filter(|app| app.get_person().is_empty()) else { return };
+        let size = app.window().size();
+        if size.width < 2 || size.height < 2 || app.window().is_minimized() {
+            return;
+        }
+        let scene = self.settings.borrow().scene.max(0) as usize;
+        app.set_backdrop(art::backdrop(scene, size.width, size.height, app.window().scale_factor(), 20.0 + self.opened.elapsed().as_secs_f32()));
+    }
+
+    /// Volta ou avança pelos lugares visitados.
+    fn walk(&self, step: isize) {
+        let Some((direct, space, channel)) = self.state.borrow_mut().trail.step(step) else { return };
+        self.close_panel();
+        self.go_to(direct, space, channel);
+        self.paint();
+    }
+
+    /// O que a barra de título do Windows faria.
+    fn window_do(&self, what: &str) {
+        let Some(app) = self.window.upgrade() else { return };
+        let window = app.window();
+        let edge = match what {
+            "minimize" => return window.set_minimized(true),
+            "maximize" => return window.set_maximized(!window.is_maximized()),
+            "close" => return window.dispatch_event(slint::platform::WindowEvent::CloseRequested),
+            "move" => {
+                window.with_winit_window(|window| drop(window.drag_window()));
+                return;
+            }
+            "n" => ResizeDirection::North,
+            "s" => ResizeDirection::South,
+            "e" => ResizeDirection::East,
+            "w" => ResizeDirection::West,
+            "ne" => ResizeDirection::NorthEast,
+            "nw" => ResizeDirection::NorthWest,
+            "se" => ResizeDirection::SouthEast,
+            "sw" => ResizeDirection::SouthWest,
+            _ => return,
+        };
+        window.with_winit_window(|window| drop(window.drag_resize_window(edge)));
+    }
+
+    pub(super) fn resized(&self) {
+        let Some(app) = self.window.upgrade() else { return };
+        app.global::<Home>().set_maximized(app.window().is_maximized());
+        app.global::<Home>().set_scale(app.window().scale_factor());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arrows_walk_back_and_a_new_place_forgets_the_way_forward() {
+        let mut trail = Trail::default();
+        let place = |channel: i64| (false, 1, channel);
+        [1, 1, 0, 2, 3].into_iter().for_each(|channel| trail.pass(place(channel)));
+        assert!(trail.has(-1) && !trail.has(1));
+        assert_eq!(trail.step(-1), Some(place(2)));
+        // No caminho, a tela passa por outro canal: não conta.
+        trail.pass(place(9));
+        trail.pass(place(2));
+        assert_eq!(trail.step(1), Some(place(3)));
+        trail.pass(place(3));
+        assert_eq!((trail.step(-1), trail.going), (Some(place(2)), Some(place(2))));
+        trail.pass(place(2));
+        trail.pass(place(7));
+        assert!(!trail.has(1));
+        assert_eq!(trail.step(-1), Some(place(2)));
+    }
+}

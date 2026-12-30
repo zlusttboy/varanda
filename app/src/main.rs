@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod api;
+mod art;
 mod call;
 mod camera;
 mod files;
@@ -34,11 +35,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let tasks = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = AppWindow::new()?;
-    let varanda = home::Varanda::connect(&app, api::Api::new(SERVER)?, tasks.handle().clone());
+    let mesinha = home::Mesinha::connect(&app, api::Api::new(SERVER)?, tasks.handle().clone());
     let (taps, heard) = unbounded_channel();
     let tray = tray::start(taps).filter(|tray| tray.shown);
     if let Some(tray) = tray {
-        varanda.stay_by_the_clock(tray, heard);
+        mesinha.stay_by_the_clock(tray, heard);
     }
     app.show()?;
     let ended = slint::run_event_loop_until_quit();

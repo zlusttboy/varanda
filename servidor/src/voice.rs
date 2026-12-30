@@ -64,7 +64,7 @@ impl Voice {
     }
 
     /// Tira a pessoa da chamada no servidor de mídia.
-    // shortcut: um app adulterado ainda pode usar por alguns minutos o passe que já tinha; rever se o Varanda sair do grupo de amigos.
+    // shortcut: um app adulterado ainda pode usar por alguns minutos o passe que já tinha; rever se a Mesinha sair do grupo de amigos.
     async fn remove(&self, channel: i64, user: i64) -> std::result::Result<(), String> {
         let token = self.sign(&[("video", json!({ "room": room(channel), "roomAdmin": true }))]);
         let request = Request::post(format!("{}/twirp/livekit.RoomService/RemoveParticipant", self.url.replacen("ws", "http", 1)))

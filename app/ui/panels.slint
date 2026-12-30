@@ -18,7 +18,15 @@ component Frame inherits Rectangle {
     /// O painel mostra o erro perto do campo, porque a lista dele pode ser longa.
     in property <bool> own-error;
 
-    background: #00000099;
+    background: #000000a8;
+    property <bool> on: Home.still;
+
+    // Depois do primeiro desenho, para haver de onde sair.
+    Timer {
+        interval: 20ms;
+        running: !root.on;
+        triggered() => { root.on = true; }
+    }
 
     // Segura os cliques fora do painel: fechar assim perderia o que já foi digitado.
     TouchArea { }
@@ -40,12 +48,15 @@ component Frame inherits Rectangle {
         }
 
         Rectangle {
+            y: (parent.height - self.height) / 2 + (root.on ? 0px : 16px);
             width: min(root.wide, root.width - 48px);
             height: min(body.preferred-height, root.height - 48px);
-            border-radius: 12px;
+            border-radius: 20px;
             border-width: 1px;
             border-color: Theme.line;
-            background: Theme.wall;
+            background: Theme.card;
+            opacity: root.on ? 1 : 0;
+            animate y, opacity { duration: 220ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
             clip: true;
             accessible-role: groupbox;
             accessible-label: root.title;
@@ -64,8 +75,8 @@ component Frame inherits Rectangle {
                         Text {
                             text: root.title;
                             color: Theme.text;
-                            font-size: 24px;
-                            font-weight: 700;
+                            font-size: 20px;
+                            font-weight: 600;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             wrap: word-wrap;
@@ -94,8 +105,8 @@ component Frame inherits Rectangle {
 
 component Heading inherits Text {
     color: Theme.text;
-    font-size: 18px;
-    font-weight: 700;
+    font-size: 16px;
+    font-weight: 600;
 }
 
 component Line inherits Rectangle {
@@ -526,7 +537,7 @@ component Swatch inherits FocusScope {
     Rectangle {
         border-radius: 18px;
         border-width: root.selected || root.has-focus ? 2px : 0px;
-        border-color: root.has-focus ? Theme.action : Theme.text;
+        border-color: root.has-focus ? Theme.accent : Theme.text;
     }
 
     Rectangle {
@@ -1268,7 +1279,7 @@ component Alerts inherits Frame {
     }
 
     Text {
-        text: "O aviso aparece quando o Varanda não está na frente.";
+        text: "O aviso aparece quando a Mesinha não está na frente.";
         color: Theme.soft;
         font-size: 16px;
         wrap: word-wrap;
@@ -1433,7 +1444,7 @@ component Picture inherits Rectangle {
         Rectangle {
             y: 0px;
             height: 60px;
-            background: Theme.wall;
+            background: Theme.base;
 
             HorizontalLayout {
                 padding-left: 20px;
@@ -1553,14 +1564,136 @@ component Programs inherits Frame {
 }
 
 component About inherits Frame {
-    title: "Sobre o Varanda";
+    title: "Sobre a Mesinha";
     init => { self.rest(); }
+
+    Text {
+        text: "A organização das telas e do painel por cima do jogo segue o RustCord.\nRequired Notice: Copyright (c) 2026 VRonGitHub (https://github.com/VRonGitHub/RustCord)\n\nOs fundos e os movimentos foram refeitos a partir do que se vê no React Bits (reactbits.dev).";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
 
     HorizontalLayout {
         alignment: center;
 
         AboutSlint {
             preferred-width: 260px;
+        }
+    }
+}
+
+/// Aparência e o caminho para os outros ajustes.
+component Looks inherits Frame {
+    title: "Ajustes";
+    wide: 620px;
+    init => { self.rest(); }
+
+    Heading {
+        text: "Tema";
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+
+        for name[index] in ["Escuro", "Preto", "Uva", "Brasa", "Mar"]: theme := RowButton {
+            horizontal-stretch: 1;
+            inside: true;
+            height: 64px;
+            label: "Tema " + name;
+            clicked => { Home.pick-look(index); }
+
+            Rectangle {
+                border-radius: 12px;
+                border-width: index == Theme.look || theme.has-focus ? 2px : 1px;
+                border-color: index == Theme.look ? #ffffff : theme.has-focus ? Theme.accent : #ffffff20;
+                background: Theme.swatches[index];
+
+                Text {
+                    x: 12px;
+                    y: parent.height - self.height - 8px;
+                    text: name;
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 600;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    Heading {
+        text: "Fundo da entrada";
+    }
+
+    for row in 2: HorizontalLayout {
+        spacing: 10px;
+
+        for column in 3: scene := RowButton {
+            property <int> index: row * 3 + column;
+
+            width: (min(root.wide, root.width - 48px) - 68px) / 3;
+            inside: true;
+            height: 96px;
+            label: "Fundo " + Home.scenes[self.index];
+            clicked => { Home.pick-scene(self.index); }
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: Home.thumb(scene.index, scene.width / 1px * Home.scale, scene.height / 1px * Home.scale, 12 * Home.scale);
+                accessible-role: none;
+            }
+
+            Rectangle {
+                border-radius: 12px;
+                border-width: scene.index == Home.scene || scene.has-focus ? 2px : 0px;
+                border-color: scene.index == Home.scene ? #ffffff : Theme.accent;
+            }
+
+            Rectangle {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                width: caption.preferred-width + 16px;
+                height: 24px;
+                border-radius: 7px;
+                background: #000000a0;
+
+                caption := Text {
+                    text: Home.scenes[scene.index];
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 600;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    Line { }
+
+    Check {
+        text: "Mostrar a chamada por cima do jogo";
+        checked: Home.overlay;
+        toggled => { Home.toggle-overlay(); }
+    }
+
+    Line { }
+
+    VerticalLayout {
+        Way {
+            label: "Microfone, som e câmera";
+            clicked => { Home.open-panel(Panel.voice, 0); }
+        }
+
+        Way {
+            label: "Sobre a Mesinha";
+            clicked => { Home.open-panel(Panel.about, 0); }
+        }
+
+        Way {
+            label: "Sair da conta";
+            clicked => { Home.leave(); }
         }
     }
 }
@@ -1715,7 +1848,7 @@ component Watch inherits Rectangle {
         Rectangle {
             y: 0px;
             height: 60px;
-            background: Theme.wall;
+            background: Theme.base;
 
             HorizontalLayout {
                 padding-left: 20px;
@@ -1820,6 +1953,7 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.alerts: Alerts { }
     if Home.panel == Panel.programs: Programs { }
     if Home.panel == Panel.about: About { }
+    if Home.panel == Panel.looks: Looks { }
     if Home.panel == Panel.bans: Ledger {
         title: "Pessoas banidas";
         empty: "Ninguém foi banido.";

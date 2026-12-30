@@ -2,43 +2,244 @@ import { ScrollView } from "std-widgets.slint";
 import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
 import { CallBar } from "call.slint";
-import { Avatar, Glyph, IconButton, RowButton, SpaceTile } from "widgets.slint";
+import { Avatar, Button, Glyph, Hint, IconButton, RowButton, SpaceTile } from "widgets.slint";
 
-component News inherits Text {
-    color: Theme.unread;
-    font-size: 14px;
-    font-weight: 600;
-    vertical-alignment: center;
-    accessible-role: none;
+/// Contador vermelho.
+component Count inherits Rectangle {
+    in property <int> value;
+
+    width: max(18px, number.preferred-width + 10px);
+    height: 18px;
+    border-radius: 9px;
+    background: Theme.danger;
+
+    number := Text {
+        text: root.value;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        accessible-role: none;
+    }
 }
 
 /// Ação da coluna: desenho e texto.
 component ActionRow inherits RowButton {
     in property <image> icon;
-    /// Novidade, no fim da linha.
-    in property <string> news;
+    in property <int> count;
+
+    height: 34px;
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 10px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
 
         Glyph {
             source: root.icon;
+            ink: root.hovered ? Theme.text : Theme.channel;
         }
 
         Text {
             text: root.label;
-            color: Theme.soft;
+            color: root.hovered ? Theme.text : Theme.channel;
             font-size: 16px;
+            font-weight: 500;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
             accessible-role: none;
         }
 
-        if root.news != "": News {
-            text: root.news;
+        if root.count > 0: VerticalLayout {
+            alignment: center;
+
+            Count {
+                value: root.count;
+            }
+        }
+    }
+}
+
+component Heading inherits Text {
+    height: 34px;
+    color: Theme.channel;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-alignment: bottom;
+    overflow: elide;
+}
+
+/// Lugar na fileira. `mark` é a altura da marca branca; `near` cresce o ícone quando o mouse chega perto.
+component Spot inherits FocusScope {
+    in property <string> label;
+    in property <bool> current;
+    in property <bool> fresh;
+    in property <length> pointer;
+    in property <bool> pointing;
+    out property <bool> hovered: touch.has-hover;
+    /// De 0 longe a 1 em cima.
+    property <float> close: root.pointing && !Home.still ? max(0, 1 - abs((root.pointer - root.y - 20px) / 96px)) : 0;
+    out property <length> size: round((40px + 12px * root.close * root.close * (3 - 2 * root.close)) / 1px) * 1px;
+    callback clicked();
+
+    width: 72px;
+    height: 48px;
+    enabled: !Home.covered;
+    accessible-role: button;
+    accessible-label: root.label + (root.fresh ? ", novidades" : "");
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        property <length> tall: root.current ? 40px : touch.has-hover || root.has-focus ? 20px : root.fresh ? 8px : 0px;
+        x: -4px;
+        y: 20px - self.height / 2;
+        width: 8px;
+        height: self.tall;
+        border-radius: 4px;
+        background: Theme.unread;
+        animate tall { duration: 200ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    }
+
+    if root.has-focus: Rectangle {
+        x: 13px;
+        y: -3px;
+        width: 46px;
+        height: 46px;
+        border-radius: 14px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+
+    @children
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        Hint {
+            text: root.label;
+        }
+    }
+}
+
+/// Servidores, na borda esquerda.
+component Rail inherits Rectangle {
+    in property <length> foot;
+
+    clip: true;
+
+    near := TouchArea {
+        Flickable {
+            height: parent.height - root.foot;
+            content-width: self.width;
+            content-height: list.preferred-height;
+
+            list := VerticalLayout {
+                alignment: start;
+
+                home := Spot {
+                    label: "Conversas diretas";
+                    current: Home.direct;
+                    fresh: Home.direct-unread || Home.requests > 0;
+                    pointer: near.mouse-y - list.y;
+                    pointing: near.has-hover;
+                    clicked => {
+                        if (!Home.direct) {
+                            Home.open-direct(0);
+                        }
+                    }
+
+                    Rectangle {
+                        x: 16px;
+                        y: 20px - self.height / 2;
+                        width: home.size;
+                        height: home.size;
+                        border-radius: 12px;
+                        background: Home.direct || home.hovered ? Theme.brand : Theme.card;
+                        animate background { duration: 120ms; easing: ease-out; }
+
+                        Image {
+                            width: 30px;
+                            height: 30px;
+                            source: @image-url("marca/simbolo.svg");
+                            accessible-role: none;
+                        }
+                    }
+
+                    if Home.requests > 0: Count {
+                        x: 60px - self.width;
+                        y: 26px;
+                        value: Home.requests;
+                    }
+                }
+
+                Rectangle {
+                    height: 9px;
+
+                    Rectangle {
+                        y: 0px;
+                        width: 32px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+
+                for item in Home.spaces: place := Spot {
+                    label: item.name;
+                    current: item.id == Home.space && !Home.direct;
+                    fresh: item.unread;
+                    pointer: near.mouse-y - list.y;
+                    pointing: near.has-hover;
+                    clicked => { Home.open-space(item.id); }
+
+                    SpaceTile {
+                        x: 16px;
+                        y: 20px - self.height / 2;
+                        width: place.size;
+                        space: item.id;
+                        name: item.name;
+                    }
+                }
+
+                for action[index] in [
+                    { label: "Criar servidor", icon: @image-url("icones/mais.svg") },
+                    { label: "Entrar com convite", icon: @image-url("icones/convite.svg") },
+                ]: extra := Spot {
+                    label: action.label;
+                    pointer: near.mouse-y - list.y;
+                    pointing: near.has-hover;
+                    clicked => { Home.open-panel(index == 0 ? Panel.new-space : Panel.join, 0); }
+
+                    Rectangle {
+                        x: 16px;
+                        y: 20px - self.height / 2;
+                        width: extra.size;
+                        height: extra.size;
+                        border-radius: 12px;
+                        background: extra.hovered ? Theme.brand : Theme.card;
+                        animate background { duration: 120ms; easing: ease-out; }
+
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            source: action.icon;
+                            colorize: Theme.text;
+                            accessible-role: none;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -56,44 +257,58 @@ component DirectRow inherits HorizontalLayout {
         clicked => { Home.open-direct(root.direct.id); }
 
         HorizontalLayout {
-            padding: 8px;
-            spacing: 10px;
+            padding: 6px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 12px;
 
             if root.direct.person != 0: Avatar {
-                width: 28px;
-                height: 28px;
+                width: 32px;
+                height: 32px;
                 person: root.direct.person;
                 name: root.direct.name;
             }
 
-            if root.direct.person == 0: HorizontalLayout {
-                width: 28px;
-                alignment: center;
+            if root.direct.person == 0: Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: Home.tint(root.direct.id);
 
-                Glyph {
+                Image {
+                    width: 18px;
+                    height: 18px;
                     source: @image-url("icones/membros.svg");
-                    ink: root.fresh ? Theme.unread : Theme.soft;
+                    colorize: #ffffff;
+                    accessible-role: none;
                 }
             }
 
             Text {
                 text: root.direct.name;
-                color: root.fresh || root.current ? Theme.text : Theme.soft;
+                color: root.fresh || root.current || row.hovered ? Theme.unread : Theme.channel;
                 font-size: 16px;
-                font-weight: root.fresh ? 700 : 500;
+                font-weight: root.fresh ? 600 : 500;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
                 accessible-role: none;
             }
 
-            if root.fresh: News {
-                text: "Novas";
-            }
-
             if root.direct.calling: Glyph {
                 source: @image-url("icones/ligar.svg");
-                ink: Theme.action;
+                ink: Theme.voice;
+            }
+
+            if root.fresh: VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.unread;
+                }
             }
         }
     }
@@ -112,31 +327,55 @@ component DirectRow inherits HorizontalLayout {
 
 component ChannelRow inherits HorizontalLayout {
     in property <ChannelItem> channel;
+    /// Há gente falando neste canal de voz.
+    in property <bool> alive;
+    /// O destaque da lista desliza até a altura do canal aberto.
+    callback here(place: length);
     property <bool> current: root.channel.id == Home.channel;
     property <bool> fresh: root.channel.unread && !root.current;
+    property <length> place: self.absolute-position.y;
+
+    function tell() {
+        if (root.current) {
+            root.here(root.place);
+        }
+    }
+
+    init => { root.tell(); }
+    changed current => { root.tell(); }
+    changed place => { root.tell(); }
+
+    height: 34px;
 
     row := RowButton {
         horizontal-stretch: 1;
         label: root.channel.name + (root.fresh ? ", mensagens novas" : "");
-        selected: root.current;
         clicked => { Home.open-channel(root.channel.id); }
 
+        if root.fresh: Rectangle {
+            x: -12px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.unread;
+        }
+
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 10px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
 
             Glyph {
                 source: root.channel.kind == "voice" ? @image-url("icones/voz.svg")
                     : root.channel.kind == "news" ? @image-url("icones/avisos.svg") : @image-url("icones/texto.svg");
-                ink: root.fresh ? Theme.unread : Theme.soft;
+                ink: root.alive ? Theme.voice : root.fresh || root.current || row.hovered ? Theme.unread : Theme.channel;
             }
 
             Text {
                 text: root.channel.name;
-                color: root.fresh || root.current ? Theme.text : Theme.soft;
+                color: root.fresh || root.current || row.hovered ? Theme.unread : Theme.channel;
                 font-size: 16px;
-                font-weight: root.fresh ? 700 : 500;
+                font-weight: root.fresh ? 600 : 500;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 overflow: elide;
@@ -149,6 +388,7 @@ component ChannelRow inherits HorizontalLayout {
         alignment: center;
 
         IconButton {
+            size: 32px;
             opacity: self.has-focus || self.hovered || row.hovered || root.current ? 1 : 0;
             icon: @image-url("icones/ajustes.svg");
             label: "Configurar " + root.channel.name;
@@ -162,8 +402,8 @@ component VoiceRow inherits HorizontalLayout {
     in property <ChannelItem> person;
 
     height: 32px;
-    padding-left: 38px;
-    padding-right: 10px;
+    padding-left: 36px;
+    padding-right: 8px;
     spacing: 8px;
     accessible-role: text;
     accessible-label: root.person.name + (root.person.deafened ? ", não está ouvindo" : root.person.muted ? ", microfone desligado" : "") + (root.person.speaking ? ", falando" : "");
@@ -171,25 +411,18 @@ component VoiceRow inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
 
-        Rectangle {
-            width: 26px;
-            height: 26px;
-            border-radius: 13px;
-            border-width: root.person.speaking ? 2px : 0px;
-            border-color: Theme.unread;
-
-            Avatar {
-                width: 20px;
-                height: 20px;
-                person: root.person.id;
-                name: root.person.name;
-            }
+        Avatar {
+            width: 24px;
+            height: 24px;
+            person: root.person.id;
+            name: root.person.name;
+            speaking: root.person.speaking;
         }
     }
 
     Text {
         text: root.person.name;
-        color: root.person.speaking ? Theme.text : Theme.soft;
+        color: root.person.speaking ? Theme.text : Theme.channel;
         font-size: 14px;
         font-weight: 500;
         vertical-alignment: center;
@@ -201,164 +434,94 @@ component VoiceRow inherits HorizontalLayout {
     if root.person.muted || root.person.deafened: Glyph {
         size: 16px;
         source: root.person.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/microfone-mudo.svg");
+        ink: Theme.channel;
     }
 }
 
-component Switcher inherits VerticalLayout {
-    property <bool> open;
-    property <int> space: Home.space;
-    property <string> title: Home.direct ? "Conversas" : Home.space-ready ? Home.space-name : "Escolher servidor";
+/// Capa do servidor, com o nome por cima.
+component Cover inherits Rectangle {
+    height: 132px;
 
-    changed space => { root.open = false; }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Home.cover(Home.space, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 12 * Home.scale, false);
+        accessible-role: none;
+    }
 
-    Rectangle {
-        height: 60px;
+    HorizontalLayout {
+        y: 0px;
+        height: 48px;
+        padding: 8px;
+        spacing: 4px;
 
         RowButton {
-            x: 8px;
-            width: parent.width - 16px;
-            height: 48px;
-            label: (Home.direct || Home.space-ready ? "Trocar de servidor, agora em " + root.title : root.title) + (Home.elsewhere ? ", novidades em outro lugar" : "");
-            clicked => { root.open = !root.open; }
+            horizontal-stretch: 1;
+            height: 32px;
+            label: "Servidor " + Home.space-name;
+            clicked => { Home.open-panel(Panel.space, 0); }
 
             HorizontalLayout {
-                padding: 6px;
-                spacing: 10px;
-
-                if Home.direct: HorizontalLayout {
-                    width: 36px;
-                    alignment: center;
-
-                    Glyph {
-                        size: 24px;
-                        source: @image-url("icones/conversas.svg");
-                        ink: Theme.text;
-                    }
-                }
-
-                if Home.space-ready && !Home.direct: SpaceTile {
-                    width: 36px;
-                    space: Home.space;
-                }
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                alignment: start;
 
                 Text {
-                    text: root.title;
-                    color: Theme.text;
-                    font-size: 18px;
-                    font-weight: 700;
+                    text: Home.space-name;
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 600;
                     vertical-alignment: center;
-                    horizontal-stretch: 1;
+                    max-width: 200px;
                     overflow: elide;
                     accessible-role: none;
-                }
-
-                if Home.elsewhere: News {
-                    text: "Novas";
                 }
 
                 Glyph {
-                    source: @image-url("icones/trocar.svg");
-                }
-            }
-        }
-    }
-
-    if root.open: VerticalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        padding-bottom: 8px;
-
-        ActionRow {
-            height: 44px;
-            icon: @image-url("icones/conversas.svg");
-            label: "Conversas";
-            selected: Home.direct;
-            news: Home.direct ? "" : Home.direct-unread ? "Novas" : Home.requests == 1 ? "1 pedido" : Home.requests > 1 ? Home.requests + " pedidos" : "";
-            clicked => {
-                root.open = false;
-                if (!Home.direct) {
-                    Home.open-direct(0);
+                    size: 16px;
+                    source: @image-url("icones/abrir.svg");
+                    ink: #ffffff;
                 }
             }
         }
 
-        for item in Home.spaces: RowButton {
-            height: 44px;
-            selected: item.id == Home.space && !Home.direct;
-            label: item.name + (item.unread ? ", mensagens novas" : "");
-            clicked => {
-                root.open = false;
-                Home.open-space(item.id);
-            }
+        if Home.may-invite: VerticalLayout {
+            alignment: center;
 
-            HorizontalLayout {
-                padding: 8px;
-                spacing: 10px;
-
-                SpaceTile {
-                    width: 28px;
-                    space: item.id;
-                }
-
-                Text {
-                    text: item.name;
-                    color: Theme.text;
-                    font-size: 16px;
-                    font-weight: item.unread ? 700 : 500;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                    accessible-role: none;
-                }
-
-                if item.unread && item.id != Home.space: News {
-                    text: "Novas";
-                }
+            IconButton {
+                size: 32px;
+                icon: @image-url("icones/convidar.svg");
+                ink: #ffffff;
+                label: "Convidar";
+                clicked => { Home.open-panel(Panel.invite, 0); }
             }
         }
-
-        ActionRow {
-            icon: @image-url("icones/mais.svg");
-            label: "Criar servidor";
-            clicked => {
-                root.open = false;
-                Home.open-panel(Panel.new-space, 0);
-            }
-        }
-
-        ActionRow {
-            icon: @image-url("icones/convite.svg");
-            label: "Entrar com convite";
-            clicked => {
-                root.open = false;
-                Home.open-panel(Panel.join, 0);
-            }
-        }
-
-        ActionRow {
-            icon: @image-url("icones/sobre.svg");
-            label: "Sobre o Varanda";
-            clicked => {
-                root.open = false;
-                Home.open-panel(Panel.about, 0);
-            }
-        }
-    }
-
-    Rectangle {
-        height: 1px;
-        background: Theme.line;
     }
 }
 
-export component Sidebar inherits Rectangle {
-    in property <string> person;
-    callback leave();
+/// Canais do servidor ou conversas diretas.
+component Column inherits Rectangle {
+    in property <length> foot;
+    property <length> glow;
+    property <bool> placed;
 
-    background: Theme.shutter;
+    // O canto de cima é redondo e o resto encosta nas outras partes.
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width + 20px;
+        height: parent.height + 20px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.shutter;
+    }
 
     VerticalLayout {
-        Switcher { }
+        if Home.space-ready && !Home.direct: Cover { }
 
         if Home.direct: VerticalLayout {
             padding: 8px;
@@ -367,7 +530,7 @@ export component Sidebar inherits Rectangle {
             ActionRow {
                 icon: @image-url("icones/membros.svg");
                 label: "Amigos";
-                news: Home.requests == 0 ? "" : Home.requests == 1 ? "1 pedido" : Home.requests + " pedidos";
+                count: Home.requests;
                 clicked => { Home.open-panel(Panel.friends, 0); }
             }
 
@@ -376,32 +539,39 @@ export component Sidebar inherits Rectangle {
                 label: "Criar grupo";
                 clicked => { Home.open-panel(Panel.new-group, 0); }
             }
-        }
 
-        if Home.space-ready && !Home.direct: VerticalLayout {
-            padding: 8px;
-            padding-bottom: 0px;
+            HorizontalLayout {
+                padding-left: 8px;
 
-            if Home.may-invite: ActionRow {
-                icon: @image-url("icones/convidar.svg");
-                label: "Convidar";
-                clicked => { Home.open-panel(Panel.invite, 0); }
-            }
-
-            ActionRow {
-                icon: @image-url("icones/ajustes.svg");
-                label: "Servidor";
-                clicked => { Home.open-panel(Panel.space, 0); }
+                Heading {
+                    text: "Conversas diretas";
+                }
             }
         }
 
-        ScrollView {
+        scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
 
-            VerticalLayout {
+            list := VerticalLayout {
                 alignment: start;
                 padding: 8px;
+                padding-bottom: root.foot + 8px;
+
+                // Fica atrás das linhas.
+                Rectangle {
+                    height: 0px;
+
+                    if Home.space-ready && !Home.direct && Home.channel != 0: Rectangle {
+                        x: 0px;
+                        y: root.glow - list.absolute-position.y - 8px;
+                        width: parent.width;
+                        height: 34px;
+                        border-radius: 8px;
+                        background: Theme.chosen;
+                        animate y { duration: Home.still ? 0ms : 200ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                    }
+                }
 
                 if Home.direct: VerticalLayout {
                     for item in Home.directs: DirectRow {
@@ -409,25 +579,24 @@ export component Sidebar inherits Rectangle {
                     }
                 }
 
-                for item in Home.channels: VerticalLayout {
+                for item[index] in Home.channels: VerticalLayout {
                     if item.kind == "category": HorizontalLayout {
-                        padding-top: 16px;
-                        padding-left: 10px;
+                        padding-left: 8px;
 
-                        Text {
+                        Heading {
                             text: item.name;
-                            color: Theme.soft;
-                            font-size: 14px;
-                            font-weight: 600;
-                            vertical-alignment: center;
                             horizontal-stretch: 1;
-                            overflow: elide;
                         }
 
-                        if Home.may-channels: IconButton {
-                            icon: @image-url("icones/ajustes.svg");
-                            label: "Configurar " + item.name;
-                            clicked => { Home.open-panel(Panel.category, item.id); }
+                        if Home.may-channels: VerticalLayout {
+                            alignment: end;
+
+                            IconButton {
+                                size: 32px;
+                                icon: @image-url("icones/ajustes.svg");
+                                label: "Configurar " + item.name;
+                                clicked => { Home.open-panel(Panel.category, item.id); }
+                            }
                         }
                     }
 
@@ -437,56 +606,125 @@ export component Sidebar inherits Rectangle {
 
                     if item.kind != "category" && item.kind != "person": ChannelRow {
                         channel: item;
+                        alive: item.kind == "voice" && index + 1 < Home.channels.length && Home.channels[index + 1].kind == "person";
+                        here(place) => { root.glow = place; }
                     }
                 }
 
-                if Home.space-ready && Home.may-channels: ActionRow {
+                if Home.space-ready && !Home.direct && Home.may-channels: ActionRow {
                     icon: @image-url("icones/mais.svg");
                     label: "Criar canal";
                     clicked => { Home.open-panel(Panel.new-channel, 0); }
                 }
             }
         }
+    }
+}
 
-        if Home.call != 0: CallBar { }
+/// Servidores, canais e, flutuando embaixo, a chamada e a própria pessoa.
+export component Sidebar inherits Rectangle {
+    in property <string> person;
 
-        Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
+    background: Theme.base;
 
-        HorizontalLayout {
-            height: 60px;
-            padding-left: 16px;
-            padding-right: 12px;
-            spacing: 10px;
+    Rail {
+        x: 0px;
+        width: 72px;
+        foot: panel.height + 16px;
+    }
 
-            VerticalLayout {
-                alignment: center;
+    Column {
+        x: 72px;
+        width: root.width - 72px;
+        foot: panel.height + 8px;
+    }
 
-                Avatar {
-                    person: Home.me;
-                    name: root.person;
+    panel := Rectangle {
+        x: 8px;
+        y: root.height - self.height - 8px;
+        width: root.width - 16px;
+        height: inside.preferred-height;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.card;
+
+        // Segura o mouse: a lista de trás não recebe.
+        TouchArea { }
+
+        inside := VerticalLayout {
+            if Home.call != 0: CallBar { }
+
+            HorizontalLayout {
+                height: 58px;
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 2px;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Avatar {
+                        width: 32px;
+                        height: 32px;
+                        person: Home.me;
+                        name: root.person;
+                        presence: Home.connected ? 1 : 2;
+                        behind: Theme.card;
+                    }
                 }
-            }
 
-            Text {
-                text: root.person;
-                color: Theme.text;
-                font-size: 16px;
-                font-weight: 600;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    padding-left: 8px;
 
-            VerticalLayout {
-                alignment: center;
+                    Text {
+                        text: root.person;
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
 
-                IconButton {
-                    icon: @image-url("icones/sair.svg");
-                    label: "Sair da conta";
-                    clicked => { root.leave(); }
+                    Text {
+                        text: Home.connected ? "Online" : "Sem conexão";
+                        color: Theme.soft;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+
+                if Home.call != 0 && Home.call-speak: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
+                        ink: Home.muted || Home.deafened ? Theme.error : Theme.soft;
+                        label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
+                        clicked => { Home.toggle-microphone(); }
+                    }
+                }
+
+                if Home.call != 0: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Home.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/fone.svg");
+                        ink: Home.deafened ? Theme.error : Theme.soft;
+                        label: Home.deafened ? "Voltar a ouvir" : "Parar de ouvir";
+                        clicked => { Home.toggle-deaf(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: @image-url("icones/ajustes.svg");
+                        label: "Ajustes";
+                        clicked => { Home.open-panel(Panel.looks, 0); }
+                    }
                 }
             }
         }
@@ -499,67 +737,54 @@ component MemberRow inherits VerticalLayout {
     if root.member.heading != "": HorizontalLayout {
         padding-left: 8px;
 
-        Text {
-            height: 40px;
+        Heading {
+            height: 38px;
             text: root.member.heading;
-            color: Theme.soft;
-            font-size: 14px;
-            font-weight: 600;
-            vertical-alignment: bottom;
         }
     }
 
     RowButton {
-        height: 48px;
+        height: 46px;
         enabled: !Home.covered && root.member.id != Home.me;
         label: root.member.name + ", " + root.member.detail;
         clicked => { Home.open-panel(Panel.person, root.member.id); }
 
         HorizontalLayout {
-            padding: 6px;
             padding-left: 8px;
             padding-right: 8px;
-            spacing: 10px;
+            spacing: 12px;
+            opacity: root.member.online ? 1 : 0.5;
 
-            Avatar {
-                opacity: root.member.online ? 1 : 0.5;
-                person: root.member.id;
-                name: root.member.name;
+            VerticalLayout {
+                alignment: center;
+
+                Avatar {
+                    width: 32px;
+                    height: 32px;
+                    person: root.member.id;
+                    name: root.member.name;
+                    presence: root.member.online ? 1 : 2;
+                    behind: Theme.wall;
+                }
             }
 
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
 
-                HorizontalLayout {
-                    spacing: 6px;
-
-                    if root.member.colored: VerticalLayout {
-                        alignment: center;
-
-                        Rectangle {
-                            width: 10px;
-                            height: 10px;
-                            border-radius: 5px;
-                            background: root.member.color;
-                        }
-                    }
-
-                    Text {
-                        text: root.member.name;
-                        color: root.member.online ? Theme.text : Theme.soft;
-                        font-size: 16px;
-                        font-weight: 500;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                        accessible-role: none;
-                    }
+                Text {
+                    text: root.member.name;
+                    color: root.member.colored ? root.member.color : Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                    overflow: elide;
+                    accessible-role: none;
                 }
 
                 Text {
                     text: root.member.detail;
                     color: Theme.soft;
-                    font-size: 14px;
+                    font-size: 12px;
                     overflow: elide;
                     accessible-role: none;
                 }
@@ -568,8 +793,14 @@ component MemberRow inherits VerticalLayout {
     }
 }
 
+component Edge inherits Rectangle {
+    x: 0px;
+    width: 1px;
+    background: Theme.line;
+}
+
 export component Members inherits Rectangle {
-    background: Theme.shutter;
+    background: Theme.wall;
 
     ScrollView {
         content-width: self.visible-width;
@@ -577,11 +808,102 @@ export component Members inherits Rectangle {
         VerticalLayout {
             alignment: start;
             padding: 8px;
-            padding-top: 4px;
+            padding-top: 0px;
 
             for item in Home.members: MemberRow {
                 member: item;
             }
         }
     }
+
+    Edge { }
+}
+
+/// Cartão da outra pessoa, na conversa a dois.
+export component Profile inherits Rectangle {
+    background: Theme.wall;
+
+    card := Rectangle {
+        x: 8px;
+        y: 8px;
+        width: root.width - 16px;
+        height: root.height - 16px;
+        border-radius: 16px;
+        border-width: 2px;
+        border-color: Home.tint(Home.peer.id).brighter(60%);
+        background: @linear-gradient(180deg, Home.tint(Home.peer.id) 0%, Home.tint(Home.peer.id).darker(120%) 75%);
+        clip: true;
+
+        Image {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: 120px;
+            source: Home.cover(Home.peer.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 14 * Home.scale, true);
+            accessible-role: none;
+        }
+
+        Rectangle {
+            x: 14px;
+            y: 74px;
+            width: 96px;
+            height: 96px;
+            border-radius: 48px;
+            background: Home.tint(Home.peer.id);
+
+            Avatar {
+                width: 84px;
+                height: 84px;
+                person: Home.peer.id;
+                name: Home.peer.name;
+                presence: Home.peer.online ? 1 : 2;
+                behind: Home.tint(Home.peer.id);
+                dot: 26px;
+            }
+        }
+
+        VerticalLayout {
+            x: 0px;
+            y: 176px;
+            width: 100%;
+            height: parent.height - 176px;
+            padding: 16px;
+            padding-top: 4px;
+            spacing: 2px;
+
+            Text {
+                text: Home.peer.name;
+                color: #ffffff;
+                font-size: 22px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: Home.peer.detail;
+                color: #ffffffcc;
+                font-size: 14px;
+                overflow: elide;
+            }
+
+            Text {
+                text: Home.peer.online ? "Por aqui agora" : "Fora agora";
+                color: #ffffffcc;
+                font-size: 14px;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+            }
+
+            Button {
+                plain: true;
+                text: "Ver perfil";
+                enabled: !Home.covered;
+                clicked => { Home.open-panel(Panel.person, Home.peer.id); }
+            }
+        }
+    }
+
+    Edge { }
 }

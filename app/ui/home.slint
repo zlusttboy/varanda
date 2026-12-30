@@ -1,6 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about }
-
-export struct Tile { first: color, second: color, corners: string, center: string }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks }
 
 export struct SpaceItem { id: int, name: string, unread: bool }
 
@@ -60,6 +58,8 @@ export struct MessageItem {
     poll-note: string,
     /// Mensagens no tópico que ela abriu.
     replies: int,
+    /// Acabou de chegar: entra com movimento.
+    fresh: bool,
 }
 
 /// `heading` só vem na primeira pessoa de cada grupo.
@@ -149,7 +149,7 @@ export global Home {
     in-out property <bool> side;
     in property <[string]> emojis;
     /// Recado que some sozinho.
-    in property <string> told;
+    in-out property <string> told;
     /// Há um arquivo sendo arrastado sobre a janela.
     in property <bool> dropping;
 
@@ -164,6 +164,8 @@ export global Home {
     in property <bool> deafened;
     in property <bool> camera-on;
     in property <bool> screen-on;
+    /// A própria pessoa está falando.
+    in property <bool> talking;
     in property <bool> may-connect;
     /// Há alguém em chamada no canal aberto.
     in property <bool> busy-line;
@@ -256,9 +258,42 @@ export global Home {
     in property <bool> confirm-asks;
     in-out property <string> confirm-note;
 
-    pure callback tile(id: int) -> Tile;
     pure callback initial(name: string) -> string;
-    pure callback glaze(id: int) -> color;
+
+    // Aparência
+    /// Pontos da tela em um ponto do desenho.
+    in property <float> scale: 1;
+    /// O Windows pediu menos movimento.
+    in property <bool> still;
+    in property <bool> maximized;
+    in property <bool> whole;
+    in property <[string]> scenes;
+    in property <int> scene;
+    in property <bool> overlay;
+    in property <bool> may-go-back;
+    in property <bool> may-go-on;
+    /// A outra pessoa da conversa a dois.
+    in property <bool> with-peer;
+    in property <MemberItem> peer;
+
+    // Medidas em pontos da tela.
+    pure callback portrait(person: int, size: float) -> image;
+    pure callback badge(space: int, size: float) -> image;
+    pure callback cover(seed: int, width: float, height: float, radius: float, both: bool) -> image;
+    pure callback thumb(scene: int, width: float, height: float, radius: float) -> image;
+    pure callback card(scene: int, width: float, height: float, x: float, y: float, scale: float) -> image;
+    pure callback tint(person: int) -> color;
+    /// Um fio da moldura de quem fala; muda a cada batida.
+    pure callback spark(width: float, height: float, strand: int, beat: int) -> string;
+
+    callback pick-look(look: int);
+    callback pick-scene(scene: int);
+    callback toggle-overlay();
+    /// -1 volta e 1 avança.
+    callback walk(step: int);
+    /// minimize, maximize, close, move ou a borda que estica: n, ne, e, se, s, sw, w, nw.
+    callback window(what: string);
+    callback leave();
 
     callback open-space(id: int);
     /// 0 abre a conversa mais recente.

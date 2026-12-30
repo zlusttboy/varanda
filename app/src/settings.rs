@@ -19,9 +19,15 @@ pub struct Settings {
     pub closes: bool,
     /// Já contou que continua aberto ao lado do relógio.
     pub explained: bool,
+    /// Tema e fundo da entrada, na ordem em que aparecem nos ajustes.
+    pub look: i32,
+    pub scene: i32,
+    /// Não mostrar a chamada por cima do jogo.
+    pub no_overlay: bool,
 }
 
 fn place() -> Option<PathBuf> {
+    // O nome antigo do programa: quem já usava não perde os ajustes.
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Varanda").join("ajustes.json"))
 }
 
@@ -31,12 +37,16 @@ impl Settings {
         let name = |field: &str| saved[field].as_str().unwrap_or_default().to_owned();
         let volumes = saved["volumes"].as_object().into_iter().flatten();
         let volumes = volumes.filter_map(|(person, volume)| Some((person.parse().ok()?, volume.as_i64()?.clamp(0, 200) as i32)));
+        let choice = |field: &str, count: i64| saved[field].as_i64().filter(|at| (0..count).contains(at)).unwrap_or(0) as i32;
         Settings {
             gadgets: Gadgets { microphone: name("microfone"), speaker: name("saida"), camera: name("camera") },
             talk_key: saved["tecla"].as_i64().filter(|key| (1..255).contains(key)).unwrap_or(0) as i32,
             volumes: volumes.collect(),
             closes: saved["fechar"] == true,
             explained: saved["explicado"] == true,
+            look: choice("tema", 5),
+            scene: choice("fundo", 6),
+            no_overlay: saved["semOverlay"] == true,
         }
     }
 
@@ -46,6 +56,7 @@ impl Settings {
         let saved = json!({
             "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes,
             "fechar": self.closes, "explicado": self.explained,
+            "tema": self.look, "fundo": self.scene, "semOverlay": self.no_overlay,
         });
         saved.to_string()
     }

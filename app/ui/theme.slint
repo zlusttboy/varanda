@@ -1,16 +1,31 @@
-import { Palette } from "std-widgets.slint";
-
 export global Theme {
-    in-out property <bool> light: Palette.color-scheme == ColorScheme.light;
+    /// Escuro, preto, uva, brasa ou mar.
+    in-out property <int> look;
 
-    out property <color> wall: light ? #f6faf7 : #173633;
-    out property <color> shutter: light ? #dfece5 : #102927;
-    out property <color> raised: light ? #ffffff : #21453f;
-    out property <color> line: light ? #bcd1c7 : #31584f;
-    out property <color> text: light ? #12312d : #eaf3ec;
-    out property <color> soft: light ? #466159 : #a9c4b9;
-    out property <color> action: light ? #b32c48 : #ff8593;
-    out property <color> on-action: light ? #ffffff : #3a0a14;
-    out property <color> unread: light ? #7a5200 : #f5c04e;
-    out property <color> error: light ? #a62b17 : #ffa08f;
+    /// Atrás de tudo: barra de título e fileira de servidores.
+    out property <color> base: [#121214, #000000, #110c1d, #160d0a, #08131a][self.look];
+    out property <color> shutter: [#1a1a1e, #070708, #191229, #1f1310, #0d1b24][self.look];
+    out property <color> wall: [#202024, #0b0b0c, #1e1630, #251814, #11212c][self.look];
+    out property <color> card: [#242429, #121214, #261d3b, #2e1e19, #172a36][self.look];
+    out property <color> raised: [#2c2d32, #1c1d21, #35294f, #402b23, #233b4a][self.look];
+    /// Amostra de cada tema, para escolher.
+    out property <[color]> swatches: [#202024, #0b0b0c, #2c2244, #402b23, #1c313e];
+
+    out property <color> well: #0c0c0e;
+    out property <color> line: #9797a030;
+    out property <color> hover: #9797a01c;
+    out property <color> chosen: #9797a038;
+    out property <color> text: #efeff1;
+    out property <color> soft: #a0a1a9;
+    out property <color> channel: #92939c;
+    out property <color> action: #fafafa;
+    out property <color> on-action: #0b0b0c;
+    /// O roxo da marca: seleção e o que está escolhido.
+    out property <color> brand: #5b2bff;
+    out property <color> accent: #b7a2ff;
+    out property <color> unread: #fbfbfb;
+    out property <color> error: #ff9b98;
+    out property <color> danger: #d22d39;
+    out property <color> good: #1d8a4b;
+    out property <color> voice: #45d483;
 }

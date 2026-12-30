@@ -77,7 +77,7 @@ async fn migrate(connection: &Connection) -> Result<(), Box<dyn std::error::Erro
     connection.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)", ()).await?;
     let version = number(&one(connection, "SELECT MAX(version) AS version FROM schema_version", vec![]).await?, "version") as usize;
     if version > MIGRATIONS.len() {
-        return Err("Este banco foi criado por uma versão mais nova do Varanda.".into());
+        return Err("Este banco foi criado por uma versão mais nova da Mesinha.".into());
     }
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(version) {
         let tx = begin(connection).await?;

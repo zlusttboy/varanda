@@ -40,7 +40,7 @@ impl State {
     }
 }
 
-impl Varanda {
+impl Mesinha {
     fn panel(&self) -> Panel {
         let mut panel = Panel::None;
         self.home(|home| panel = home.get_panel());

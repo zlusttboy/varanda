@@ -175,7 +175,7 @@ jobs:
       - name: Abrir o programa e medir o peso
         shell: pwsh
         run: |
-          $file = Get-Item target/release/varanda.exe
+          $file = Get-Item target/release/mesinha.exe
           $app = Start-Process $file -PassThru
           Start-Sleep -Seconds 8
           $app.Refresh()
@@ -196,8 +196,8 @@ jobs:
           path: target/saida/peso.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: varanda-windows
-          path: target/release/varanda.exe
+          name: mesinha-windows
+          path: target/release/mesinha.exe
 
   # As fotos e o que a compilação disse vão para os ramos `telas` e `saida`, sempre só os últimos,
   # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
@@ -219,7 +219,7 @@ jobs:
       - run: |
           for parte in saida-servidor saida-peso saida-imagem saida-falhas; do gh run download "$RUN" -n "$parte" -D saida || true; done
           # O programa pronto, só quando tudo do app passou.
-          gh run download "$RUN" -n varanda-windows -D programa || true
+          gh run download "$RUN" -n mesinha-windows -D programa || true
           for nome in telas saida programa; do
             gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
             (

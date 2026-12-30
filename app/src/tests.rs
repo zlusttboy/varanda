@@ -32,7 +32,7 @@ use tokio::time::interval;
 
 use crate::api::{Api, Signal};
 use crate::call::{Gadgets, picture, shrink};
-use crate::home::Varanda;
+use crate::home::Mesinha;
 use crate::mesh::{self, Mesh, Step};
 use crate::settings::Settings;
 use crate::programs::{Allowed, plan, programs};
@@ -412,13 +412,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let app = AppWindow::new().unwrap();
     app.show().unwrap();
     app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
-    app.global::<Theme>().set_light(false);
-    let varanda = Varanda::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
+    let mesinha = Mesinha::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
     let screen = Screen { app, window, queue };
     // Avisos que o Windows mostraria.
     let alerts: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
     let shown = alerts.clone();
-    varanda.on_alert(move |title, body| shown.borrow_mut().push((title.into(), body.into())));
+    mesinha.on_alert(move |title, body| shown.borrow_mut().push((title.into(), body.into())));
     let alerted = |title: &str, body: &str| alerts.borrow().last().is_some_and(|last| (last.0.as_str(), last.1.as_str()) == (title, body));
     let app = &screen.app;
     // O servidor leva um instante para abrir.
@@ -439,12 +438,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.turn();
     assert_eq!(app.get_error(), "");
     screen.photo("criar-conta", 1100, 720);
-    screen.photo("criar-conta-estreita", 420, 720);
-    app.global::<Theme>().set_light(true);
-    screen.photo("criar-conta-clara", 1100, 720);
-    app.global::<Theme>().set_light(false);
-    // O foco está na senha; Tab leva ao convite, que a primeira conta dispensa.
-    screen.press(Key::Tab);
+    screen.photo("criar-conta-estreita", 480, 660);
+    // Três passos: o convite, que a primeira conta dispensa, o nome e a senha, que já estavam escritos.
+    screen.press(Key::Return);
+    screen.photo("criar-conta-nome", 1100, 720);
+    screen.press(Key::Return);
+    screen.photo("criar-conta-senha", 1100, 720);
     screen.press(Key::Return);
     screen.until("criar a primeira conta", |home| app.get_person() == "dona" && home.get_loaded());
     screen.photo("sem-servidor", 1100, 720);
@@ -502,20 +501,19 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let grouped: Vec<bool> = screen.home().get_messages().iter().map(|message| message.grouped).collect();
     assert_eq!(grouped, [false, false, true]);
     screen.home().set_draft("Eu levo o gelo".into());
-    screen.photo("conversa", 1100, 720);
+    screen.photo("conversa", 1440, 900);
     // Ferramentas da mensagem com o mouse em cima, e a lista de servidores aberta.
     screen.point(500.0, 340.0);
     screen.photo("mensagem-mouse", 1100, 720);
-    screen.click(128.0, 30.0);
-    screen.photo("lista-servidores", 1100, 720);
-    screen.click(128.0, 30.0);
-    screen.photo("conversa-estreita", 720, 660);
-    screen.click(690.0, 30.0);
-    screen.photo("membros-estreita", 720, 660);
-    screen.click(690.0, 30.0);
-    app.global::<Theme>().set_light(true);
-    screen.photo("conversa-clara", 1100, 720);
-    app.global::<Theme>().set_light(false);
+    screen.point(36.0, 110.0);
+    screen.photo("fileira-mouse", 1440, 900);
+    screen.photo("conversa-estreita", 800, 660);
+    screen.click(716.0, 56.0);
+    screen.photo("membros-estreita", 800, 660);
+    screen.click(716.0, 56.0);
+    app.global::<Theme>().set_look(2);
+    screen.photo("conversa-tema", 1440, 900);
+    app.global::<Theme>().set_look(0);
 
     // Outros canais: rascunho por canal e aviso de mensagem nova.
     screen.home().invoke_create_channel("Jogos".into(), 3, 0);
@@ -528,7 +526,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert_eq!(screen.home().get_draft(), "");
     ana.say(geral, "Alguém viu o baralho?");
     screen.until("avisar de mensagem nova", |home| channel(home, "geral").unwrap().unread);
-    screen.photo("canais", 1100, 720);
+    screen.photo("canais", 1440, 900);
     screen.home().invoke_open_channel(geral);
     screen.until("voltar e ler", |home| last_message(home) == "Alguém viu o baralho?" && !channel(home, "geral").unwrap().unread);
     assert_eq!(screen.home().get_draft(), "Eu levo o gelo");
@@ -576,8 +574,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let sky = |x: u32, y: u32| image::Rgb([(x / 6) as u8, (120 + y / 8) as u8, (200 - y / 6) as u8]);
     image::RgbImage::from_fn(1200, 900, sky).save(&photo).unwrap();
     std::fs::write(&score, "nós 12, eles 9").unwrap();
-    varanda.add_paths(false, &[&photo, &score]);
-    varanda.add_paths(false, &[&folder]);
+    mesinha.add_paths(false, &[&photo, &score]);
+    mesinha.add_paths(false, &[&folder]);
     assert!(screen.home().get_notice().contains("é uma pasta"));
     assert_eq!(screen.home().get_files().row_count(), 2);
     screen.photo("anexos", 1100, 720);
@@ -625,7 +623,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     ana.say(cartas, "Combinado!");
     screen.until("receber o combinado", |home| last_message(home) == "Combinado!");
     screen.photo("mensagens-completas", 1100, 1000);
-    screen.photo("mensagens-completas-estreita", 720, 660);
+    screen.photo("mensagens-completas-estreita", 800, 660);
     screen.photo("mensagens-completas", 1100, 1000);
     // Ferramentas da última mensagem e a lista de reações.
     screen.point(500.0, 860.0);
@@ -646,11 +644,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     });
     assert_eq!(last_message(&screen.home()), "Combinado!");
     assert_eq!((screen.home().get_thread_draft(), screen.home().get_draft()), ("".into(), "".into()));
-    screen.photo("topico", 1100, 720);
-    screen.photo("topico-estreita", 720, 660);
-    app.global::<Theme>().set_light(true);
-    screen.photo("topico-clara", 1100, 720);
-    app.global::<Theme>().set_light(false);
+    screen.photo("topico", 1440, 900);
+    screen.photo("topico-estreita", 800, 660);
+    app.global::<Theme>().set_look(3);
+    screen.photo("topico-tema", 1440, 900);
+    app.global::<Theme>().set_look(0);
     screen.press(Key::Escape);
     assert_eq!(screen.home().get_thread(), 0);
     screen.photo("topico-fechado", 1100, 1000);
@@ -729,10 +727,10 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     leo.ask(Method::POST, "/api/friends", json!({ "username": "dona" }));
     screen.until("receber o pedido", |home| home.get_requests() == 1 && ties(home).len() == 2);
     screen.photo("amigos", 1100, 720);
-    screen.photo("amigos-estreita", 720, 660);
-    app.global::<Theme>().set_light(true);
-    screen.photo("amigos-clara", 1100, 720);
-    app.global::<Theme>().set_light(false);
+    screen.photo("amigos-estreita", 800, 660);
+    app.global::<Theme>().set_look(4);
+    screen.photo("amigos-tema", 1440, 900);
+    app.global::<Theme>().set_look(0);
     screen.home().invoke_with_person("accept".into(), 3);
     screen.until("aceitar", |home| home.get_requests() == 0 && ties(home).iter().all(|(_, tie)| tie == "friends"));
 
@@ -746,7 +744,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("escrever para ela", |home| last(home).is_some());
     ana.say(private, "Oba, levo a sobremesa!");
     screen.until("receber a resposta", |home| last_message(home) == "Oba, levo a sobremesa!");
-    screen.photo("conversa-direta", 1100, 720);
+    screen.photo("conversa-direta", 1440, 900);
     screen.home().invoke_open_panel(Panel::Search, 0);
     screen.home().invoke_search("sobremesa".into(), 0, 0, false);
     screen.until("buscar na conversa a dois", |home| home.get_results().row_count() == 1);
@@ -758,9 +756,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert!(!screen.home().get_elsewhere());
     ana.say(private, "Pudim ou torta?");
     screen.until("avisar da conversa a dois", |home| home.get_direct_unread() && home.get_elsewhere());
-    screen.click(128.0, 30.0);
     screen.photo("lista-com-conversas", 1100, 720);
-    screen.click(128.0, 30.0);
 
     // Grupo só com amigos.
     screen.home().invoke_open_panel(Panel::NewGroup, 0);
@@ -776,8 +772,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let group = screen.home().get_space();
     leo.say(screen.home().get_channel(), "Quem dirige?");
     screen.until("conversar no grupo", |home| last_message(home) == "Quem dirige?");
-    screen.photo("grupo", 1100, 720);
-    screen.photo("grupo-estreita", 720, 660);
+    screen.photo("grupo", 1440, 900);
+    screen.photo("grupo-estreita", 800, 660);
     screen.home().invoke_open_panel(Panel::Group, group);
     screen.photo("grupo-ajustes", 1100, 720);
     screen.home().invoke_ask("kick".into(), 3);
@@ -812,15 +808,15 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     ana.film(&guest, TrackSource::Camera, 640, 360);
     let hears = |home: &Home| home.get_seats().iter().any(|seat| seat.person == 2 && seat.video && seat.speaking);
     screen.until("ver e ouvir a amiga", hears);
-    screen.photo("chamada", 1100, 720);
-    screen.photo("chamada-estreita", 720, 660);
+    screen.photo("chamada", 1440, 900);
+    screen.photo("chamada-estreita", 800, 660);
     ana.film(&guest, TrackSource::Screenshare, 1280, 720);
     screen.until("ver a tela dela", |home| seats(home).first() == Some(&("Ana Clara".into(), true, true)));
-    screen.photo("chamada-tela", 1100, 720);
-    screen.photo("chamada-tela-estreita", 720, 660);
-    app.global::<Theme>().set_light(true);
-    screen.photo("chamada-tela-clara", 1100, 720);
-    app.global::<Theme>().set_light(false);
+    screen.photo("chamada-tela", 1440, 900);
+    screen.photo("chamada-tela-estreita", 800, 660);
+    app.global::<Theme>().set_look(1);
+    screen.photo("chamada-tela-tema", 1440, 900);
+    app.global::<Theme>().set_look(0);
     // Vista grande, a imagem vem maior.
     let small = screen.home().get_seats().row_data(0).unwrap().picture.size().width;
     screen.home().invoke_watch(2, true);
@@ -842,6 +838,14 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("ajustes-de-voz", 1100, 720);
     screen.home().invoke_open_panel(Panel::About, 0);
     screen.photo("sobre", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Looks, 0);
+    screen.photo("ajustes", 1100, 900);
+    screen.home().invoke_pick_look(2);
+    screen.home().invoke_pick_scene(3);
+    assert_eq!((app.global::<Theme>().get_look(), screen.home().get_scene()), (2, 3));
+    screen.photo("ajustes-uva", 1100, 900);
+    screen.home().invoke_pick_look(0);
+    screen.home().invoke_pick_scene(0);
     screen.home().invoke_open_panel(Panel::Sounds, 0);
     screen.home().invoke_play_sound(0);
     screen.photo("sons", 1100, 720);
@@ -865,7 +869,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_toggle_screen();
     screen.until("listar as telas", |home| home.get_sources().row_count() > 0);
     screen.photo("mostrar-tela", 1100, 720);
-    screen.photo("mostrar-tela-estreita", 720, 660);
+    screen.photo("mostrar-tela-estreita", 800, 660);
     // Quem tocar depois passa, até a pessoa tirar.
     let later = |home: &Home| home.get_programs().iter().last().unwrap().on;
     assert!(later(&screen.home()));
@@ -885,7 +889,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     // A chamada continua enquanto a pessoa lê outro canal.
     screen.home().invoke_open_channel(geral);
     screen.until("ler outro canal", |home| home.get_channel() == geral && home.get_loaded());
-    screen.photo("barra-da-chamada", 1100, 720);
+    screen.photo("barra-da-chamada", 1440, 900);
     screen.home().invoke_go_to_call();
     screen.until("voltar à chamada", |home| home.get_channel() == sala && hears(home));
 
@@ -901,15 +905,15 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_channel(geral);
     screen.until("deixar o canal de voz", |home| home.get_channel() == geral && home.get_loaded());
 
-    // Uma amiga liga na conversa a dois, com o Varanda atrás de outra janela.
-    varanda.set_awake(false);
+    // Uma amiga liga na conversa a dois, com a Mesinha atrás de outra janela.
+    mesinha.set_awake(false);
     hers.send(on(private)).unwrap();
     let seen = ana.stand_by(hers.clone(), letters);
     screen.until("tocar", |home| home.get_ringing() == private && home.get_ringer_name() == "Ana Clara");
-    assert!(alerted("Ana Clara está ligando", "Abra o Varanda para atender."));
-    varanda.set_awake(true);
+    assert!(alerted("Ana Clara está ligando", "Abra a Mesinha para atender."));
+    mesinha.set_awake(true);
     screen.photo("amiga-ligando", 1100, 720);
-    screen.photo("amiga-ligando-estreita", 720, 660);
+    screen.photo("amiga-ligando-estreita", 800, 660);
     screen.home().invoke_answer(true);
     screen.until("atender", |home| home.get_call() == private && home.get_stage() && home.get_call_status() == 1 && seats(home).len() == 2);
     // Direto de um computador ao outro: voz, câmera e tela, para os dois lados.
@@ -963,12 +967,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("ler na hora", |home| last_message(home) == "Alguém em casa?");
     screen.home().invoke_open_direct(chat);
     screen.until("abrir a conversa a dois", |home| home.get_direct() && home.get_loaded());
-    varanda.set_awake(false);
+    mesinha.set_awake(false);
     leo.say(geral, "Cheguei no portão");
     screen.until("avisar", |_| alerted("Leo em geral, Quintal da Rua", "Cheguei no portão"));
     assert_eq!(alerts.borrow().len(), 1);
-    varanda.open_alerted();
-    varanda.set_awake(true);
+    mesinha.open_alerted();
+    mesinha.set_awake(true);
     screen.until("ir do aviso à conversa", |home| home.get_channel() == geral && last_message(home) == "Cheguei no portão");
     screen.home().set_tray(true);
     screen.home().invoke_open_panel(Panel::Alerts, 0);
@@ -977,7 +981,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("silenciar o canal", |home| home.get_quiet() && home.get_channel_alert() == 2);
     screen.home().invoke_close_panel();
     screen.photo("canal-silenciado", 1100, 720);
-    varanda.set_awake(false);
+    mesinha.set_awake(false);
     leo.say(geral, "Ninguém me ouve");
     screen.until("receber sem aviso", |home| last_message(home) == "Ninguém me ouve");
     screen.home().invoke_set_alert(true, 0);
@@ -985,13 +989,13 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     leo.say(geral, "E agora?");
     screen.until("avisar de novo", |_| alerted("Leo em geral, Quintal da Rua", "E agora?"));
     assert_eq!(alerts.borrow().len(), 2);
-    varanda.set_awake(true);
+    mesinha.set_awake(true);
 
     // Fechar a janela deixa o programa ao lado do relógio, e ele conta isso na primeira vez.
     app.window().dispatch_event(WindowEvent::CloseRequested);
-    assert_eq!(alerts.borrow().last().unwrap().0, "O Varanda continua aberto");
+    assert_eq!(alerts.borrow().last().unwrap().0, "A Mesinha continua aberto");
     app.show().unwrap();
-    varanda.set_awake(true);
+    mesinha.set_awake(true);
 
     // Moderação: silenciar e encerrar, desistir de expulsar, banir com motivo e perdoar.
     screen.home().invoke_open_panel(Panel::Person, 3);
@@ -1054,7 +1058,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("ler o registro", |home| ledger(home).is_some_and(|rows| rows.len() > 5));
     assert_eq!(ledger(&screen.home()).unwrap()[0].title, "dona apagou o webhook Placar");
     screen.photo("registro", 1100, 720);
-    screen.photo("registro-estreita", 720, 660);
+    screen.photo("registro-estreita", 800, 660);
     screen.home().invoke_close_panel();
 
     // Outra pessoa apaga o canal: o painel dele fecha sozinho.
@@ -1074,6 +1078,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     other.ask(Method::POST, "/api/me/password", json!({ "current": "senha longa", "password": "outra senha" }));
     screen.until("voltar para a entrada", |_| app.get_person() == "");
     assert_eq!(app.get_error(), "Sua sessão terminou. Entre de novo.");
+    for (scene, name) in ["seda", "brasa", "aurora", "tinta", "reticula", "fios"].iter().enumerate() {
+        screen.home().invoke_pick_scene(scene as i32);
+        screen.photo(&format!("fundo-{name}"), 1440, 900);
+    }
+    screen.home().invoke_pick_scene(0);
 
     // O servidor cai: o que foi escrito fica na tela, com como tentar de novo.
     app.invoke_enter("dona".into(), "outra senha".into());
@@ -1095,14 +1104,6 @@ fn lists_change_only_where_needed() {
         view::sync(&model, after.chars().collect());
         assert_eq!(model.iter().collect::<String>(), after);
     }
-}
-
-#[test]
-fn tiles_repeat_for_the_same_space_and_turn_inside_the_square() {
-    assert_eq!(view::tile(1), view::tile(1));
-    assert_ne!(view::tile(1), view::tile(2));
-    let numbers = view::tile(3).center.split_whitespace().filter_map(|word| word.parse::<f32>().ok()).collect::<Vec<_>>();
-    assert!(numbers.iter().all(|number| (0.0..=64.0).contains(number)));
 }
 
 #[test]
@@ -1187,7 +1188,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true };
+    let settings = Settings { gadgets, talk_key: 5, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
@@ -1246,13 +1247,13 @@ fn only_allowed_programs_are_heard_and_a_forbidden_one_never_leaks() {
 }
 
 #[test]
-fn the_screen_sound_asks_for_music_quality_and_the_voice_does_not_change() {
-    let part = |kind: &str, mid: usize| format!("m={kind} 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:{mid}\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\n");
-    let text = format!("v=0\r\n{}{}", part("audio", 0), part("audio", mesh::SOUND));
-    let richer = mesh::richer(&text);
-    assert_eq!(richer.matches("stereo=1").count(), 1);
-    assert!(richer.starts_with(&format!("v=0\r\n{}", part("audio", 0))));
-    assert!(richer.ends_with("a=fmtp:111 stereo=1;maxaveragebitrate=128000;minptime=10\r\n"));
+fn every_sound_asks_for_the_same_quality_and_videos_do_not_change() {
+    let sound = |mid: usize| format!("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:{mid}\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\n");
+    let video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\na=fmtp:96 x=1\r\n";
+    let richer = mesh::richer(&format!("v=0\r\n{}{video}{}", sound(mesh::VOICE), sound(mesh::SOUND)));
+    // Pedidos diferentes com o mesmo número derrubam a ligação.
+    assert_eq!(richer.matches("a=fmtp:111 stereo=1;maxaveragebitrate=128000;minptime=10\r\n").count(), 2);
+    assert!(richer.contains(video));
 }
 
 #[test]

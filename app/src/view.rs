@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::files::size_label;
-use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, ReactionItem, ResultItem, Tile};
+use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, ReactionItem, ResultItem};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -38,7 +38,8 @@ pub const PERMS: [(i64, &str); 12] = [
 ];
 
 pub const ROLE_COLORS: [&str; 8] = ["#ff8593", "#f5c04e", "#7cc4b0", "#6fa8c9", "#e08a4f", "#b79ae0", "#9ccc65", "#e57fc0"];
-const GLAZES: [u32; 6] = [0xff8593, 0xf5c04e, 0x7cc4b0, 0xeaf3ec, 0x6fa8c9, 0xe08a4f];
+/// Mensagem que acabou de chegar entra com movimento.
+const FRESH_MS: i64 = 2000;
 const GROUP_MS: i64 = 5 * 60 * 1000;
 
 pub fn channel_perms(kind: &str) -> &'static [i64] {
@@ -81,56 +82,8 @@ fn rgb(value: u32) -> Color {
     Color::from_argb_encoded(0xff00_0000 | value)
 }
 
-pub fn glaze(person: i32) -> Color {
-    rgb(GLAZES[person.unsigned_abs() as usize % GLAZES.len()])
-}
-
 pub fn initial(name: &str) -> String {
     name.chars().next().map(|letter| letter.to_uppercase().collect()).unwrap_or_default()
-}
-
-/// Gira um desenho de 64×64 em quartos de volta. Os comandos só têm coordenadas absolutas.
-fn turn(commands: &str, quarters: usize) -> String {
-    let mut out = String::new();
-    let mut words = commands.split_whitespace();
-    while let Some(word) = words.next() {
-        if let Ok(x) = word.parse::<f32>() {
-            let y = words.next().and_then(|word| word.parse::<f32>().ok()).unwrap_or(0.0);
-            let (x, y) = (0..quarters).fold((x, y), |(x, y), _| (64.0 - y, x));
-            out += &format!("{x} {y} ");
-        } else {
-            out += &format!("{word} ");
-            // Raios e sinais do arco não mudam ao girar.
-            if word == "A" {
-                words.by_ref().take(5).for_each(|word| out += &format!("{word} "));
-            }
-        }
-    }
-    out
-}
-
-/// Ladrilho hidráulico do servidor: um canto sorteado pelo número e girado quatro vezes.
-pub fn tile(space: i32) -> Tile {
-    const CORNERS: [&str; 3] = ["M 0 0 L 32 0 A 32 32 0 0 1 0 32 Z", "M 0 0 L 32 0 L 0 32 Z", "M 0 0 L 20 0 A 20 20 0 0 1 0 20 Z"];
-    const CENTERS: [&str; 4] = [
-        "M 32 14 A 18 18 0 0 0 14 32 L 32 32 Z",
-        "M 32 16 L 16 32 L 32 32 Z",
-        "M 32 22 L 22 22 L 22 32 L 32 32 Z",
-        "M 32 12 Q 30 30 12 32 L 32 32 Z",
-    ];
-    const EDGES: [&str; 3] = ["M 32 0 L 26 8 L 32 14 Z", "M 32 0 A 8 8 0 0 0 32 14 Z", ""];
-    let mut seed = (space as u32).wrapping_add(7).wrapping_mul(2_654_435_761);
-    let mut pick = |options: usize| {
-        seed = (seed ^ (seed >> 15)).wrapping_mul(2_246_822_519).wrapping_add(0x9e37_79b9);
-        (seed >> 8) as usize % options
-    };
-    let first = pick(GLAZES.len());
-    let second = (first + 1 + pick(GLAZES.len() - 1)) % GLAZES.len();
-    let corner = CORNERS[pick(CORNERS.len())];
-    let center = CENTERS[pick(CENTERS.len())];
-    let corner = format!("{corner} {}", EDGES[pick(EDGES.len())]);
-    let around = |shape: &str| (0..4).map(|quarters| turn(shape, quarters)).collect::<String>();
-    Tile { first: rgb(GLAZES[first]), second: rgb(GLAZES[second]), corners: around(&corner).into(), center: around(center).into() }
 }
 
 pub fn when(ms: i64) -> DateTime<Local> {
@@ -240,7 +193,7 @@ fn section<'a>(title: &str, tie: &str, people: impl Iterator<Item = &'a Value>, 
         .collect();
     let count = items.len();
     if let Some(first) = items.first_mut() {
-        first.heading = format!("{title} ({count})").into();
+        first.heading = format!("{title}, {count}").into();
     }
     items
 }
@@ -254,7 +207,7 @@ pub fn friends(people: &Value, online: &HashSet<i64>) -> Vec<PersonItem> {
     };
     [
         all("Pedidos recebidos", "incoming"),
-        friends("Na varanda", true),
+        friends("Por aqui", true),
         friends("Fora agora", false),
         all("Pedidos enviados", "outgoing"),
         all("Bloqueados", "blocked"),
@@ -285,7 +238,7 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
     let owner = int(&detail["space"], "owner_id");
     let title_of_owner = if detail["direct"] == true { "Dono do grupo" } else { "Dono do servidor" };
     let mut items = Vec::new();
-    for (here, title) in [(true, "Na varanda"), (false, "Fora agora")] {
+    for (here, title) in [(true, "Por aqui"), (false, "Fora agora")] {
         let group: Vec<_> = list(detail, "members").iter().filter(|member| online.contains(&id(member)) == here).collect();
         for (index, member) in group.iter().enumerate() {
             let shade = name_color(detail, id(member));
@@ -296,7 +249,7 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
                 color: shade.unwrap_or_default(),
                 colored: shade.is_some(),
                 online: here,
-                heading: if index == 0 { format!("{title} ({})", group.len()) } else { String::new() }.into(),
+                heading: if index == 0 { format!("{title}, {}", group.len()) } else { String::new() }.into(),
             });
         }
     }
@@ -416,6 +369,7 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             multiple: row["poll"]["multiple"] == true,
             poll_note: poll_note.into(),
             replies: int(&row["thread"], "count") as i32,
+            fresh: !sent || scene.today.timestamp_millis() - at < FRESH_MS,
         });
         last = Some((author, at));
     }

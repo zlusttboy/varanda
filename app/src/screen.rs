@@ -39,7 +39,7 @@ pub fn sources() -> Vec<Source> {
             id: source.id(),
             name: if single { "Tela inteira".into() } else { format!("Tela {}", index + 1) },
         });
-        let windows = list(true).into_iter().filter(|source| !source.title().trim().is_empty() && source.title() != "Varanda");
+        let windows = list(true).into_iter().filter(|source| !source.title().trim().is_empty() && source.title() != "Mesinha");
         screens.chain(windows.map(|source| Source { window: true, id: source.id(), name: source.title() })).collect()
     };
     thread::spawn(work).join().unwrap_or_default()

@@ -1,4 +1,4 @@
-//! O Varanda fora da janela: avisos do Windows e o ícone ao lado do relógio.
+//! A Mesinha fora da janela: avisos do Windows e o ícone ao lado do relógio.
 
 use slint::CloseRequestResponse;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -25,7 +25,7 @@ impl State {
     }
 }
 
-impl Varanda {
+impl Mesinha {
     /// Quem mostra os avisos. Sem ninguém, eles se perdem.
     pub fn on_alert(&self, show: impl Fn(&str, &str) + 'static) {
         *self.bell.borrow_mut() = Some(Box::new(show));
@@ -69,12 +69,12 @@ impl Varanda {
         let explained = std::mem::replace(&mut self.settings.borrow_mut().explained, true);
         if !explained {
             self.settings.borrow().save();
-            self.alert("O Varanda continua aberto", "Ele fica ao lado do relógio e avisa de mensagens novas. Para fechar, clique nele com o botão direito.");
+            self.alert("A Mesinha continua aberto", "Ele fica ao lado do relógio e avisa de mensagens novas. Para fechar, clique nele com o botão direito.");
         }
         CloseRequestResponse::HideWindow
     }
 
-    /// Se a pessoa está com o Varanda na frente. Só assim o que chega conta como visto.
+    /// Se a pessoa está com a Mesinha na frente. Só assim o que chega conta como visto.
     pub fn set_awake(&self, awake: bool) {
         self.awake.set(awake);
         if awake {
@@ -109,7 +109,7 @@ impl Varanda {
             state.alerted = Alerted { direct: true, space, channel };
             state.person(state.ringer).map(|person| text(person, "display_name").to_owned()).unwrap_or_default()
         };
-        self.alert(&format!("{name} está ligando"), "Abra o Varanda para atender.");
+        self.alert(&format!("{name} está ligando"), "Abra a Mesinha para atender.");
     }
 
     pub fn open_alerted(&self) {
@@ -118,6 +118,11 @@ impl Varanda {
             return;
         }
         self.close_panel();
+        self.go_to(direct, space, channel);
+    }
+
+    /// Abre um canal, também de outro servidor.
+    pub(super) fn go_to(&self, direct: bool, space: i64, channel: i64) {
         if direct {
             return self.open_direct(space);
         }

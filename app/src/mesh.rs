@@ -1,5 +1,5 @@
 //! Chamada direta: cada computador fala com cada outro, sem passar por servidor nem gastar minutos.
-//! O servidor do Varanda só leva os recados com que dois computadores se acham.
+//! O servidor da Mesinha só leva os recados com que dois computadores se acham.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -31,6 +31,8 @@ const GRACE: Duration = Duration::from_secs(20);
 
 /// Bits por segundo do som da tela.
 const MUSIC: u32 = 128_000;
+/// Bits por segundo da voz, que não precisa de tanto.
+const SPEECH: u32 = 40_000;
 
 /// Posição de cada mídia na ligação, igual dos dois lados.
 pub const VOICE: usize = 0;
@@ -330,12 +332,12 @@ impl Mesh {
     fn tune(&self) {
         let crowd = self.peers.len();
         for peer in self.peers.values() {
-            for (slot, sender) in peer.senders.iter().enumerate().skip(CAMERA) {
+            for (slot, sender) in peer.senders.iter().enumerate() {
                 let mut parameters = sender.parameters();
                 let Some(encoding) = parameters.encodings.first_mut() else { continue };
-                if slot == SOUND {
+                if slot == SOUND || slot == VOICE {
                     encoding.active = self.on[slot];
-                    encoding.max_bitrate = Some(MUSIC as u64);
+                    encoding.max_bitrate = Some(if slot == SOUND { MUSIC } else { SPEECH }.into());
                     let _ = sender.set_parameters(parameters);
                     continue;
                 }
@@ -357,10 +359,11 @@ impl Mesh {
 }
 
 /// Pede ao codificador qualidade de música para o som da tela. Sem isto, ele trata jogo e filme como voz.
+/// Vale para toda faixa de som: com o mesmo número e pedidos diferentes, a ligação inteira é recusada. A voz se limita em `tune`.
 pub fn richer(description: &str) -> String {
     let parts = description.split("\r\nm=").map(|part| {
         let opus = part.lines().find_map(|line| line.strip_prefix("a=rtpmap:")?.split_once(" opus/")).map(|(number, _)| number);
-        match opus.filter(|_| part.contains(&format!("a=mid:{SOUND}\r\n"))) {
+        match opus {
             Some(number) => part.replace(&format!("a=fmtp:{number} "), &format!("a=fmtp:{number} stereo=1;maxaveragebitrate={MUSIC};")),
             None => part.to_owned(),
         }

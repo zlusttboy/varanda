@@ -2,6 +2,44 @@ import { Home, Panel, SeatItem } from "home.slint";
 import { Theme } from "theme.slint";
 import { Avatar, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
 
+/// Botões que andam juntos, sobre um fundo só.
+component Group inherits Rectangle {
+    height: 50px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #ffffff16;
+    background: #121214;
+
+    HorizontalLayout {
+        padding: 5px;
+        spacing: 8px;
+
+        @children
+    }
+}
+
+/// Barras que sobem com a própria voz.
+component Voices inherits HorizontalLayout {
+    in property <bool> speaking;
+    in property <int> beat;
+
+    height: 40px;
+    padding-right: 10px;
+    spacing: 3px;
+
+    for bar in 5: VerticalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: 3px;
+            height: root.speaking ? 4px + 14px * abs(sin(root.beat * 17deg + bar * 97deg)) : 3px;
+            border-radius: 1.5px;
+            background: #ffffff;
+            animate height { duration: 80ms; }
+        }
+    }
+}
+
 /// Botão da chamada. `lit`: a câmera ou a tela está saindo. `off`: a pessoa se calou ou não ouve.
 component Control inherits FocusScope {
     in property <image> icon;
@@ -10,10 +48,10 @@ component Control inherits FocusScope {
     in property <bool> off;
     callback clicked();
 
-    property <color> fill: root.lit ? Theme.action : root.off ? transparent : Theme.raised;
+    property <color> fill: root.lit ? Theme.good : root.off ? Theme.danger.transparentize(80%) : transparent;
 
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
     enabled: !Home.covered;
     accessible-role: button;
     accessible-label: root.label;
@@ -28,18 +66,18 @@ component Control inherits FocusScope {
     }
 
     Rectangle {
-        border-radius: 22px;
-        border-width: root.has-focus ? 2px : root.lit ? 0px : 1px;
-        border-color: root.has-focus ? Theme.text : root.off ? Theme.error : Theme.line;
-        background: touch.pressed ? root.fill.darker(12%) : touch.has-hover ? (root.off ? Theme.error.transparentize(85%) : root.fill.brighter(8%)) : root.fill;
+        border-radius: 8px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        background: touch.has-hover || touch.pressed ? (root.lit ? root.fill.brighter(15%) : root.off ? Theme.danger.transparentize(65%) : Theme.chosen) : root.fill;
         animate background { duration: 120ms; easing: ease-out; }
     }
 
     Image {
-        width: 20px;
-        height: 20px;
+        width: 22px;
+        height: 22px;
         source: root.icon;
-        colorize: root.lit ? Theme.on-action : root.off ? Theme.error : Theme.text;
+        colorize: root.off ? Theme.error : #ffffff;
         accessible-role: none;
     }
 
@@ -56,10 +94,80 @@ component Control inherits FocusScope {
     }
 }
 
+component HangUp inherits FocusScope {
+    width: 66px;
+    height: 50px;
+    enabled: !Home.covered;
+    accessible-role: button;
+    accessible-label: "Sair da chamada";
+    accessible-action-default => { Home.leave-call(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            Home.leave-call();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: #ffffff;
+        background: touch.has-hover ? #a12829 : Theme.danger;
+        animate background { duration: 120ms; easing: ease-out; }
+    }
+
+    Image {
+        width: 24px;
+        height: 24px;
+        source: @image-url("icones/desligar.svg");
+        colorize: #ffffff;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { Home.leave-call(); }
+    }
+
+    Tooltip {
+        Hint {
+            text: "Sair da chamada";
+        }
+    }
+}
+
+/// Moldura elétrica de quem fala: três fios que tremem em volta. Sobra 14 px para cada lado.
+component Spark inherits Rectangle {
+    in property <int> beat;
+
+    if Home.still: Rectangle {
+        width: root.width - 26px;
+        height: root.height - 26px;
+        border-radius: 9px;
+        border-width: 2px;
+        border-color: Theme.voice;
+    }
+
+    for strand in Home.still ? 0 : 3: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: Home.spark(root.width / 1px, root.height / 1px, strand, root.beat);
+        fill: transparent;
+        stroke: strand == 0 ? #23a55a5a : strand == 1 ? #45d483cc : #dcffe9;
+        stroke-width: strand == 0 ? 6px : strand == 1 ? 1.8px : 1px;
+    }
+}
+
 /// Uma pessoa ou uma tela na chamada.
 component Seat inherits Rectangle {
     in property <SeatItem> seat;
     in property <bool> here;
+    in property <int> beat;
     property <int> person: root.seat.person;
     property <string> title: root.seat.screen ? "Tela de " + root.seat.name : root.seat.name;
     property <bool> near: touch.has-hover || volume.hovered || volume.has-focus || bigger.hovered || bigger.has-focus;
@@ -74,11 +182,22 @@ component Seat inherits Rectangle {
     changed height => { root.measure(); }
     changed person => { root.measure(); }
 
-    border-radius: 12px;
-    clip: true;
-    background: Theme.shutter;
     accessible-role: groupbox;
     accessible-label: root.title + (root.seat.deafened ? ", não está ouvindo" : root.seat.muted && !root.seat.screen ? ", microfone desligado" : "") + (root.seat.speaking ? ", falando" : "");
+
+    Rectangle {
+        border-radius: 8px;
+        clip: true;
+        background: root.seat.screen ? #101012 : @linear-gradient(180deg, Home.tint(root.seat.person) 0%, Home.tint(root.seat.person).darker(130%) 100%);
+
+        if root.seat.video: Image {
+            width: 100%;
+            height: 100%;
+            source: root.seat.picture;
+            image-fit: root.seat.screen ? contain : cover;
+            accessible-role: none;
+        }
+    }
 
     if !root.seat.video && !root.seat.screen: Avatar {
         width: root.face;
@@ -93,14 +212,6 @@ component Seat inherits Rectangle {
         font-size: 16px;
     }
 
-    if root.seat.video: Image {
-        width: 100%;
-        height: 100%;
-        source: root.seat.picture;
-        image-fit: root.seat.screen ? contain : cover;
-        accessible-role: none;
-    }
-
     touch := TouchArea {
         enabled: root.seat.video && !Home.covered;
         mouse-cursor: root.seat.video ? MouseCursor.pointer : MouseCursor.default;
@@ -112,8 +223,8 @@ component Seat inherits Rectangle {
         y: root.height - self.height - 8px;
         width: min(root.width - 16px, tag.preferred-width);
         height: 28px;
-        border-radius: 6px;
-        background: Theme.shutter.transparentize(root.seat.video ? 15% : 100%);
+        border-radius: 8px;
+        background: #0000009c;
 
         tag := HorizontalLayout {
             padding-left: 8px;
@@ -128,9 +239,9 @@ component Seat inherits Rectangle {
 
             Text {
                 text: root.title;
-                color: Theme.text;
+                color: #ffffff;
                 font-size: 14px;
-                font-weight: 600;
+                font-weight: 500;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -146,7 +257,7 @@ component Seat inherits Rectangle {
         height: 36px;
         border-radius: 8px;
         opacity: root.near ? 1 : 0;
-        background: Theme.shutter;
+        background: #000000b0;
 
         buttons := HorizontalLayout {
             volume := IconButton {
@@ -167,18 +278,37 @@ component Seat inherits Rectangle {
         }
     }
 
-    // Quem fala ganha um contorno, por cima do vídeo.
-    Rectangle {
-        border-radius: 12px;
-        border-width: root.seat.speaking ? 3px : 0px;
-        border-color: Theme.unread;
+    if root.seat.screen: Rectangle {
+        x: 8px;
+        y: 8px;
+        width: live.preferred-width + 12px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.danger;
+
+        live := Text {
+            text: "Ao vivo";
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 700;
+            accessible-role: none;
+        }
+    }
+
+    if root.seat.speaking: Spark {
+        x: -14px;
+        y: -14px;
+        width: root.width + 28px;
+        height: root.height + 28px;
+        beat: root.beat;
     }
 }
 
 /// Todos na chamada. Com uma tela sendo mostrada, ela fica grande e as pessoas vão para uma faixa embaixo.
 component Room inherits Rectangle {
     in property <bool> here;
-    property <length> gap: 12px;
+    in property <int> beat;
+    property <length> gap: 8px;
     property <int> people: Home.seats.length - Home.screens;
     property <int> main: Home.screens > 0 ? Home.screens : root.people;
     property <length> strip: Home.screens > 0 && root.people > 0 ? min(120px, root.height * 0.25) : 0px;
@@ -186,11 +316,11 @@ component Room inherits Rectangle {
     property <int> columns: root.main <= 1 || (root.main == 2 && root.width < 480px) ? 1 : root.main <= 4 ? 2 : root.main <= 9 ? 3 : 4;
     property <int> rows: max(1, ceil(root.main / root.columns));
     property <length> wide: (root.width - root.gap * (root.columns - 1)) / root.columns;
-    property <length> cell-width: Home.screens > 0 ? root.wide : min(root.wide, 640px);
+    property <length> cell-width: Home.screens > 0 ? root.wide : min(root.wide, 880px);
     property <length> cell-height: min((root.tall - root.gap * (root.rows - 1)) / root.rows, Home.screens > 0 ? 9999px : root.cell-width * 0.7);
     property <length> left: (root.width - root.columns * (root.cell-width + root.gap) + root.gap) / 2;
     property <length> top: (root.tall - root.rows * (root.cell-height + root.gap) + root.gap) / 2;
-    property <length> slim: min(168px, (root.width - root.gap * (root.people - 1)) / max(1, root.people));
+    property <length> slim: min(200px, (root.width - root.gap * (root.people - 1)) / max(1, root.people));
 
     for item[index] in Home.seats: Seat {
         property <bool> big: index < root.main;
@@ -201,6 +331,7 @@ component Room inherits Rectangle {
 
         seat: item;
         here: root.here;
+        beat: root.beat;
         x: self.big ? root.left + (mod(index, root.columns) + self.missing / 2) * (root.cell-width + root.gap)
             : (root.width - root.people * (root.slim + root.gap) + root.gap) / 2 + self.spot * (root.slim + root.gap);
         y: self.big ? root.top + self.across * (root.cell-height + root.gap) : root.height - root.strip;
@@ -217,152 +348,209 @@ component Status inherits Text {
     accessible-live-region: polite;
 }
 
-/// Sala da chamada: quem está nela e os botões.
-export component Stage inherits VerticalLayout {
+/// Sala da chamada: quem está nela e os botões, que somem quando o mouse descansa.
+export component Stage inherits Rectangle {
     property <bool> here: Home.call != 0 && Home.call == Home.channel;
+    property <bool> alive: Home.seats.length > 0;
+    property <int> beat;
+    property <bool> resting;
+    property <bool> bare: root.resting && root.here && Home.screens > 0 && !Home.covered;
 
     vertical-stretch: 1;
-    padding: 20px;
-    spacing: 16px;
+    background: #000000;
 
-    if Home.seats.length == 0: Notice {
-        vertical-stretch: 1;
-        title: root.here ? "Conectando…" : "Ninguém na chamada";
+    // A batida move a moldura e as barras de quem fala, 30 vezes por segundo.
+    // shortcut: bate mesmo com todos calados; ligar só com alguém falando se pesar no processador.
+    Timer {
+        interval: 33ms;
+        running: root.alive && root.here;
+        triggered() => { root.beat += 1; }
     }
 
-    if Home.seats.length > 0: Room {
-        vertical-stretch: 1;
-        here: root.here;
-    }
-
-    if root.here && Home.seats.length > 0 && (Home.call-status != 1 || !Home.call-speak || Home.screen-on): Status {
-        text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…"
-            : !Home.call-speak ? "Você pode ouvir, mas não falar aqui." : "Sua tela está aparecendo para todos.";
-    }
-
-    if root.here: HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-
-        if Home.call-speak: Control {
-            icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
-            label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
-            off: Home.muted || Home.deafened;
-            clicked => { Home.toggle-microphone(); }
-        }
-
-        Control {
-            icon: Home.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/fone.svg");
-            label: Home.deafened ? "Voltar a ouvir" : "Parar de ouvir";
-            off: Home.deafened;
-            clicked => { Home.toggle-deaf(); }
-        }
-
-        if Home.call-speak: Control {
-            icon: Home.camera-on ? @image-url("icones/camera.svg") : @image-url("icones/camera-fechada.svg");
-            label: Home.camera-on ? "Desligar câmera" : "Ligar câmera";
-            lit: Home.camera-on;
-            clicked => { Home.toggle-camera(); }
-        }
-
-        if Home.call-speak: Control {
-            icon: Home.screen-on ? @image-url("icones/tela-fechada.svg") : @image-url("icones/tela.svg");
-            label: Home.screen-on ? "Parar de mostrar a tela" : "Mostrar a tela";
-            lit: Home.screen-on;
-            clicked => { Home.toggle-screen(); }
-        }
-
-        if Home.screen-on: Control {
-            icon: @image-url("icones/voz.svg");
-            label: "Som da tela";
-            clicked => { Home.open-programs(); }
-        }
-
-        if Home.call-speak: Control {
-            icon: @image-url("icones/sons.svg");
-            label: "Painel de sons";
-            clicked => { Home.open-panel(Panel.sounds, 0); }
-        }
-
-        Control {
-            icon: @image-url("icones/ajustes.svg");
-            label: "Ajustes de voz";
-            clicked => { Home.open-panel(Panel.voice, 0); }
-        }
-
-        Button {
-            danger: true;
-            text: "Sair";
-            enabled: !Home.covered;
-            clicked => { Home.leave-call(); }
+    rest := Timer {
+        interval: 3500ms;
+        running: true;
+        triggered() => {
+            root.resting = true;
+            self.running = false;
         }
     }
 
-    if !root.here && Home.may-connect: HorizontalLayout {
-        alignment: center;
+    TouchArea {
+        moved => { root.wake(); }
+        changed mouse-x => { root.wake(); }
+        changed mouse-y => { root.wake(); }
 
-        Button {
-            text: Home.call != 0 ? "Trocar para esta chamada" : Home.direct && !Home.busy-line ? "Ligar" : "Entrar na chamada";
-            enabled: !Home.covered;
-            clicked => { Home.join-call(Home.channel); }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 14px;
+
+            if !root.alive: Notice {
+                vertical-stretch: 1;
+                title: root.here ? "Conectando…" : "Ninguém na chamada";
+            }
+
+            if root.alive: Room {
+                vertical-stretch: 1;
+                here: root.here;
+                beat: root.beat;
+            }
+
+            if root.here && root.alive && (Home.call-status != 1 || !Home.call-speak || Home.screen-on): Status {
+                text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…"
+                    : !Home.call-speak ? "Você pode ouvir, mas não falar aqui." : "Sua tela está aparecendo para todos.";
+            }
+
+            if root.here: HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                opacity: root.bare ? 0 : 1;
+                animate opacity { duration: 250ms; easing: ease-out; }
+
+                Group {
+                    if Home.call-speak: Control {
+                        icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
+                        label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
+                        off: Home.muted || Home.deafened;
+                        clicked => { Home.toggle-microphone(); }
+                    }
+
+                    if Home.call-speak && !Home.muted && !Home.deafened: Voices {
+                        beat: root.beat;
+                        speaking: Home.talking;
+                    }
+
+                    Control {
+                        icon: Home.deafened ? @image-url("icones/fone-mudo.svg") : @image-url("icones/fone.svg");
+                        label: Home.deafened ? "Voltar a ouvir" : "Parar de ouvir";
+                        off: Home.deafened;
+                        clicked => { Home.toggle-deaf(); }
+                    }
+
+                    if Home.call-speak: Control {
+                        icon: Home.camera-on ? @image-url("icones/camera.svg") : @image-url("icones/camera-fechada.svg");
+                        label: Home.camera-on ? "Desligar câmera" : "Ligar câmera";
+                        lit: Home.camera-on;
+                        clicked => { Home.toggle-camera(); }
+                    }
+                }
+
+                Group {
+                    if Home.call-speak: Control {
+                        icon: Home.screen-on ? @image-url("icones/tela-fechada.svg") : @image-url("icones/tela.svg");
+                        label: Home.screen-on ? "Parar de mostrar a tela" : "Mostrar a tela";
+                        lit: Home.screen-on;
+                        clicked => { Home.toggle-screen(); }
+                    }
+
+                    if Home.screen-on: Control {
+                        icon: @image-url("icones/voz.svg");
+                        label: "Som da tela";
+                        clicked => { Home.open-programs(); }
+                    }
+
+                    if Home.call-speak: Control {
+                        icon: @image-url("icones/sons.svg");
+                        label: "Painel de sons";
+                        clicked => { Home.open-panel(Panel.sounds, 0); }
+                    }
+
+                    Control {
+                        icon: @image-url("icones/ajustes.svg");
+                        label: "Ajustes de voz";
+                        clicked => { Home.open-panel(Panel.voice, 0); }
+                    }
+                }
+
+                HangUp { }
+            }
+
+            if !root.here && Home.may-connect: HorizontalLayout {
+                alignment: center;
+
+                Button {
+                    text: Home.call != 0 ? "Trocar para esta chamada" : Home.direct && !Home.busy-line ? "Ligar" : "Entrar na chamada";
+                    enabled: !Home.covered;
+                    clicked => { Home.join-call(Home.channel); }
+                }
+            }
+
+            if !root.here && !Home.may-connect: Status {
+                height: 44px;
+                vertical-alignment: center;
+                text: "Você pode ver quem está aqui, mas não entrar.";
+            }
         }
     }
 
-    if !root.here && !Home.may-connect: Status {
-        height: 44px;
-        vertical-alignment: center;
-        text: "Você pode ver quem está aqui, mas não entrar.";
+    function wake() {
+        root.resting = false;
+        rest.running = false;
+        rest.running = true;
     }
 }
 
-/// Fica na coluna de canais enquanto a pessoa passeia por outras telas.
-export component CallBar inherits VerticalLayout {
+component Quick inherits RowButton {
+    in property <image> icon;
+    in property <bool> lit;
+
+    horizontal-stretch: 1;
+    height: 32px;
+
     Rectangle {
-        height: 1px;
-        background: Theme.line;
+        border-radius: 8px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        background: root.lit ? Theme.good : root.hovered ? Theme.chosen : Theme.raised;
     }
 
+    Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: Theme.text;
+        accessible-role: none;
+    }
+
+    Tooltip {
+        Hint {
+            text: root.label;
+        }
+    }
+}
+
+/// No painel que flutua, enquanto a pessoa passeia por outras telas.
+export component CallBar inherits VerticalLayout {
+    padding: 8px;
+    spacing: 8px;
+
     HorizontalLayout {
-        height: 56px;
-        padding: 8px;
-        spacing: 2px;
+        height: 40px;
 
         RowButton {
             horizontal-stretch: 1;
             label: "Ir para a chamada em " + Home.call-title;
             clicked => { Home.go-to-call(); }
 
-            HorizontalLayout {
+            VerticalLayout {
+                alignment: center;
                 padding-left: 8px;
-                padding-right: 4px;
-                spacing: 8px;
 
-                Glyph {
-                    source: @image-url("icones/voz.svg");
-                    ink: Theme.action;
+                Text {
+                    text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…" : "Na chamada";
+                    color: Home.call-status == 1 ? Theme.voice : #f0b232;
+                    font-size: 14px;
+                    font-weight: 600;
+                    accessible-role: none;
                 }
 
                 Text {
-                    text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…" : Home.call-title;
-                    color: Theme.text;
-                    font-size: 16px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+                    text: Home.call-title;
+                    color: Theme.soft;
+                    font-size: 12px;
                     overflow: elide;
                     accessible-role: none;
                 }
-            }
-        }
-
-        if Home.call-speak: VerticalLayout {
-            alignment: center;
-
-            IconButton {
-                icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
-                ink: Home.muted || Home.deafened ? Theme.error : Theme.soft;
-                label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
-                clicked => { Home.toggle-microphone(); }
             }
         }
 
@@ -376,18 +564,44 @@ export component CallBar inherits VerticalLayout {
             }
         }
     }
+
+    if Home.call-speak: HorizontalLayout {
+        spacing: 8px;
+
+        Quick {
+            icon: Home.camera-on ? @image-url("icones/camera.svg") : @image-url("icones/camera-fechada.svg");
+            label: Home.camera-on ? "Desligar câmera" : "Ligar câmera";
+            lit: Home.camera-on;
+            clicked => { Home.toggle-camera(); }
+        }
+
+        Quick {
+            icon: Home.screen-on ? @image-url("icones/tela-fechada.svg") : @image-url("icones/tela.svg");
+            label: Home.screen-on ? "Parar de mostrar a tela" : "Mostrar a tela";
+            lit: Home.screen-on;
+            clicked => { Home.toggle-screen(); }
+        }
+
+        Quick {
+            icon: @image-url("icones/sons.svg");
+            label: "Painel de sons";
+            clicked => { Home.open-panel(Panel.sounds, 0); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
 }
 
 /// Um amigo está ligando. Dá para atender mesmo com um painel aberto.
 export component Ringing inherits Rectangle {
     height: 76px;
-    border-radius: 12px;
+    border-radius: 16px;
     border-width: 1px;
     border-color: Theme.line;
-    background: Theme.raised;
-    drop-shadow-offset-y: 8px;
-    drop-shadow-blur: 24px;
-    drop-shadow-color: #00000066;
+    background: Theme.card;
     accessible-role: groupbox;
     accessible-label: Home.ringer-name + " está ligando";
     accessible-live-region: assertive;

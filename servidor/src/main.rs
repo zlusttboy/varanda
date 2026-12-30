@@ -77,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App { db: Db::open(place).await?, origin, first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()? };
     let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-    println!("Varanda aberto em {}", app.origin);
+    println!("Mesinha aberta em {}", app.origin);
     axum::serve(listener, app::router(app)).with_graceful_shutdown(stop()).await?;
     Ok(())
 }

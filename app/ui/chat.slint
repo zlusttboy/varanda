@@ -47,7 +47,7 @@ component Quote inherits RowButton {
 
         Text {
             text: root.author;
-            color: Theme.text;
+            color: Theme.accent;
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;
@@ -139,13 +139,14 @@ component PollOption inherits RowButton {
         x: 0px;
         width: root.width * root.option.share;
         border-radius: 8px;
-        background: Theme.raised;
+        background: root.option.mine ? Theme.brand.transparentize(55%) : Theme.raised;
+        animate width { duration: 280ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
     }
 
     Rectangle {
         border-radius: 8px;
         border-width: root.has-focus ? 2px : 1px;
-        border-color: root.has-focus || root.option.mine ? Theme.action : Theme.line;
+        border-color: root.has-focus || root.option.mine ? Theme.accent : Theme.line;
     }
 
     line := HorizontalLayout {
@@ -166,7 +167,7 @@ component PollOption inherits RowButton {
 
         if root.option.mine: Glyph {
             source: @image-url("icones/certo.svg");
-            ink: Theme.action;
+            ink: Theme.accent;
         }
 
         Text {
@@ -179,24 +180,83 @@ component PollOption inherits RowButton {
     }
 }
 
+/// O número antigo sobe e o novo entra por baixo.
+component Roller inherits Rectangle {
+    in property <int> value;
+    in property <color> ink;
+    property <int> before;
+    property <int> now;
+    property <float> turn: 1;
+
+    init => {
+        self.before = self.value;
+        self.now = self.value;
+    }
+    changed value => {
+        root.before = root.now;
+        root.now = root.value;
+        root.turn = 0;
+        roll.running = true;
+    }
+
+    width: max(last.preferred-width, first.preferred-width);
+    height: 20px;
+    clip: true;
+
+    // Um quadro com o número antigo, e então a troca anda.
+    roll := Timer {
+        interval: 16ms;
+        running: false;
+        triggered() => {
+            self.running = false;
+            root.turn = 1;
+        }
+    }
+
+    property <float> shown: root.turn;
+    animate shown { duration: root.turn == 1 && !Home.still ? 280ms : 0ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+
+    first := Text {
+        y: -20px * root.shown;
+        height: 20px;
+        text: root.before;
+        color: root.ink;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    last := Text {
+        y: 20px - 20px * root.shown;
+        height: 20px;
+        text: root.now;
+        color: root.ink;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
 component Reaction inherits RowButton {
     in property <ReactionItem> reaction;
 
     width: line.preferred-width;
     height: 30px;
     label: root.reaction.emoji + " " + root.reaction.count + ": " + root.reaction.who;
-    selected: true;
 
     Rectangle {
-        border-radius: 8px;
+        border-radius: 9px;
         border-width: root.reaction.mine && !root.has-focus ? 1px : 0px;
-        border-color: Theme.action;
+        border-color: #7c55ff;
+        background: root.reaction.mine ? Theme.brand.transparentize(72%) : Theme.raised;
     }
 
     line := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 6px;
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 7px;
 
         Text {
             text: root.reaction.emoji;
@@ -205,13 +265,13 @@ component Reaction inherits RowButton {
             accessible-role: none;
         }
 
-        Text {
-            text: root.reaction.count;
-            color: Theme.text;
-            font-size: 14px;
-            font-weight: root.reaction.mine ? 700 : 500;
-            vertical-alignment: center;
-            accessible-role: none;
+        VerticalLayout {
+            alignment: center;
+
+            Roller {
+                value: root.reaction.count;
+                ink: root.reaction.mine ? #ddd2ff : Theme.text;
+            }
         }
     }
 
@@ -237,10 +297,19 @@ component Message inherits Rectangle {
     property <bool> seen;
     property <length> top: root.message.day != "" ? 48px : 0px;
     property <length> room: root.width - 88px;
+    /// Só a que acaba de chegar se move.
+    property <bool> settled: !root.message.fresh || Home.still;
+
+    // Depois do primeiro desenho, para haver de onde sair.
+    Timer {
+        interval: 20ms;
+        running: !root.settled;
+        triggered() => { root.settled = true; }
+    }
 
     height: content.preferred-height;
-    background: root.marked || (root.message.id != 0 && root.message.id == Home.editing) ? Theme.raised
-        : root.hovered ? Theme.raised.transparentize(50%) : transparent;
+    background: root.marked || (root.message.id != 0 && root.message.id == Home.editing) ? Theme.brand.transparentize(80%)
+        : root.hovered ? #00000024 : transparent;
 
     changed marked => {
         if (!root.marked) {
@@ -264,7 +333,9 @@ component Message inherits Rectangle {
     touch := TouchArea {
         content := VerticalLayout {
             // Fora da conta da largura da mensagem: a foto e a enquete se medem por ela.
-            y: 0px;
+            y: root.settled ? 0px : 10px;
+            opacity: root.settled ? 1 : 0;
+            animate y, opacity { duration: 200ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
 
             if root.message.day != "": DayLine {
                 height: 48px;
@@ -272,17 +343,20 @@ component Message inherits Rectangle {
             }
 
             HorizontalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
-                padding-top: root.message.grouped ? 3px : 10px;
-                padding-bottom: 3px;
-                spacing: 12px;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: root.message.grouped ? 2px : 14px;
+                padding-bottom: 2px;
+                spacing: 16px;
 
                 VerticalLayout {
-                    width: 36px;
+                    width: 40px;
                     alignment: start;
+                    padding-top: root.message.reply-id != 0 ? 26px : 2px;
 
                     if !root.message.grouped: Avatar {
+                        width: 40px;
+                        height: 40px;
                         person: root.message.author-id;
                         name: root.message.author;
                     }
@@ -301,20 +375,9 @@ component Message inherits Rectangle {
                     if !root.message.grouped: HorizontalLayout {
                         spacing: 8px;
 
-                        if root.message.colored: VerticalLayout {
-                            alignment: center;
-
-                            Rectangle {
-                                width: 10px;
-                                height: 10px;
-                                border-radius: 5px;
-                                background: root.message.color;
-                            }
-                        }
-
                         Text {
                             text: root.message.author;
-                            color: Theme.text;
+                            color: root.message.colored ? root.message.color : Theme.text;
                             font-size: 16px;
                             font-weight: 600;
                             overflow: elide;
@@ -345,8 +408,8 @@ component Message inherits Rectangle {
                         Text {
                             text: root.message.time;
                             color: Theme.soft;
-                            font-size: 14px;
-                            vertical-alignment: bottom;
+                            font-size: 12px;
+                            vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                     }
@@ -426,12 +489,12 @@ component Message inherits Rectangle {
                                 Glyph {
                                     size: 16px;
                                     source: @image-url("icones/topico.svg");
-                                    ink: Theme.action;
+                                    ink: Theme.accent;
                                 }
 
                                 Text {
                                     text: root.message.replies == 1 ? "1 mensagem no tópico" : root.message.replies + " mensagens no tópico";
-                                    color: Theme.action;
+                                    color: Theme.accent;
                                     font-size: 14px;
                                     font-weight: 600;
                                     vertical-alignment: center;
@@ -472,14 +535,14 @@ component Message inherits Rectangle {
 
         // shortcut: ferramentas só com o mouse; rever se alguém usar o app só pelo teclado.
         if root.hovered && root.message.state == 0: Rectangle {
-            x: root.width - self.width - 20px;
+            x: root.width - self.width - 16px;
             y: root.top + (root.message.grouped ? 0px : 6px);
             width: tools.preferred-width;
             height: 30px;
             border-radius: 8px;
             border-width: 1px;
             border-color: Theme.line;
-            background: Theme.wall;
+            background: Theme.card;
 
             tools := HorizontalLayout {
                 padding: 1px;
@@ -531,10 +594,10 @@ component Message inherits Rectangle {
         close-policy: PopupClosePolicy.close-on-click-outside;
 
         Rectangle {
-            border-radius: 8px;
+            border-radius: 14px;
             border-width: 1px;
             border-color: Theme.line;
-            background: Theme.raised;
+            background: Theme.card;
 
             ScrollView {
                 x: 4px;
@@ -550,7 +613,7 @@ component Message inherits Rectangle {
                     width: 36px;
                     height: 36px;
                     border-radius: 6px;
-                    background: spot.has-hover ? Theme.line : transparent;
+                    background: spot.has-hover ? Theme.chosen : transparent;
                     accessible-role: button;
                     accessible-label: emoji;
                     accessible-action-default => { spot.clicked(); }
@@ -617,6 +680,55 @@ component Chip inherits Rectangle {
     }
 }
 
+/// Só aparece quando há o que enviar.
+component SendButton inherits FocusScope {
+    in property <bool> ready;
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+
+    width: 36px;
+    height: 36px;
+    enabled: root.ready && !Home.covered;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.ready;
+    accessible-action-default => { root.clicked(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        width: root.ready ? (touch.pressed ? 34px : 36px) : 28px;
+        height: self.width;
+        border-radius: 10px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        opacity: root.ready ? 1 : 0;
+        background: touch.has-hover ? #dedee2 : Theme.action;
+        animate width, opacity { duration: 160ms; easing: ease-out; }
+
+        Image {
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: Theme.on-action;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component Composer inherits VerticalLayout {
     in property <bool> side;
     in-out property <string> text <=> input.text;
@@ -664,13 +776,13 @@ component Composer inherits VerticalLayout {
     forward-focus: input;
     // A sobra de altura é da conversa, não da faixa de anexos.
     vertical-stretch: 0;
-    padding: 20px;
+    padding: 8px;
     padding-top: 0px;
-    spacing: 4px;
+    spacing: 2px;
 
     Text {
-        height: 20px;
-        text: root.notice != "" ? root.notice : root.editing ? "Editando a mensagem. Esc cancela." : root.side ? "" : Home.typing;
+        height: 22px;
+        text: "   " + (root.notice != "" ? root.notice : root.editing ? "Editando a mensagem. Esc cancela." : root.side ? "" : Home.typing);
         color: root.notice != "" ? Theme.error : Theme.soft;
         accessible-live-region: polite;
         font-size: 14px;
@@ -714,25 +826,25 @@ component Composer inherits VerticalLayout {
     }
 
     box := Rectangle {
-        property <length> start: root.editing ? 14px : root.side ? 46px : 82px;
+        property <length> start: root.editing ? 16px : root.side ? 52px : 90px;
 
-        height: min(180px, max(48px, input.preferred-height + 24px));
-        border-radius: 8px;
-        border-width: input.has-focus ? 2px : 1px;
-        border-color: input.has-focus ? Theme.action : Theme.soft;
-        background: Theme.wall;
+        height: min(180px, max(56px, input.preferred-height + 34px));
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: input.has-focus ? #9797a058 : Theme.line;
+        background: Theme.card;
 
         if !root.editing: IconButton {
-            x: 6px;
-            y: parent.height - self.height - 6px;
-            icon: @image-url("icones/anexar.svg");
+            x: 10px;
+            y: parent.height - self.height - 10px;
+            icon: @image-url("icones/mais.svg");
             label: "Anexar arquivos";
             clicked => { Home.attach(root.side); }
         }
 
         if !root.editing && !root.side: IconButton {
-            x: 42px;
-            y: parent.height - self.height - 6px;
+            x: 48px;
+            y: parent.height - self.height - 10px;
             icon: @image-url("icones/enquete.svg");
             label: "Criar enquete";
             clicked => { Home.open-panel(Panel.poll, 0); }
@@ -740,9 +852,9 @@ component Composer inherits VerticalLayout {
 
         view := Flickable {
             x: box.start;
-            y: 12px;
-            width: parent.width - box.start - 56px;
-            height: parent.height - 24px;
+            y: 17px;
+            width: parent.width - box.start - 60px;
+            height: parent.height - 34px;
             mouse-drag-pan-enabled: false;
             content-width: self.width;
             content-height: max(self.height, input.preferred-height);
@@ -755,8 +867,8 @@ component Composer inherits VerticalLayout {
                 enabled: !Home.covered;
                 font-size: 16px;
                 color: Theme.text;
-                selection-background-color: Theme.action;
-                selection-foreground-color: Theme.on-action;
+                selection-background-color: Theme.brand;
+                selection-foreground-color: #ffffff;
                 accessible-label: root.prompt;
                 edited => { Home.write(root.side); }
                 changed has-focus => {
@@ -802,7 +914,7 @@ component Composer inherits VerticalLayout {
 
         if input.text == "": Text {
             x: box.start;
-            y: 12px;
+            y: 17px;
             width: view.width;
             text: root.prompt;
             color: Theme.soft;
@@ -811,10 +923,11 @@ component Composer inherits VerticalLayout {
             accessible-role: none;
         }
 
-        IconButton {
-            x: parent.width - self.width - 6px;
-            y: parent.height - self.height - 6px;
-            icon: root.editing ? @image-url("icones/certo.svg") : @image-url("icones/enviar.svg");
+        SendButton {
+            x: parent.width - self.width - 10px;
+            y: parent.height - self.height - 10px;
+            ready: input.text != "" || (root.files.length > 0 && !root.editing);
+            icon: root.editing ? @image-url("icones/certo.svg") : @image-url("icones/subir.svg");
             label: root.editing ? "Salvar mensagem" : "Enviar mensagem";
             clicked => { root.submit(); }
         }
@@ -956,16 +1069,20 @@ export component Thread inherits Rectangle {
 
     VerticalLayout {
         HorizontalLayout {
-            height: 60px;
-            padding-left: 20px;
+            height: 48px;
+            padding-left: 16px;
             padding-right: 12px;
-            spacing: 12px;
+            spacing: 8px;
+
+            Glyph {
+                source: @image-url("icones/topico.svg");
+            }
 
             Text {
                 text: "Tópico";
                 color: Theme.text;
-                font-size: 20px;
-                font-weight: 700;
+                font-size: 16px;
+                font-weight: 600;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
@@ -1012,21 +1129,39 @@ export component Thread inherits Rectangle {
 
 export component Chat inherits VerticalLayout {
     in property <bool> members-open;
+    /// Largura dos membros, embaixo do cabeçalho.
+    in property <length> aside;
     callback toggle-members();
     /// Sala da chamada no lugar das mensagens.
     property <bool> voice: Home.channel-kind == "voice" || Home.stage;
 
     HorizontalLayout {
-        height: 60px;
-        padding-left: 20px;
+        height: 48px;
+        padding-left: 16px;
         padding-right: 12px;
-        spacing: 12px;
+        spacing: 8px;
+
+        if Home.channel != 0 && Home.with-peer: VerticalLayout {
+            alignment: center;
+
+            Avatar {
+                width: 24px;
+                height: 24px;
+                person: Home.peer.id;
+                name: Home.peer.name;
+            }
+        }
+
+        if Home.channel != 0 && !Home.with-peer: Glyph {
+            source: Home.direct ? @image-url("icones/membros.svg") : Home.channel-kind == "voice" ? @image-url("icones/voz.svg")
+                : Home.channel-kind == "news" ? @image-url("icones/avisos.svg") : @image-url("icones/texto.svg");
+        }
 
         Text {
             text: Home.channel-name;
             color: Theme.text;
-            font-size: 20px;
-            font-weight: 700;
+            font-size: 16px;
+            font-weight: 600;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -1035,7 +1170,7 @@ export component Chat inherits VerticalLayout {
         if !Home.connected: Text {
             text: "Sem conexão. Tentando de novo…";
             color: Theme.error;
-            font-size: 16px;
+            font-size: 14px;
             vertical-alignment: center;
             accessible-live-region: polite;
         }
@@ -1045,7 +1180,7 @@ export component Chat inherits VerticalLayout {
 
             IconButton {
                 icon: Home.stage ? @image-url("icones/conversas.svg") : @image-url("icones/ligar.svg");
-                ink: Home.busy-line && !Home.stage ? Theme.action : Theme.soft;
+                ink: Home.busy-line && !Home.stage ? Theme.voice : Theme.soft;
                 label: Home.stage ? "Voltar para as mensagens" : Home.busy-line ? "Ver a chamada" : "Ligar";
                 clicked => {
                     if (Home.stage || Home.busy-line) {
@@ -1071,19 +1206,48 @@ export component Chat inherits VerticalLayout {
             alignment: center;
 
             IconButton {
-                icon: @image-url("icones/buscar.svg");
-                label: "Buscar mensagens";
-                clicked => { Home.open-panel(Panel.search, 0); }
+                icon: @image-url("icones/membros.svg");
+                ink: root.members-open ? Theme.text : Theme.soft;
+                label: Home.with-peer ? (root.members-open ? "Esconder perfil" : "Mostrar perfil") : root.members-open ? "Esconder membros" : "Mostrar membros";
+                clicked => { root.toggle-members(); }
             }
         }
 
         if Home.space-ready: VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
 
-            IconButton {
-                icon: @image-url("icones/membros.svg");
-                label: root.members-open ? "Esconder membros" : "Mostrar membros";
-                clicked => { root.toggle-members(); }
+            find := RowButton {
+                width: root.width > 640px ? 220px : 36px;
+                height: 32px;
+                label: "Buscar mensagens";
+                clicked => { Home.open-panel(Panel.search, 0); }
+
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: find.has-focus ? 2px : 0px;
+                    border-color: Theme.accent;
+                    background: root.width > 640px ? Theme.base : transparent;
+                }
+
+                HorizontalLayout {
+                    padding-left: root.width > 640px ? 10px : 8px;
+                    padding-right: 10px;
+
+                    if root.width > 640px: Text {
+                        text: "Buscar";
+                        color: Theme.soft;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: none;
+                    }
+
+                    Glyph {
+                        size: root.width > 640px ? 16px : 20px;
+                        source: @image-url("icones/buscar.svg");
+                    }
+                }
             }
         }
     }
@@ -1093,64 +1257,69 @@ export component Chat inherits VerticalLayout {
         background: Theme.line;
     }
 
-    if Home.direct && !Home.space-ready && Home.loaded: Notice {
-        title: "Nenhuma conversa ainda";
-        text: "Escolha um amigo para começar, ou peça amizade a alguém.";
+    VerticalLayout {
+        vertical-stretch: 1;
+        padding-right: root.aside;
 
-        HorizontalLayout {
-            alignment: center;
-            padding-top: 12px;
+        if Home.direct && !Home.space-ready && Home.loaded: Notice {
+            title: "Nenhuma conversa ainda";
+            text: "Escolha um amigo para começar, ou peça amizade a alguém.";
 
-            Button {
-                text: "Ver amigos";
-                enabled: !Home.covered;
-                clicked => { Home.open-panel(Panel.friends, 0); }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 12px;
+
+                Button {
+                    text: "Ver amigos";
+                    enabled: !Home.covered;
+                    clicked => { Home.open-panel(Panel.friends, 0); }
+                }
             }
         }
-    }
 
-    if !Home.direct && Home.spaces.length == 0 && Home.space-ready == false && Home.loaded: Notice {
-        title: "Você ainda não está em nenhum servidor";
-        text: "Crie o seu ou entre com o código que um amigo mandou.";
+        if !Home.direct && Home.spaces.length == 0 && Home.space-ready == false && Home.loaded: Notice {
+            title: "Você ainda não está em nenhum servidor";
+            text: "Crie o seu ou entre com o código que um amigo mandou.";
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 12px;
-            padding-top: 12px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                padding-top: 12px;
 
-            Button {
-                text: "Criar servidor";
-                enabled: !Home.covered;
-                clicked => { Home.open-panel(Panel.new-space, 0); }
-            }
+                Button {
+                    text: "Criar servidor";
+                    enabled: !Home.covered;
+                    clicked => { Home.open-panel(Panel.new-space, 0); }
+                }
 
-            Button {
-                plain: true;
-                text: "Entrar com convite";
-                enabled: !Home.covered;
-                clicked => { Home.open-panel(Panel.join, 0); }
+                Button {
+                    plain: true;
+                    text: "Entrar com convite";
+                    enabled: !Home.covered;
+                    clicked => { Home.open-panel(Panel.join, 0); }
+                }
             }
         }
+
+        if Home.space-ready && Home.channel == 0: Notice {
+            title: "Nenhum canal para mostrar";
+            text: Home.may-channels ? "Crie um canal na coluna da esquerda." : "Peça acesso a quem cuida do servidor.";
+        }
+
+        if Home.channel != 0 && root.voice: Stage { }
+
+        if Home.channel != 0 && !root.voice: History {
+            place: Home.channel;
+            messages: Home.messages;
+            loaded: Home.loaded;
+            more: Home.more;
+            newer: Home.newer;
+        }
+
+        if Home.channel != 0 && !root.voice && Home.may-send: Composer {
+            text <=> Home.draft;
+        }
+
+        if Home.channel != 0 && !root.voice && !Home.may-send: ReadOnly { }
     }
-
-    if Home.space-ready && Home.channel == 0: Notice {
-        title: "Nenhum canal para mostrar";
-        text: Home.may-channels ? "Crie um canal na coluna da esquerda." : "Peça acesso a quem cuida do servidor.";
-    }
-
-    if Home.channel != 0 && root.voice: Stage { }
-
-    if Home.channel != 0 && !root.voice: History {
-        place: Home.channel;
-        messages: Home.messages;
-        loaded: Home.loaded;
-        more: Home.more;
-        newer: Home.newer;
-    }
-
-    if Home.channel != 0 && !root.voice && Home.may-send: Composer {
-        text <=> Home.draft;
-    }
-
-    if Home.channel != 0 && !root.voice && !Home.may-send: ReadOnly { }
 }

@@ -284,7 +284,7 @@ pub async fn change_password(db: &Db, user: &Row, headers: &HeaderMap, body: &Ro
 /// Só quem administra a instalação cria o código; ele vale um dia e um uso.
 pub async fn create_reset(db: &Db, user: &Row, target: i64) -> Result<String> {
     if user.get("admin").and_then(Json::as_i64) != Some(1) {
-        return Err(fail(StatusCode::FORBIDDEN, "Só quem administra o Varanda pode fazer isso."));
+        return Err(fail(StatusCode::FORBIDDEN, "Só quem administra a Mesinha pode fazer isso."));
     }
     let connection = db.lease().await?;
     if user_by_id(&connection, target).await?.get("bot").and_then(Json::as_i64) != Some(0) {
@@ -303,7 +303,7 @@ pub async fn reset_password(db: &Db, body: &Row) -> Result<i64> {
     let sql = "DELETE FROM resets WHERE token_hash = ? AND expires_at > ? RETURNING user_id";
     let found = one(&*db.lease().await?, sql, args![hash_token(code), now()]).await?;
     if found.is_none() {
-        return Err(fail(StatusCode::NOT_FOUND, "Este código não vale mais. Peça outro a quem administra o Varanda."));
+        return Err(fail(StatusCode::NOT_FOUND, "Este código não vale mais. Peça outro a quem administra a Mesinha."));
     }
     let id = number(&found, "user_id");
     set_password(db, id, password, None).await?;

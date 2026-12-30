@@ -25,7 +25,7 @@ use crate::permissions::{ADMIN, ALL, Access, BAN, CONNECT, KICK, MANAGE_CHANNELS
 use crate::realtime::Hub;
 use crate::voice::Voice;
 
-const ORIGIN: &str = "http://varanda.test";
+const ORIGIN: &str = "http://mesinha.test";
 const PASSWORD: &str = "senha-de-teste";
 
 struct Server(Arc<App>);

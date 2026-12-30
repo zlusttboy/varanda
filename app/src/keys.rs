@@ -1,4 +1,4 @@
-//! Tecla de falar: vale com o Varanda atrás de outra janela, como um jogo.
+//! Tecla de falar: vale com a Mesinha atrás de outra janela, como um jogo.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyNameTextW, MAPVK_VK_TO_VSC, MapVirtualKeyW};
 

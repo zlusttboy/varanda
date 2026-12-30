@@ -2,6 +2,7 @@
 
 mod alerts;
 mod call;
+mod looks;
 mod moderation;
 
 use std::cell::{Cell, RefCell};
@@ -32,6 +33,7 @@ use crate::{
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
+use looks::Trail;
 
 const TYPING: Duration = Duration::from_secs(6);
 const MAX_MESSAGE: usize = 4000;
@@ -189,6 +191,7 @@ struct State {
     ringer: i64,
     shelf: Shelf,
     alerted: Alerted,
+    trail: Trail,
     /// Banidos, convites, registro ou robôs, conforme o painel aberto.
     ledger: Vec<Value>,
     ledger_loaded: bool,
@@ -404,7 +407,7 @@ struct Lists {
 type Bell = Box<dyn Fn(&str, &str)>;
 
 #[derive(Clone)]
-pub struct Varanda {
+pub struct Mesinha {
     window: Weak<AppWindow>,
     api: Api,
     tasks: Handle,
@@ -416,6 +419,9 @@ pub struct Varanda {
     settings: Rc<RefCell<Settings>>,
     awake: Rc<Cell<bool>>,
     bell: Rc<RefCell<Option<Bell>>>,
+    opened: Instant,
+    /// O fundo da entrada está sendo animado.
+    backdrop: Rc<Cell<bool>>,
 }
 
 fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
@@ -449,7 +455,7 @@ async fn upload(api: Api, path: String, file: Attachment) -> Result<String, Stri
     Ok(file)
 }
 
-impl Varanda {
+impl Mesinha {
     pub fn connect(app: &AppWindow, api: Api, tasks: Handle) -> Self {
         let this = Self {
             window: app.as_weak(),
@@ -462,6 +468,8 @@ impl Varanda {
             settings: Rc::new(RefCell::new(Settings::load())),
             awake: Rc::new(Cell::new(true)),
             bell: Rc::default(),
+            opened: Instant::now(),
+            backdrop: Rc::default(),
         };
         this.bind(app);
         this
@@ -490,8 +498,6 @@ impl Varanda {
         home.set_programs(self.lists.programs.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
-        home.on_tile(view::tile);
-        home.on_glaze(view::glaze);
         home.on_initial(|name| view::initial(&name).into());
 
         /// Liga um pedido da tela a um método daqui.
@@ -511,7 +517,7 @@ impl Varanda {
             });
             this.enter("/api/register", body)
         });
-        on!(app.on_leave, |this| this.leave());
+        on!(home.on_leave, |this| this.leave());
         on!(home.on_open_space, |this, space| this.open_space(space.into()));
         on!(home.on_open_direct, |this, direct| this.open_direct(direct.into()));
         on!(home.on_open_channel, |this, channel| this.open_channel(channel.into()));
@@ -685,7 +691,9 @@ impl Varanda {
         on!(home.on_watch, |this, person, screen| this.watch(Key { person: person.into(), screen }));
         on!(home.on_toggle_fullscreen, |this| {
             if let Some(app) = this.window.upgrade() {
-                app.window().set_fullscreen(!app.window().is_fullscreen());
+                let whole = !app.window().is_fullscreen();
+                app.window().set_fullscreen(whole);
+                app.global::<Home>().set_whole(whole);
             }
         });
         on!(home.on_pick_gadget, |this, kind, index| this.pick_gadget(kind as usize, index as usize));
@@ -707,10 +715,12 @@ impl Varanda {
                 WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
                 WindowEvent::DroppedFile(path) => this.dropped(path),
                 WindowEvent::Focused(on) => this.set_awake(*on),
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => this.resized(),
                 _ => {}
             }
             EventResult::Propagate
         });
+        self.bind_looks(app);
     }
 
     fn home(&self, change: impl FnOnce(&Home)) {
@@ -807,6 +817,7 @@ impl Varanda {
             app.set_person(Default::default());
             app.set_error(message.into());
         }
+        self.show_backdrop();
     }
 
     fn start_live(&self) {
@@ -2111,6 +2122,8 @@ impl Varanda {
         self.home(|home| {
             let mut state = self.state.borrow_mut();
             state.typing.retain(|_, (_, since)| since.elapsed() < TYPING);
+            let place = (state.direct, state.space, state.channel);
+            state.trail.pass(place);
             let state = &*state;
             let spaces = state.spaces.iter().map(|space| SpaceItem {
                 id: id(space) as i32,
@@ -2127,7 +2140,14 @@ impl Varanda {
             home.set_direct_unread(news(&state.directs));
             home.set_requests(requests as i32);
             home.set_elsewhere(news(&state.spaces) || !state.direct && (requests > 0 || news(&state.directs)));
-            view::sync(&self.lists.members, view::members(&state.detail, &state.online));
+            let members = view::members(&state.detail, &state.online);
+            let alone = state.direct && find(&state.directs, state.space).is_some_and(|direct| direct["group"] != true);
+            let peer = members.iter().find(|member| alone && i64::from(member.id) != state.me).cloned();
+            home.set_with_peer(peer.is_some());
+            home.set_peer(peer.unwrap_or_default());
+            home.set_may_go_back(state.trail.has(-1));
+            home.set_may_go_on(state.trail.has(1));
+            view::sync(&self.lists.members, members);
             let scene = Scene {
                 detail: &state.detail,
                 me: state.me,
