@@ -86,6 +86,18 @@ impl Api {
         Ok(Self::send(request).await?.bytes().await.map_err(offline)?.into())
     }
 
+    /// Baixa contando quantos bytes já chegaram.
+    pub async fn download_counting(&self, path: &str, arrived: UnboundedSender<usize>) -> Result<Vec<u8>, String> {
+        let mut response = Self::send(self.http.get(self.url(path)).timeout(TRANSFER)).await?;
+        let mut data = Vec::new();
+        while let Some(part) = response.chunk().await.map_err(offline)? {
+            data.extend_from_slice(&part);
+            // Falha só se a janela fechou.
+            let _ = arrived.send(data.len());
+        }
+        Ok(data)
+    }
+
     /// Mantém a conexão ao vivo e tenta de novo quando cai, até a sessão acabar ou ninguém mais ouvir.
     /// `sayings` vai para o servidor; o que foi dito sem conexão se perde, e a janela conta de novo ao voltar.
     pub async fn listen(self, signals: UnboundedSender<Signal>, mut sayings: UnboundedReceiver<String>) {

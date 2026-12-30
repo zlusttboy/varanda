@@ -295,6 +295,12 @@ export global Home {
     callback window(what: string);
     callback leave();
 
+    /// Versão nova: 0 não há, 1 dá para baixar, 2 chegando, 3 pronta para reiniciar.
+    in property <int> update;
+    in property <string> version;
+    in property <float> update-share;
+    callback renew();
+
     callback open-space(id: int);
     /// 0 abre a conversa mais recente.
     callback open-direct(id: int);

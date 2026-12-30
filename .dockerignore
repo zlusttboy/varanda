@@ -6,3 +6,5 @@
 !app/Cargo.toml
 !app/build.rs
 !app/src/main.rs
+!programa/versao.json
+!programa/mesinha.exe.gz

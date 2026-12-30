@@ -38,7 +38,7 @@ use crate::settings::{PLACES, Place, Places, Settings};
 use crate::programs::{Allowed, plan, programs};
 use crate::sound::{self, BLOCK, Mixer};
 use crate::tray::{self, Tap};
-use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, view};
+use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, update, view};
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -175,6 +175,11 @@ impl Drop for Media {
     }
 }
 
+/// A versão nova de mentira que o servidor do teste oferece.
+fn program_folder() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("mesinha-versao-{}", std::process::id()))
+}
+
 /// O servidor de verdade, com o banco na memória, só durante o teste.
 struct Server(Child, String);
 
@@ -184,7 +189,7 @@ impl Server {
         let base = format!("http://127.0.0.1:{port}");
         let file = format!("{}/../target/release/varanda-servidor{}", env!("CARGO_MANIFEST_DIR"), std::env::consts::EXE_SUFFIX);
         let mut command = Command::new(&file);
-        command.env("PORT", port.to_string()).env("ORIGIN", &base);
+        command.env("PORT", port.to_string()).env("ORIGIN", &base).env("PROGRAM_DIR", program_folder());
         // As chaves do LiveKit aberto com `--dev`.
         command.env("LIVEKIT_URL", "ws://127.0.0.1:7880").env("LIVEKIT_API_KEY", "devkey").env("LIVEKIT_API_SECRET", "secret");
         let child = command.spawn();
@@ -411,6 +416,11 @@ fn ledger(home: &Home) -> Option<Vec<LedgerItem>> {
 fn two_friends_use_the_app_from_sign_up_to_roles() {
     let tasks = Runtime::new().unwrap();
     let _media = Media::start();
+    let program = [b"MZ".as_slice(), &[7; 300_000]].concat();
+    let (info, packed) = update::tests::published(9, &program);
+    create_dir_all(program_folder()).unwrap();
+    std::fs::write(program_folder().join("versao.json"), info.to_string()).unwrap();
+    std::fs::write(program_folder().join("mesinha.exe.gz"), packed).unwrap();
     let mut server = Server::start();
     let windows: Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>> = Rc::default();
     let queue = Queue::default();
@@ -435,6 +445,9 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         sleep(Duration::from_millis(50));
     }
 
+    // Ele já leu a versão nova.
+    std::fs::remove_dir_all(program_folder()).unwrap();
+
     // Entrada, só com o teclado.
     screen.photo("entrar", 1100, 720);
     screen.write("dona");
@@ -456,6 +469,23 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.press(Key::Return);
     screen.until("criar a primeira conta", |home| app.get_person() == "dona" && home.get_loaded());
     screen.photo("sem-servidor", 1100, 720);
+    // Este já é o mais novo; um mais antigo é chamado a atualizar, baixa e fica pronto para trocar.
+    assert_eq!(screen.home().get_update(), 0);
+    mesinha.build.set(8);
+    mesinha.look_for_update();
+    screen.until("oferecer a versão nova", |home| home.get_update() == 1);
+    screen.photo("atualizar", 1100, 720);
+    screen.home().invoke_renew();
+    assert_eq!(screen.home().get_update(), 2);
+    screen.until("baixar a versão nova", |home| home.get_update() == 3);
+    let kept = crate::home::update::own_file().with_extension("novo");
+    assert_eq!(std::fs::read(&kept).unwrap(), program);
+    std::fs::remove_file(kept).unwrap();
+    screen.photo("atualizar-pronto", 1100, 720);
+    screen.home().set_update(2);
+    screen.home().set_update_share(0.4);
+    screen.photo("atualizando", 1100, 720);
+    screen.home().set_update(0);
 
     // Primeiro servidor.
     screen.home().invoke_open_panel(Panel::NewSpace, 0);

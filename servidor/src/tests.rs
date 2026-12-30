@@ -22,6 +22,7 @@ use crate::auth::Limit;
 use crate::db::{Db, Place, args, int, one, run};
 use crate::files::MAX_FILE;
 use crate::permissions::{ADMIN, ALL, Access, BAN, CONNECT, KICK, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, MUTE, SEND, SPEAK, VIEW};
+use crate::program::Program;
 use crate::realtime::Hub;
 use crate::voice::Voice;
 
@@ -58,7 +59,7 @@ impl Server {
 
     async fn open(voice: Option<Voice>, first_invite: Option<String>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program: None }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -129,6 +130,25 @@ async fn refuses_writes_from_another_site() {
     };
     assert_eq!(server.send(from("http://outro.test")).await.status, 403);
     assert_eq!(server.send(from(ORIGIN)).await.status, 201);
+}
+
+#[tokio::test]
+async fn only_members_download_the_program_and_a_half_written_one_is_ignored() {
+    let folder = std::env::temp_dir().join(format!("mesinha-programa-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("versao.json"), r#"{ "build": 7 }"#).unwrap();
+    assert!(Program::open(&folder).is_none());
+    std::fs::write(folder.join("mesinha.exe.gz"), "\"programa\"").unwrap();
+    let mut server = Server::start().await;
+    let owner = server.owner().await;
+    assert_eq!(server.status("GET", "/api/program", owner.cookie(), json!({})).await, 404);
+    Arc::get_mut(&mut server.0).unwrap().program = Program::open(&folder);
+    std::fs::remove_dir_all(folder).unwrap();
+    for path in ["/api/program", "/api/program/file"] {
+        assert_eq!(server.status("GET", path, "", json!({})).await, 401);
+    }
+    assert_eq!(server.must("GET", "/api/program", owner.cookie(), json!({})).await, json!({ "build": 7 }));
+    assert_eq!(server.must("GET", "/api/program/file", owner.cookie(), json!({})).await, "programa");
 }
 
 #[tokio::test]

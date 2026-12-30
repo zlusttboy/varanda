@@ -9,6 +9,7 @@ mod messages;
 mod moderation;
 mod people;
 mod permissions;
+mod program;
 mod realtime;
 mod spaces;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use app::App;
 use auth::Limit;
 use db::{Db, Place};
+use program::Program;
 use realtime::Hub;
 use voice::Voice;
 
@@ -74,7 +76,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Sem isto, o primeiro estranho a achar o endereço viraria o administrador.
         return Err("Preencha FIRST_INVITE com o código que a primeira conta vai usar.".into());
     }
-    let app = App { db: Db::open(place).await?, origin, first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()? };
+    let program = Program::open(setting("PROGRAM_DIR").unwrap_or_else(|| "/programa".into()).as_ref());
+    let app = App { db: Db::open(place).await?, origin, first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()?, program };
     let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Mesinha aberta em {}", app.origin);

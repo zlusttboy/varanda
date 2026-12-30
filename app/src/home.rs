@@ -5,6 +5,7 @@ mod call;
 mod looks;
 mod moderation;
 mod overlay;
+pub mod update;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -28,6 +29,7 @@ use crate::api::{Api, Signal, query};
 use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
 use crate::settings::Settings;
+use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
     AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, Home, LedgerItem, MemberItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
@@ -426,6 +428,9 @@ pub struct Mesinha {
     backdrop: Rc<Cell<bool>>,
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
+    /// Versão nova que o servidor oferece, e o número desta.
+    news: Rc<RefCell<Option<News>>>,
+    pub build: Rc<Cell<i64>>,
 }
 
 fn names(rows: &[Value], field: &str) -> ModelRc<SharedString> {
@@ -475,6 +480,8 @@ impl Mesinha {
             opened: Instant::now(),
             backdrop: Rc::default(),
             over: Rc::default(),
+            news: Rc::default(),
+            build: Rc::new(Cell::new(BUILD)),
         };
         this.bind(app);
         this
@@ -690,6 +697,7 @@ impl Mesinha {
             this.state.borrow_mut().stage = on;
             this.paint();
         });
+        on!(home.on_renew, |this| this.update());
         on!(home.on_play_sound, |this, index| this.play_sound(index as usize));
         on!(home.on_answer, |this, yes| this.answer(yes));
         on!(home.on_fit, |this, person, screen, width, height| this.fit(Key { person: person.into(), screen }, width, height));
@@ -859,6 +867,7 @@ impl Mesinha {
                 self.home(|home| home.set_connected(true));
                 self.report();
                 self.share_company();
+                self.look_for_update();
                 self.reload();
                 return;
             }

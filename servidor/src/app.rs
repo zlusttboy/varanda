@@ -20,6 +20,7 @@ use crate::messages::{self, Seen};
 use crate::realtime::{self, Hub};
 use crate::voice::{self, Voice};
 use crate::permissions::Access;
+use crate::program::{self, Program};
 use crate::{alerts, manage, moderation, people, spaces};
 
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -34,6 +35,8 @@ pub struct App {
     pub hub: Hub,
     /// Sem LiveKit configurado, não há chamadas.
     pub voice: Option<Voice>,
+    /// Versão do app que os outros recebem.
+    pub program: Option<Program>,
 }
 
 impl App {
@@ -565,6 +568,15 @@ async fn download(State(app): Shared, user: Anyone, Path(id): Path<String>) -> R
     files::send_file(app, user.id(), id).await
 }
 
+/// Só quem tem conta baixa: a banda do servidor grátis é pouca.
+async fn program_info(State(app): Shared, _user: User) -> Result<Json<Value>> {
+    program::info(app.program.as_ref()).map(Json)
+}
+
+async fn program_file(State(app): Shared, _user: User) -> Result<Response> {
+    program::send(app.program.as_ref())
+}
+
 async fn save_preview(State(app): Shared, user: Anyone, Path(id): Path<String>, body: Bytes) -> Result<Json<Value>> {
     files::save_preview(&*app.db.lease().await?, user.id(), &id, body.into()).await?;
     Ok(done())
@@ -673,6 +685,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/channels/{id}/files", post(upload))
         .route("/api/files/{id}", get(download))
         .route("/api/files/{id}/preview", get(send_preview).put(save_preview))
+        .route("/api/program", get(program_info))
+        .route("/api/program/file", get(program_file))
         .route("/ws", get(live))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)

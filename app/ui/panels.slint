@@ -1568,6 +1568,12 @@ component About inherits Frame {
     init => { self.rest(); }
 
     Text {
+        text: Home.version;
+        color: Theme.text;
+        font-size: 16px;
+    }
+
+    Text {
         text: "A organização das telas e do painel por cima do jogo segue o RustCord.\nRequired Notice: Copyright (c) 2026 VRonGitHub (https://github.com/VRonGitHub/RustCord)\n\nOs fundos e os movimentos foram refeitos a partir do que se vê no React Bits (reactbits.dev).";
         color: Theme.soft;
         font-size: 14px;

@@ -182,6 +182,8 @@ jobs:
     timeout-minutes: 45
     env:
       VARANDA_URL: ${{ vars.VARANDA_URL || 'https://varanda.onrender.com' }}
+      # Cada compilação tem um número maior que a anterior: é assim que o app sabe que há outra.
+      MESINHA_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable; rustup default stable
@@ -272,16 +274,41 @@ jobs:
           $app.Refresh()
           if ($app.HasExited) { throw "O painel derrubou o programa, com o código $($app.ExitCode)." }
           Stop-Process -Id $app.Id, $play.Id -Force
+          # A troca pela versão nova: quatro bytes a mais no fim mostram qual dos dois ficou.
+          $folder = New-Item -ItemType Directory -Force target/troca
+          Copy-Item $file "$folder/Mesinha.exe"
+          [IO.File]::WriteAllBytes("$folder/Mesinha.novo", [IO.File]::ReadAllBytes($file) + [byte[]](1, 2, 3, 4))
+          $old = Start-Process "$folder/Mesinha.exe" -ArgumentList '--trocar' -PassThru
+          Start-Sleep -Seconds 15
+          $left = (Get-ChildItem $folder).Name -join ' '
+          if ($left -ne 'Mesinha.exe') { throw "A troca deixou na pasta: $left" }
+          if ((Get-Item "$folder/Mesinha.exe").Length -ne $file.Length + 4) { throw 'O programa não foi trocado.' }
+          $now = @(Get-Process Mesinha)
+          if (-not $old.HasExited -or $now.Count -ne 1 -or $now[0].Id -eq $old.Id) { throw "Depois da troca há $($now.Count) abertos, e o antigo saiu: $($old.HasExited)." }
+          Stop-Process -Id $now[0].Id -Force
+          # O número precisa estar dentro do programa, senão ele nunca acharia a próxima versão.
+          $bytes = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file))
+          $label = [Text.Encoding]::Latin1.GetString([Text.Encoding]::UTF8.GetBytes("Compilação $env:MESINHA_BUILD"))
+          if (-not $bytes.Contains($label)) { throw 'O programa saiu sem o número da compilação.' }
           "$weight Segunda cópia e fechamento certos." | Out-File target/real/peso.txt -Encoding utf8
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: saida-peso
           path: target/real
+      - name: Embalar para a atualização
+        shell: bash
+        run: |
+          mkdir -p target/versao
+          cp target/release/mesinha.exe target/versao/
+          gzip -9 -n -k target/versao/mesinha.exe
+          soma=$(sha256sum target/versao/mesinha.exe | cut -d' ' -f1)
+          printf '{"build":%s,"packed":%s,"sha256":"%s"}' "$MESINHA_BUILD" "$(stat -c %s target/versao/mesinha.exe.gz)" "$soma" > target/versao/versao.json
+          cat target/versao/versao.json
       - uses: actions/upload-artifact@v7
         with:
           name: mesinha-windows
-          path: target/release/mesinha.exe
+          path: target/versao
 
   # As fotos e o que a compilação disse vão para os ramos `telas` e `saida`, sempre só os últimos,
   # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
@@ -300,7 +327,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN: ${{ github.run_id }}
       TESTES: ${{ needs.app.result }}
+      # Servidor e imagem certos, e o app certo ou sem mudança: pode ir ao ar.
+      PRONTO: ${{ needs.servidor.result == 'success' && needs.imagem.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.app.result) && needs.montar.result == needs.app.result }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fonte
+          persist-credentials: false
       - run: |
           for parte in saida-servidor saida-peso saida-imagem saida-falhas; do gh run download "$RUN" -n "$parte" -D saida || true; done
           # O programa pronto, só quando tudo do app passou.
@@ -315,3 +348,20 @@ jobs:
               git push -f "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "$nome"
             )
           done
+      # O Render lê o ramo `no-ar`: o servidor aprovado, já com a última versão do app dentro.
+      - if: ${{ env.PRONTO == 'true' }}
+        run: |
+          endereco="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
+          # Mudança só no servidor: vai a versão do app que já estava publicada.
+          [ -f programa/versao.json ] || git clone -q --depth 1 -b programa "$endereco" programa
+          mkdir -p no-ar/app/src no-ar/programa
+          cd fonte
+          cp -r Cargo.toml Cargo.lock emojis.txt Dockerfile .dockerignore servidor ../no-ar/
+          cp app/Cargo.toml app/build.rs ../no-ar/app/
+          cp app/src/main.rs ../no-ar/app/src/
+          cd ../no-ar
+          cp ../programa/versao.json ../programa/mesinha.exe.gz programa/
+          git init -q -b no-ar
+          git add -f .
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Versão $(jq .build programa/versao.json), execução $RUN"
+          git push -f "$endereco" no-ar

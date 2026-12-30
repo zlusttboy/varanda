@@ -187,7 +187,12 @@ impl Tray {
     }
 }
 
-/// Mostra a janela da Mesinha que já está aberto. Devolve se havia um.
+/// Se outra Mesinha está aberta.
+pub fn one_is_open() -> bool {
+    unsafe { FindWindowW(CLASS, PCWSTR::null()) }.is_ok()
+}
+
+/// Mostra a janela da Mesinha que já está aberta. Devolve se havia uma.
 pub fn wake_open_one() -> bool {
     unsafe {
         let Ok(window) = FindWindowW(CLASS, PCWSTR::null()) else { return false };

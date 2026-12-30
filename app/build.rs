@@ -33,6 +33,10 @@ fn icon(ico: &[u8]) -> Vec<u8> {
 fn main() {
     // Endereço do servidor, definido na compilação do programa que vai para os amigos.
     println!("cargo:rerun-if-env-changed=VARANDA_URL");
+    // Número da compilação, para saber se há outra mais nova.
+    println!("cargo:rerun-if-env-changed=MESINHA_BUILD");
+    let build = std::env::var("MESINHA_BUILD").unwrap_or_else(|_| "de teste".into());
+    println!("cargo:rustc-env=MESINHA_LABEL=Compilação {build}");
     println!("cargo:rerun-if-changed=ui/icone.ico");
     let file = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("icone.res");
     std::fs::write(&file, icon(&std::fs::read("ui/icone.ico").unwrap())).unwrap();

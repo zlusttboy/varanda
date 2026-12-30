@@ -4,6 +4,10 @@ set -euo pipefail
 certo() { echo "certo: $1"; }
 erro() { echo "ERRO: $1"; docker logs varanda 2>&1 | tail -20 || true; exit 1; }
 base=http://127.0.0.1:4310
+# O GitHub põe aqui a versão de verdade; no ensaio, basta uma de mentira.
+mkdir -p programa
+echo '{"build":1}' > programa/versao.json
+head -c 1000 /dev/urandom > programa/mesinha.exe.gz
 docker build -q -t varanda . > /dev/null
 echo "imagem: $(docker image inspect varanda --format '{{.Size}}') bytes"
 docker network create ensaio > /dev/null
@@ -23,6 +27,9 @@ conta() { pede POST /api/register -d "{\"username\":\"$1\",\"password\":\"senha 
 [ "$(conta dona codigo-do-dono)" = 201 ] || erro "a dona não criou a conta"
 certo "só o código certo cria a primeira conta"
 pede POST /api/spaces -d '{"name":"Quintal"}' | jq -e .space.id > /dev/null || erro "servidor não criado"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/program/file")" = 401 ] || erro "um estranho baixou o programa"
+curl -s -b pote "$base/api/program/file" | cmp - programa/mesinha.exe.gz || erro "o programa voltou diferente"
+certo "só quem tem conta baixa a versão nova"
 head -c 3000000 /dev/urandom > foto.bin
 arquivo=$(curl -s -b pote -X POST "$base/api/channels/1/files?name=foto.bin" --data-binary @foto.bin | jq -r .file.id)
 pede POST /api/channels/1/messages -d "{\"body\":\"Tem pão de queijo\",\"files\":[\"$arquivo\"]}" | jq -e .message.id > /dev/null || erro "mensagem não enviada"

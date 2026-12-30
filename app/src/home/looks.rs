@@ -66,6 +66,7 @@ impl Mesinha {
         let home = app.global::<Home>();
         home.set_scale(app.window().scale_factor());
         home.set_still(still());
+        home.set_version(env!("MESINHA_LABEL").into());
         home.set_scenes(ModelRc::new(art::SCENES.iter().map(|name| SharedString::from(*name)).collect::<VecModel<_>>()));
         home.on_portrait(|person, size| art::portrait(person, size, true));
         home.on_badge(|space, size| art::portrait(space + SPACES, size, false));

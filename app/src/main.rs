@@ -17,7 +17,10 @@ mod sound;
 #[cfg(test)]
 mod tests;
 mod tray;
+mod update;
 mod view;
+
+use std::time::Duration;
 
 use slint::ComponentHandle;
 use tokio::sync::mpsc::unbounded_channel;
@@ -30,9 +33,22 @@ const SERVER: &str = match option_env!("VARANDA_URL") {
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let asked = |word: &str| std::env::args().any(|given| given == word);
+    if asked(update::RENEWED) {
+        // A versão antiga ainda está saindo.
+        for _ in 0..100 {
+            if !tray::one_is_open() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     // Abrir de novo mostra a janela que está ao lado do relógio, em vez de criar outra.
     if tray::wake_open_one() {
         return Ok(());
+    }
+    if !asked("--trocar") {
+        std::thread::spawn(|| update::tidy(&home::update::own_file()));
     }
     let tasks = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = AppWindow::new()?;
@@ -43,9 +59,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesinha.stay_by_the_clock(tray, heard);
     }
     app.show()?;
-    if std::env::args().any(|word| word == "--painel") {
-        // A janela só existe de verdade depois que o programa começa a rodar.
-        slint::Timer::single_shot(std::time::Duration::from_secs(1), move || mesinha.pretend_call());
+    // Só para as provas do GitHub: uma chamada de mentira e uma troca sem servidor.
+    // A janela só existe de verdade depois que o programa começa a rodar.
+    if asked("--painel") {
+        slint::Timer::single_shot(Duration::from_secs(1), move || mesinha.pretend_call());
+    } else if asked("--trocar") {
+        slint::Timer::single_shot(Duration::from_secs(1), move || mesinha.restart());
     }
     let ended = slint::run_event_loop_until_quit();
     if let Some(tray) = tray {

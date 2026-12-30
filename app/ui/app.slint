@@ -25,6 +25,55 @@ component TitleButton inherits IconButton {
     focus-on-tab-navigation: false;
 }
 
+/// Versão nova. O preenchimento anda com o que já chegou e termina verde.
+component Renew inherits FocusScope {
+    property <string> label: Home.update == 1 ? "Atualizar" : Home.update == 2 ? "Baixando " + floor(Home.update-share * 100) + "%" : "Reiniciar para atualizar";
+
+    width: Home.update == 2 ? 112px : face.preferred-width + 20px;
+    height: 24px;
+    enabled: Home.update != 2;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { Home.renew(); }
+
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            Home.renew();
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        border-radius: 8px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        background: Home.update == 3 ? (touch.has-hover ? Theme.good.brighter(15%) : Theme.good) : touch.has-hover ? Theme.raised : Theme.card;
+        animate background { duration: 200ms; easing: ease-out; }
+
+        if Home.update == 2: Rectangle {
+            x: 0px;
+            width: parent.width * Home.update-share;
+            border-radius: 8px;
+            background: #ffffff2c;
+        }
+    }
+
+    face := Text {
+        text: root.label;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { Home.renew(); }
+    }
+}
+
 /// A barra de título, no lugar da do Windows. Arrastar move a janela e dois cliques a aumentam.
 component TitleBar inherits Rectangle {
     in property <bool> inside;
@@ -75,7 +124,7 @@ component TitleBar inherits Rectangle {
 
     if root.inside: HorizontalLayout {
         x: (root.width - self.width) / 2;
-        width: min(self.preferred-width, root.width - 280px);
+        width: min(self.preferred-width, root.width - 620px);
         spacing: 8px;
 
         if Home.space-ready && !Home.direct: VerticalLayout {
@@ -96,6 +145,11 @@ component TitleBar inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
+    }
+
+    if root.inside && Home.update != 0: Renew {
+        x: root.width - self.width - 132px;
+        y: 4px;
     }
 
     HorizontalLayout {
