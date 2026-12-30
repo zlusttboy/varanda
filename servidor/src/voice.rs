@@ -8,10 +8,9 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
-use hyper::client::HttpConnector;
 use hyper::{Body, Client, Request};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use libsql::Connection;
+use libsql::tls::HttpsConnector;
 use serde_json::{Value as Json, json};
 use sha2::Sha256;
 use tokio::time::timeout;
@@ -32,7 +31,7 @@ pub struct Voice {
     url: String,
     key: String,
     secret: String,
-    http: Client<HttpsConnector<HttpConnector>>,
+    http: Client<HttpsConnector>,
 }
 
 fn room(channel: i64) -> String {
@@ -41,8 +40,7 @@ fn room(channel: i64) -> String {
 
 impl Voice {
     pub fn new(url: String, key: String, secret: String) -> Self {
-        let connector = HttpsConnectorBuilder::new().with_webpki_roots().https_or_http().enable_http1().build();
-        Voice { url, key, secret, http: Client::builder().build(connector) }
+        Voice { url, key, secret, http: Client::builder().build(HttpsConnector::with_webpki_roots()) }
     }
 
     /// Passe assinado do LiveKit (JWT HS256).

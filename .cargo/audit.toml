@@ -1,0 +1,5 @@
+[advisories]
+ignore = [
+    # h2 0.3 vem com o libsql, mas o servidor só fala HTTP/1 com o Turso e o LiveKit. Tirar quando o libsql largar o hyper 0.14.
+    "RUSTSEC-2026-0258",
+]
