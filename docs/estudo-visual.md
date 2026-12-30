@@ -1,4 +1,4 @@
-# Boteco: estudo visual
+# Mesinha: estudo visual
 
 Data: 30/12/2026. Duas referências, escolhidas pelo dono:
 
@@ -53,7 +53,7 @@ Preto quase puro, cartões cinza-escuros de canto 16 a 24 com moldura fina, bot�
 | Peça | Onde entra |
 |---|---|
 | Silk, Grainient, Aurora, Balatro, Dither, Threads | fundo da entrada; a mesma arte vira capa de servidor e de perfil |
-| Blur Text | nome Boteco na entrada |
+| Blur Text | marca Mesinha na entrada |
 | Stepper | criar conta: convite, nome, senha |
 | Border Glow | moldura do cartão de entrada |
 | Rubber Segment | Entrar / Criar conta, e abas |
@@ -82,4 +82,6 @@ O app desenha pelo processador. Por isso cada fundo é calculado numa imagem peq
 
 Tempo de cálculo por quadro no protótipo, numa janela de 1440 × 900, em um núcleo do PC do dono: Aurora 0,2 ms, Brasa 1,3, Retícula 1,8, Fios 4,8, Seda 5,7, Tinta 8,1. A 30 quadros por segundo há 33 ms para cada um. Falta medir no app a ampliação e o desenho da janela, que entram por cima disso.
 
-O protótipo está em [prototipos/boteco.html](prototipos/boteco.html).
+O protótipo está em [prototipos/mesinha.html](prototipos/mesinha.html).
+
+Nome decidido em 30/12/2026: **Mesinha**. A marca está em [marca/guia.html](marca/guia.html); os arquivos saem de `python docs/marca/marca.py docs/marca`.

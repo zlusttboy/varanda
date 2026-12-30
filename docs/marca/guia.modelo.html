@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mesinha: guia da marca</title><link rel="icon" href="icone-pequeno.svg">
+<style>
+:root{--roxo:#5b2bff;--lilas:#b7a2ff;--tinta:#0b0b0c;--papel:#fafafa}
+*{box-sizing:border-box;margin:0}body{background:var(--tinta);color:#efeff1;font:400 16px/1.5 "Segoe UI Variable Text","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+img{display:block;max-width:100%}
+.abre{min-height:88vh;display:grid;place-items:center;background:var(--roxo);padding:48px}.abre img{width:min(860px,82vw)}
+section{max-width:1120px;margin:0 auto;padding:104px 32px 0}section:last-of-type{padding-bottom:120px}
+h2{font:600 40px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.025em;margin-bottom:16px;text-wrap:balance}
+p{max-width:62ch;color:#c5c6ca}h2+p{margin-bottom:36px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px}.q{border-radius:20px;background:#17171a;min-height:300px;display:grid;place-items:center;padding:40px}
+figure figcaption{margin-top:12px;font-size:15px;color:#c5c6ca}
+.papel{background:var(--papel)}.roxo{background:var(--roxo)}
+.cores{display:grid;grid-template-columns:2.2fr 1.4fr 1fr 1fr;border-radius:20px;overflow:hidden}.cores div{height:240px;padding:20px;display:flex;flex-direction:column;justify-content:flex-end;font-size:15px}.cores strong{font-size:18px;font-weight:600}
+.tam{display:flex;align-items:flex-end;gap:36px;flex-wrap:wrap;background:#17171a;border-radius:20px;padding:40px}.tam figure{display:grid;justify-items:center}
+.area{position:relative;padding:44px;outline:1.5px dashed #6e6f78;border-radius:4px}
+.letra{font:600 72px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.03em;margin-bottom:12px}
+.monta .t{animation:cai 3.6s infinite}.monta .a{animation:esq 3.6s infinite}.monta .b{animation:dir 3.6s infinite}
+@keyframes cai{0%{transform:translateY(-26px);opacity:0}5%{opacity:1}14%,90%{transform:none;opacity:1;animation-timing-function:ease-out}96%,to{transform:none;opacity:0}}
+@keyframes esq{0%,8%{transform:translate(-14px,-7px);opacity:0}20%,90%{transform:none;opacity:1}96%,to{opacity:0}}
+@keyframes dir{0%,8%{transform:translate(14px,-7px);opacity:0}20%,90%{transform:none;opacity:1}96%,to{opacity:0}}
+@media(max-width:720px){.duo{grid-template-columns:1fr}.cores{grid-template-columns:1fr 1fr}section{padding-top:72px}}
+@media(prefers-reduced-motion:reduce){.monta *{animation:none!important}}
+</style></head><body>
+<header class="abre"><h1 style="line-height:0"><img src="marca-branca.svg" alt="Mesinha"></h1></header>
+<section><h2>A mesma mesa, vista de dois lados</h2><p>De quina, ela é o símbolo. De frente, é o “m” do nome. Nas duas o tampo passa das pernas, e as pernas formam dois arcos.</p>
+<div class="duo"><figure><div class="q monta" id="monta"></div><figcaption>Símbolo. Na abertura do app, o tampo cai e as laterais encaixam.</figcaption></figure><figure><div class="q" id="m"></div><figcaption>O “m” do logotipo.</figcaption></figure></div></section>
+<section><h2>Marca completa</h2><p>É a versão principal. Sobre foto ou fundo animado, use a branca.</p>
+<div class="duo"><div class="q"><img src="marca-escuro.svg" alt="Marca em fundo escuro" width="400"></div><div class="q papel"><img src="marca-claro.svg" alt="Marca em fundo claro" width="400"></div><div class="q roxo"><img src="marca-branca.svg" alt="Marca branca em fundo roxo" width="400"></div><div class="q papel"><img src="marca-uma-cor.svg" alt="Marca em uma cor" width="400"></div></div></section>
+<section><h2>Logotipo sozinho</h2><p>As letras foram desenhadas para o nome, todas com a mesma espessura do tampo. O pingo do i é um tampo pequeno.</p>
+<div class="q"><img src="logotipo-escuro.svg" alt="Logotipo Mesinha" width="720"></div></section>
+<section><h2>Ícone e tamanhos</h2><p>Até 32 px, use o ícone pequeno: as pernas são mais grossas para não sumir.</p>
+<div class="tam"><figure><img src="icone.svg" alt="" width="180"><figcaption>180</figcaption></figure><figure><img src="icone.svg" alt="" width="64"><figcaption>64</figcaption></figure><figure><img src="icone-pequeno.svg" alt="" width="32"><figcaption>32</figcaption></figure><figure><img src="icone-pequeno.svg" alt="" width="24"><figcaption>24</figcaption></figure><figure><img src="icone-pequeno.svg" alt="" width="16"><figcaption>16</figcaption></figure></div></section>
+<section><h2>Espaço em volta</h2><p>Deixe livre, em cada lado, pelo menos um terço da altura da marca. A largura mínima da marca completa é 96 px.</p>
+<div class="q"><div class="area"><img src="marca-escuro.svg" alt="" width="520"></div></div></section>
+<section><h2>Cores</h2><p>O roxo é a única cor da marca. Ele fica no ícone, na seleção e no que pede um clique. O resto da tela é preto, cinza e branco.</p>
+<div class="cores"><div class="roxo" style="color:#fff"><strong>Roxo</strong>#5b2bff</div><div style="background:var(--lilas);color:var(--tinta)"><strong>Lilás</strong>#b7a2ff</div><div style="background:var(--tinta);box-shadow:inset 0 0 0 1px #2c2d32;border-radius:0"><strong>Tinta</strong>#0b0b0c</div><div class="papel" style="color:var(--tinta)"><strong>Papel</strong>#fafafa</div></div></section>
+<section><h2>Letra do app</h2><p>Os textos usam Segoe UI Variable, que já vem no Windows 11. O logotipo nunca é escrito com ela: use o arquivo.</p>
+<div class="q" style="justify-items:start"><div><div class="letra">Puxa uma cadeira</div><p>Texto de conversa em 16 px. Títulos em 600, texto corrido em 400.</p></div></div></section>
+<script>
+fetch('simbolo-escuro.svg').then(r=>r.text()).then(t=>{monta.innerHTML=t;const s=monta.firstChild;s.style.width='210px';s.style.overflow='visible';[...s.children].forEach((p,i)=>p.setAttribute('class','tab'[i]))});
+fetch('logotipo-escuro.svg').then(r=>r.text()).then(t=>{m.innerHTML=t;const s=m.firstChild,g=s.querySelector('g');[...g.children].slice(1).forEach(x=>x.remove());s.lastElementChild.remove();s.setAttribute('viewBox','0 -5 162 110');s.style.width='230px'});
+</script></body></html>

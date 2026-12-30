@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boteco: protótipo</title>
+<title>Mesinha: protótipo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%20role%3D%22img%22%20aria-label%3D%22Mesinha%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2223%22%20fill%3D%22%235b2bff%22/%3E%3Cg%20transform%3D%22translate%286%202.48%29%20scale%280.88%29%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20d%3D%22M44.37%2010.08Q50%208%2055.63%2010.08L90.37%2022.92Q96%2025%2090.37%2027.08L55.63%2039.92Q50%2042%2044.37%2039.92L9.63%2027.08Q4%2025%209.63%2022.92Z%22/%3E%3Cpath%20fill%3D%22%23d3c6ff%22%20d%3D%22M9%2032.85L50%2048L50%2094L43.5%2091.6L43.5%2062.35C43.5%2056.41%2038.69%2049.82%2032.75%2047.62C26.81%2045.43%2022%2048.46%2022%2054.4L22%2081.15Q22%2083.65%2019.5%2082.73L11.5%2079.77Q9%2078.85%209%2076.35Z%22/%3E%3Cpath%20fill%3D%22%23a287ff%22%20d%3D%22M91%2032.85L50%2048L50%2094L56.5%2091.6L56.5%2062.35C56.5%2056.41%2061.31%2049.82%2067.25%2047.62C73.19%2045.43%2078%2048.46%2078%2054.4L78%2081.15Q78%2083.65%2080.5%2082.73L88.5%2079.77Q91%2078.85%2091%2076.35Z%22/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{
   --fundo:#121214; --coluna:#1a1a1e; --conversa:#202024; --cartao:#242429; --alto:#28282d; --topo:#2c2d32;
   --texto:#efeff1; --forte:#fbfbfb; --fraco:#9fa0a8; --canal:#8e8f98; --linha:rgba(151,151,160,.14);
   --passa:rgba(151,151,160,.10); --escolhido:rgba(151,151,160,.20);
-  --roxo:#7c3aed; --lilas:#a78bfa; --verde:#23a55a; --verde-claro:#45d483; --perigo:#d22d39; --rosa:#ff9b98;
+  --roxo:#5b2bff; --lilas:#b7a2ff; --verde:#23a55a; --verde-claro:#45d483; --perigo:#d22d39; --rosa:#ff9b98;
   --sai:cubic-bezier(.23,1,.32,1); --anda:cubic-bezier(.77,0,.175,1); --mola:cubic-bezier(.34,1.4,.64,1);
 }
 [data-tema=preto]{--fundo:#000;--coluna:#070708;--conversa:#0b0b0c;--cartao:#121214;--alto:#17181b;--topo:#1c1d21}
@@ -61,13 +62,13 @@ input{caret-color:var(--lilas)}
 /* entrada */
 #entrada canvas.fundo{position:absolute;inset:0;width:100%;height:100%}
 #entrada .grao,.grao{position:absolute;inset:0;pointer-events:none;opacity:.16;mix-blend-mode:overlay}
-#entrada .meio{position:absolute;inset:32px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding-bottom:24px}
-#entrada h1{font:600 76px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.04em;color:#fff;display:flex;text-shadow:0 2px 6px rgba(0,0,0,.35),0 4px 32px rgba(0,0,0,.6)}
-#entrada h1 span{animation:foco .55s var(--sai) both;animation-delay:calc(var(--n)*55ms)}
+#entrada .meio{position:absolute;inset:32px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:40px;padding-bottom:24px}
+#entrada h1{line-height:0}#entrada h1 svg{width:min(430px,80vw);overflow:visible;filter:drop-shadow(0 2px 5px rgba(0,0,0,.35)) drop-shadow(0 6px 24px rgba(0,0,0,.4))}
+#entrada h1 .l{animation:foco .55s var(--sai) both;animation-delay:calc(var(--n)*50ms)}
 @keyframes foco{from{opacity:0;filter:blur(10px);transform:translateY(-36px)}}
 .ficha{position:relative;width:420px;border-radius:24px;background:#141417;padding:8px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
 .ficha::before{content:"";position:absolute;inset:-1px;border-radius:25px;padding:1.5px;pointer-events:none;
-  background:radial-gradient(260px circle at var(--mx,50%) var(--my,0%),#fff,var(--brilho,#8b5cf6) 35%,rgba(255,255,255,.12) 75%);
+  background:radial-gradient(260px circle at var(--mx,50%) var(--my,0%),#fff,var(--brilho,#7c55ff) 35%,rgba(255,255,255,.12) 75%);
   mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 .ficha .seg{display:flex;background:#1e1e22}
 .ficha .seg button{flex:1;height:40px}
@@ -116,6 +117,7 @@ input{caret-color:var(--lilas)}
 .fila .quadro img{position:absolute;inset:0;width:100%;height:100%}
 .fila .quadro span{position:relative;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 .fila .acao:hover .quadro,.fila .casa[aria-current=true] .quadro{background:var(--roxo)}
+.fila .casa svg{width:30px;height:30px}
 .fila hr{border:0;height:1px;background:var(--linha);margin:0 20px 8px}
 .conta{position:absolute;right:12px;top:26px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--perigo);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 3px var(--fundo)}
 
@@ -192,7 +194,7 @@ input::placeholder{color:var(--fraco);opacity:1}
 .fala p{font-size:16px;line-height:1.4;overflow-wrap:anywhere;grid-column:2}
 .fala .arte{width:min(480px,100%);aspect-ratio:16/9;border-radius:10px;margin-top:6px;display:block}
 .fala.chama{background:rgba(240,178,50,.10)}.fala.chama:hover{background:rgba(240,178,50,.14)}
-.fala mark{background:rgba(124,58,237,.38);color:#ddd2ff;border-radius:5px;padding:0 3px;font-weight:600}
+.fala mark{background:rgba(91,43,255,.38);color:#ddd2ff;border-radius:5px;padding:0 3px;font-weight:600}
 .resposta{grid-column:2;display:flex;gap:6px;align-items:center;font-size:14px;color:var(--fraco);margin-bottom:2px;position:relative}
 .resposta .foto{--t:16px}.resposta strong{color:var(--texto);font-weight:600}
 .resposta::before{content:"";position:absolute;left:-36px;top:9px;width:30px;height:12px;border:2px solid var(--topo);border-width:2px 0 0 2px;border-radius:7px 0 0 0}
@@ -203,7 +205,7 @@ input::placeholder{color:var(--fraco);opacity:1}
 @keyframes surge{from{opacity:0;transform:translateY(8px)}}
 .reacoes{display:flex;gap:4px;margin-top:6px}
 .reacoes button{height:30px;padding:0 9px;border-radius:9px;background:var(--cartao);display:flex;gap:7px;align-items:center;font-size:14px;font-weight:600;color:#c5c6ca;box-shadow:inset 0 0 0 1px transparent}
-.reacoes button[aria-pressed=true]{background:rgba(124,58,237,.28);box-shadow:inset 0 0 0 1px #8b5cf6;color:#ddd2ff}
+.reacoes button[aria-pressed=true]{background:rgba(91,43,255,.28);box-shadow:inset 0 0 0 1px #7c55ff;color:#ddd2ff}
 .rolo{display:inline-block;height:20px;line-height:20px;overflow:hidden}
 .rolo span{display:block;transition:transform .28s var(--sai)}
 .rolo.um span{transform:translateY(-20px)}
@@ -384,7 +386,7 @@ kbd{font:600 12px/20px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:0 
     <canvas class="fundo"></canvas><div class="grao"></div>
     <div class="titulo" id="t-entrada"></div>
     <div class="meio">
-      <h1 aria-label="Boteco"></h1>
+      <h1 aria-label="Mesinha"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -48 887.92 148" aria-hidden="true"><g class="l" style="--n:0"><g transform="translate(-12.04 -61.48) scale(1.72)"><path fill="#ffffff" d="M41.73 12.56Q50 9 58.27 12.56L84.73 23.94Q93 27.5 84.73 31.06L58.27 42.44Q50 46 41.73 42.44L15.27 31.06Q7 27.5 15.27 23.94Z"/><path fill="#ffffffd9" d="M13 35.08L50 51L50 95L44.5 92.63L44.5 66.38C44.5 60.72 39.91 54.16 34.25 51.72C28.59 49.29 24 51.9 24 57.56L24 81.31Q24 83.81 21.5 82.74L15.5 80.16Q13 79.08 13 76.58Z"/><path fill="#ffffffa6" d="M87 35.08L50 51L50 95L55.5 92.63L55.5 66.38C55.5 60.72 60.09 54.16 65.75 51.72C71.41 49.29 76 51.9 76 57.56L76 81.31Q76 83.81 78.5 82.74L84.5 80.16Q87 79.08 87 76.58Z"/></g></g><g class="l" style="--n:1" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(202.92)" d="M-13 10H129M0 10V90M58 10V90M116 10V90M0 34A24 24 0 0 1 24 10H34A24 24 0 0 1 58 34A24 24 0 0 1 82 10H92A24 24 0 0 1 116 34"/></g><g class="l" style="--n:2" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(368.92)" d="M0 50H64V36A26 26 0 0 0 38 10H26A26 26 0 0 0 0 36V64A26 26 0 0 0 26 90H56"/></g><g class="l" style="--n:3" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(469.92)" d="M52 10H20A20 20 0 0 0 20 50H36A20 20 0 0 1 36 90H4"/></g><g class="l" style="--n:4" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(565.92)" d="M0 10V90"/><path transform="translate(179.92)" d="M377 -27H395"/></g><g class="l" style="--n:5" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(610.92)" d="M0 90V36A26 26 0 0 1 26 10H36A26 26 0 0 1 62 36V90"/></g><g class="l" style="--n:6" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(717.92)" d="M0 -38V90M0 36A26 26 0 0 1 26 10H36A26 26 0 0 1 62 36V90"/></g><g class="l" style="--n:7" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(817.92)" d="M6 10H34A26 26 0 0 1 60 36V90M60 50H20A20 20 0 0 0 20 90H60"/></g></svg></h1>
       <div class="ficha"><div id="modo"></div><form novalidate></form></div>
     </div>
     <div class="escolhe"><button type="button" aria-haspopup="listbox" aria-expanded="false"></button><div class="lista" role="listbox" aria-label="Fundo da entrada"></div></div>
@@ -412,8 +414,7 @@ ICONES.voltar='<path d="m15 18-6-6 6-6"/>';
 ICONES.refazer='<path d="M3 12a9 9 0 1 0 3-6.700L3 8"/><path d="M3 3v5h5"/>';
 ICONES.baixar2='<path d="M5 12h14"/>';
 ICONES.quadrado='<rect x="5" y="5" width="14" height="14" rx="2"/>';
-/* copo americano, o do boteco */
-ICONES.copo='<path d="M6 3h12l-1.700 16.200A2 2 0 0 1 14.300 21H9.700a2 2 0 0 1-2-1.800z"/><path d="M6.500 8h11"/><path d="M10 12l.4 5.500M14 12l-.4 5.500"/>';
+const SIMBOLO='<svg viewBox="0 0 100 100" aria-hidden="true"><path fill="#ffffff" d="M44.37 10.08Q50 8 55.63 10.08L90.37 22.92Q96 25 90.37 27.08L55.63 39.92Q50 42 44.37 39.92L9.63 27.08Q4 25 9.63 22.92Z"/><path fill="#ffffffd9" d="M9 32.85L50 48L50 94L43.5 91.6L43.5 62.35C43.5 56.41 38.69 49.82 32.75 47.62C26.81 45.43 22 48.46 22 54.4L22 81.15Q22 83.65 19.5 82.73L11.5 79.77Q9 78.85 9 76.35Z"/><path fill="#ffffffa6" d="M91 32.85L50 48L50 94L56.5 91.6L56.5 62.35C56.5 56.41 61.31 49.82 67.25 47.62C73.19 45.43 78 48.46 78 54.4L78 81.15Q78 83.65 80.5 82.73L88.5 79.77Q91 78.85 91 76.35Z"/></svg>';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const I=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n]}</svg>`;
 const parado=matchMedia('(prefers-reduced-motion:reduce)');
@@ -426,7 +427,7 @@ const rampa=(cores)=>{const c=cores.map(hex),n=c.length-1,o=new Uint8Array(768);
 const BAYER=(()=>{let m=[0];for(let n=1;n<8;n*=2){const r=[];for(let y=0;y<n*2;y++)for(let x=0;x<n*2;x++){const v=m[(y%n)*n+x%n]*4;r.push(v+[0,2,3,1][(y>=n?2:0)+(x>=n?1:0)])}m=r}return m.map(v=>(v+.5)/64)})();
 const pintaRampa=(d,i,r,v)=>{const k=(v<=0?0:v>=1?255:v*255|0)*3;d[i]=r[k];d[i+1]=r[k+1];d[i+2]=r[k+2];d[i+3]=255};
 const FUNDOS={
-  seda:{nome:'Seda',luz:'#8b5cf6',cores:['#020108','#1a0d5e','#5227ff','#7f5cff','#b7a2ff'],lado:300,
+  seda:{nome:'Seda',luz:'#7c55ff',cores:['#020108','#1a0d5e','#5227ff','#7f5cff','#b7a2ff'],lado:300,
     f(d,w,h,t,r,s){const a=w/h;for(let y=0,i=0;y<h;y++){const v=y/h;for(let x=0;x<w;x++,i+=4){const u=x/w*a+s;
       const X=u*.87-v*.5,Y=u*.5+v*.87-u*1.02;
       const p=Y*1.95+.30*sin(X*1.6+t*.22)+.12*sin(X*3.1-t*.17+Y*2)+t*.03;
@@ -500,7 +501,7 @@ const foto=(k,estado=true,cl='')=>`<span class="foto ${cl}" data-quem="${k}"><im
 const capa=praia(606,264,TARDE),FOTOS={1:praia(960,540,TARDE),2:praia(960,540,DIA)};
 const capaDuda=arte('seda',300,120,31,1.1);
 const SERV=[
-  {id:'boteco',n:'Boteco da Firma',l:'',img:praia(120,120,TARDE)},
+  {id:'turma',n:'Turma da Firma',l:'',img:praia(120,120,TARDE)},
   {id:'fut',n:'Pelada de quinta',l:'PQ',img:arte('brasa',64,64,3,.6,['#04140c','#0b4a2a','#23a55a','#d9f99d']),nova:1},
   {id:'filme',n:'Cineclube',l:'C',img:arte('tinta',64,64,7,1),num:3},
   {id:'rpg',n:'Mesa de RPG',l:'R',img:arte('reticula',40,40,3,2)},
@@ -518,7 +519,7 @@ const FALAS={geral:[
  jogos:[{q:'duda',h:'19:30',t:'Rota 77 às nove?'},{q:'leo',h:'19:31',t:'tô dentro',r:[['✅',5]]}],
  recados:[{q:'rafa',h:'ontem',t:'sábado o encontro é às 16h, na casa da Bia'}],
  duda:[{q:'rafa',h:'19:02',t:'viu o que o Caio fez na última corrida?'},{q:'duda',h:'19:03',t:'bateu no guard-rail e ainda ganhou'},{q:'rafa',h:'19:05',t:'inacreditável'},{q:'duda',h:'19:06',t:'hoje eu ganho dele'},{q:'rafa',h:'19:08',t:'essa eu quero ver'}]};
-const est={canal:'geral',serv:'boteco',mudo:false,surdo:false,camera:false,mostra:false,sino:true,gente:true,ladoAberto:false,tema:'',foco:'tela'};
+const est={canal:'geral',serv:'turma',mudo:false,surdo:false,camera:false,mostra:false,sino:true,gente:true,ladoAberto:false,tema:'',foco:'tela'};
 
 /* ---------- peças ---------- */
 function seg(el,itens,atual,quando){el.className='seg';el.setAttribute('role','tablist');
@@ -533,7 +534,6 @@ const janela='<div class="lado">'+bot('baixar2','Minimizar','nada','')+bot('quad
 
 /* ---------- entrada ---------- */
 $('#t-entrada').innerHTML='<div class="lado"></div>'+janela;
-$('#entrada h1').innerHTML=[...'Boteco'].map((l,i)=>`<span aria-hidden="true" style="--n:${i}">${l}</span>`).join('');
 const form=$('#entrada form');let modo='entrar',passo=0;const dado={};
 const PASSOS=[['Convite','convite','Código do convite','text','Cole o código que um amigo mandou.'],['Nome','usuario','Usuário','text','Escolha um nome de usuário.'],['Senha','senha','Senha','password','Use pelo menos 10 caracteres.']];
 const campo=(id,n,tipo='text',v='')=>`<label class="campo">${n}<input name="${id}" type="${tipo}" autocomplete="off" value="${v}"><span class="erro" role="alert"></span></label>`;
@@ -564,9 +564,9 @@ lista.onclick=e=>{const b=e.target.closest('button');if(b){trocaFundo(b.dataset.
 document.addEventListener('pointerdown',e=>{if(!esc.contains(e.target))abreLista(false)});
 
 /* ---------- programa ---------- */
-function pintaTitulo(){const d=tela==='direta';$('#t-programa').innerHTML=`<div class="lado">${bot('voltar','Voltar','nada','')}${bot('seguir','Avançar','nada','')}</div><div class="nome">${d?I('conversas')+'Conversas diretas':`<img alt="" src="${SERV[0].img}">Boteco da Firma`}</div><div class="lado"><button type="button" class="novo" data-ac="atualiza"><i></i><span class="numero">Atualizar para 0.3</span></button>${janela.replace(/^<div class="lado">|<\/div>$/g,'')}</div>`}
+function pintaTitulo(){const d=tela==='direta';$('#t-programa').innerHTML=`<div class="lado">${bot('voltar','Voltar','nada','')}${bot('seguir','Avançar','nada','')}</div><div class="nome">${d?I('conversas')+'Conversas diretas':`<img alt="" src="${SERV[0].img}">Turma da Firma`}</div><div class="lado"><button type="button" class="novo" data-ac="atualiza"><i></i><span class="numero">Atualizar para 0.3</span></button>${janela.replace(/^<div class="lado">|<\/div>$/g,'')}</div>`}
 const fila=$('.fila');
-function pintaFila(){fila.innerHTML=`<button type="button" class="casa" data-ac="direta" title="Conversas diretas" aria-label="Conversas diretas" aria-current="${tela==='direta'}"><span class="quadro">${I('copo')}</span></button><hr>`+
+function pintaFila(){fila.innerHTML=`<button type="button" class="casa" data-ac="direta" title="Conversas diretas" aria-label="Conversas diretas" aria-current="${tela==='direta'}"><span class="quadro">${SIMBOLO}</span></button><hr>`+
   SERV.map(s=>`<button type="button" class="${s.nova||s.num?'nova':''}" data-ac="servidor" data-k="${s.id}" title="${s.n}" aria-label="${s.n}" aria-current="${tela!=='direta'&&s.id===est.serv}"><span class="quadro"><img alt="" src="${s.img}"><span>${s.l||''}</span></span>${s.num?`<span class="conta">${s.num}</span>`:''}</button>`).join('')+
   `<button type="button" class="acao" data-ac="nada" title="Criar servidor" aria-label="Criar servidor"><span class="quadro">${I('mais')}</span></button>`}
 /* Dock: cresce perto do mouse */
@@ -575,7 +575,7 @@ fila.onpointerleave=()=>$$('.quadro',fila).forEach(q=>q.style.removeProperty('--
 
 function pintaCanais(){const c=$('.canais');
   if(tela==='direta'){c.innerHTML=`<button type="button" class="acha" data-ac="nada">Achar uma conversa</button><div class="rola" style="padding-top:0"><button type="button" class="canal" data-ac="nada">${I('membros')}<span>Amigos</span></button><div class="grupo">Conversas diretas</div>${['duda','nina','leo','bia','teo'].map(k=>`<button type="button" class="pessoa" aria-current="${k==='duda'}" data-ac="nada">${foto(k)}<div class="nomes"><strong class="corta">${P[k].n}</strong>${P[k].s?`<small class="corta">${P[k].s}</small>`:''}</div></button>`).join('')}</div>`;return}
-  c.innerHTML=`<div class="capa"><img alt="" src="${capa}"><div class="faixa"><button type="button" data-ac="nada">Boteco da Firma ${I('abrir')}</button>${bot('convidar','Convidar','nada')}</div></div><div class="rola"><div id="luz"></div>${CANAIS.map(([g,cs])=>`<div class="grupo">${g}</div>`+cs.map(([n,ic,,nova,num])=>{const voz=ic==='voz',cheia=n==='Mesa 1';
+  c.innerHTML=`<div class="capa"><img alt="" src="${capa}"><div class="faixa"><button type="button" data-ac="nada">Turma da Firma ${I('abrir')}</button>${bot('convidar','Convidar','nada')}</div></div><div class="rola"><div id="luz"></div>${CANAIS.map(([g,cs])=>`<div class="grupo">${g}</div>`+cs.map(([n,ic,,nova,num])=>{const voz=ic==='voz',cheia=n==='Mesa 1';
     return `<button type="button" class="canal ${(nova||num)&&!est['lido_'+n]?'nova':''} ${cheia?'aovivo':''}" data-ac="${voz?'mesa':'canal'}" data-k="${n}">${I(ic)}<span class="corta">${n}</span>${num&&!est['lido_'+n]?`<span class="conta">${num}</span>`:''}</button>`+(cheia?MESA.map(k=>`<div class="navoz" style="--t:24px">${foto(k,false)}<span>${P[k].n}</span>${k==='caio'?'<b class="vivo">AO VIVO</b>':''}${k==='leo'||(k==='rafa'&&est.mudo)?I('microfone-mudo'):''}</div>`).join(''):'')}).join('')).join('')}</div>`;luz(false)}
 function luz(anda=true){const l=$('#luz');if(!l)return;const k=tela==='chamada'?'Mesa 1':est.canal,b=$(`.canal[data-k="${k}"]`);$$('.canal').forEach(x=>x.setAttribute('aria-current',x===b));if(!anda)l.style.transition='none';l.style.transform=`translateY(${b.offsetTop}px)`;if(!anda){void l.offsetWidth;l.style.transition=''}}
 
@@ -612,7 +612,7 @@ function pintaSala(c){c.innerHTML=`<div class="meio2"><div class="sala"><header 
   if(est.ladoAberto)pintaFalas($('.falas',c),'jogos');
   const s=$('.sala',c);let z;const acorda=()=>{s.classList.remove('quieta');clearTimeout(z);z=setTimeout(()=>{if(!$('.some:hover',s)&&!s.contains(document.activeElement))s.classList.add('quieta')},3500)};s.onpointermove=acorda;s.onfocusin=acorda;acorda()}
 
-function pintaPainel(){const p=$('.painel');p.innerHTML=`<div class="ligado"><div class="linha"><div><strong>Na mesa</strong><small>Mesa 1, Boteco da Firma</small></div>${bot('desligar','Sair da mesa','sai')}</div><div class="tres">${bot(est.camera?'camera':'camera-fechada',est.camera?'Desligar câmera':'Ligar câmera','camera',est.camera?'aceso':'')}${bot('tela',est.mostra?'Parar de mostrar a tela':'Mostrar a tela','mostra',est.mostra?'aceso':'')}${bot('sons','Painel de sons','nada','')}</div></div>
+function pintaPainel(){const p=$('.painel');p.innerHTML=`<div class="ligado"><div class="linha"><div><strong>Na mesa</strong><small>Mesa 1, Turma da Firma</small></div>${bot('desligar','Sair da mesa','sai')}</div><div class="tres">${bot(est.camera?'camera':'camera-fechada',est.camera?'Desligar câmera':'Ligar câmera','camera',est.camera?'aceso':'')}${bot('tela',est.mostra?'Parar de mostrar a tela':'Mostrar a tela','mostra',est.mostra?'aceso':'')}${bot('sons','Painel de sons','nada','')}</div></div>
   <div class="eu">${foto('rafa')}<div class="quem"><strong class="corta">Rafa</strong><small>Online</small></div>${bot(est.mudo?'microfone-mudo':'microfone',est.mudo?'Ligar microfone':'Desligar microfone','mudo','ico '+(est.mudo?'mudo':''))}${bot(est.surdo?'fone-mudo':'fone',est.surdo?'Voltar a ouvir':'Parar de ouvir','surdo','ico '+(est.surdo?'mudo':''))}${bot('ajustes','Ajustes','ajustes','ico gira')}</div>`;$('.ligado',p).hidden=est.fora}
 function pinta(){pintaTitulo();pintaFila();pintaCanais();pintaCentro();pintaPainel()}
 
@@ -622,7 +622,7 @@ function abre(html){voltaPara=document.activeElement;caixa.innerHTML=html;veu.cl
 function fecha(){veu.classList.remove('aberta');voltaPara?.focus?.({preventScroll:true})}
 veu.onpointerdown=e=>{if(e.target===veu)fecha()};
 const TEMAS=[['','Escuro','#202024'],['preto','Preto','#0b0b0c'],['uva','Uva','#2c2244'],['brasa','Brasa','#402b23'],['mar','Mar','#1c313e']];
-const ajustes=()=>`<div class="topo"><h2>Aparência</h2>${bot('fechar','Fechar','fecha')}</div><h3 style="margin-top:0">Tema</h3><div class="temas">${TEMAS.map(([k,n,c])=>`<button type="button" data-ac="tema" data-k="${k}" aria-pressed="${est.tema===k}" style="background:${c}">${n}</button>`).join('')}</div><h3>Fundo da entrada</h3><div class="fundos">${Object.entries(FUNDOS).map(([k,f])=>`<button type="button" data-ac="fundo" data-k="${k}" aria-pressed="${k===fundo}"><img alt="" src="${MINI[k]}"><span>${f.nome}</span></button>`).join('')}</div><h3>No jogo</h3><div class="opcao"><span>Mostrar o Boteco por cima do jogo</span><button type="button" class="chave" role="switch" aria-checked="true" aria-label="Mostrar o Boteco por cima do jogo" data-ac="chave"></button></div>`;
+const ajustes=()=>`<div class="topo"><h2>Aparência</h2>${bot('fechar','Fechar','fecha')}</div><h3 style="margin-top:0">Tema</h3><div class="temas">${TEMAS.map(([k,n,c])=>`<button type="button" data-ac="tema" data-k="${k}" aria-pressed="${est.tema===k}" style="background:${c}">${n}</button>`).join('')}</div><h3>Fundo da entrada</h3><div class="fundos">${Object.entries(FUNDOS).map(([k,f])=>`<button type="button" data-ac="fundo" data-k="${k}" aria-pressed="${k===fundo}"><img alt="" src="${MINI[k]}"><span>${f.nome}</span></button>`).join('')}</div><h3>No jogo</h3><div class="opcao"><span>Mostrar a Mesinha por cima do jogo</span><button type="button" class="chave" role="switch" aria-checked="true" aria-label="Mostrar a Mesinha por cima do jogo" data-ac="chave"></button></div>`;
 const PROGS=[['Rota 77','tinta',5,true],['Spotify','aurora',3,false],['Chrome','brasa',2,false]];
 const compartilha=()=>`<div class="topo"><h2>Mostrar a tela</h2>${bot('fechar','Fechar','fecha')}</div><div class="fontes">${[['Tela inteira','tela'],['Rota 77','jogo'],['Chrome','brasa']].map(([n,k],i)=>`<button type="button" data-ac="fonte" aria-pressed="${!i}">${k==='brasa'?`<img alt="" src="${MINI.brasa}">`:'<canvas class="cena"></canvas>'}<span>${n}</span></button>`).join('')}</div><h3>O que os outros podem ouvir</h3>${PROGS.map(([n,f,t,on])=>`<div class="opcao"><span class="selo" style="flex:none"><img alt="" src="${arte(f,40,40,t,1)}"></span><span>${n}</span><button type="button" class="chave" role="switch" aria-checked="${on}" aria-label="Deixar ouvir ${n}" data-ac="chave"></button></div>`).join('')}<div class="fim"><button type="button" class="apagado" data-ac="fecha">Cancelar</button><button type="button" class="branco" data-ac="comeca">Mostrar</button></div>`;
 
@@ -642,7 +642,7 @@ function montaJogo(){jogo.innerHTML=`<canvas class="cena"></canvas><div class="p
   <div class="bar2"><button type="button" class="t" data-ac="quadros">${I('quadros')}Quadros</button><button type="button" class="t" data-ac="escondetudo">${I('esconder')}Esconder tudo</button><button type="button" class="t" data-ac="reset">${I('refazer')}Voltar ao lugar</button><div class="x">${bot('fechar','Voltar ao jogo','trava','')}<span><kbd>Shift</kbd> <kbd>'</kbd></span></div></div>
   <div class="paleta">${Object.entries(QD).map(([k,[ic,n,d]])=>`<div class="opcao"><span style="flex:none;color:#c5c6ca">${I(ic)}</span><span>${n}<small>${d}</small></span><button type="button" class="chave" role="switch" aria-label="${n}" data-ac="liga" data-k="${k}"></button></div>`).join('')}</div>`+
   Object.keys(QD).map(k=>`<div class="wid w-${k}" data-w="${k}">${{voz:MESA.map(p=>`<div class="r" data-quem="${p}">${foto(p,false)}<span class="pilula">${P[p].n}${p==='leo'?I('microfone-mudo'):''}${p==='caio'?'<b class="vivo">AO VIVO</b>':''}</span></div>`).join(''),
-   rapido:`<div class="c"><strong>Na mesa</strong><small>Mesa 1, Boteco da Firma</small><div class="g"><div>${bot(est.mudo?'microfone-mudo':'microfone','Microfone','mudo',est.mudo?'mudo':'')}${bot(est.surdo?'fone-mudo':'fone','Fone','surdo',est.surdo?'mudo':'')}${bot('camera','Câmera','nada','')}</div><div>${bot('tela','Mostrar a tela','nada','')}</div>${bot('desligar','Sair da mesa','nada','')}</div></div>`,
+   rapido:`<div class="c"><strong>Na mesa</strong><small>Mesa 1, Turma da Firma</small><div class="g"><div>${bot(est.mudo?'microfone-mudo':'microfone','Microfone','mudo',est.mudo?'mudo':'')}${bot(est.surdo?'fone-mudo':'fone','Fone','surdo',est.surdo?'mudo':'')}${bot('camera','Câmera','nada','')}</div><div>${bot('tela','Mostrar a tela','nada','')}</div>${bot('desligar','Sair da mesa','nada','')}</div></div>`,
    aviso:`<div class="c">${foto('nina',false)}<div><strong>Nina</strong><span>já estamos na largada, corre!</span></div></div>`,
    chat:`<div class="c"><h4>${I('texto')}jogos</h4><div class="falas" data-canal="jogos"></div>${escrever('jogos','Conversar em jogos')}</div>`}[k]}<div class="extras"><span>${QD[k][1]}</span>${bot('fixar','Mostrar durante o jogo','fixa','')}${bot('esconder','Esconder quadro','esconde','')}</div></div>`).join('');
   pintaFalas($('.w-chat .falas'),'jogos');liga();poeQuadros()}
