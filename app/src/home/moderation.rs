@@ -108,7 +108,7 @@ impl Varanda {
     }
 
     /// Fora da lista de tempos, encerra o silêncio.
-    pub(super) fn silence(&self, index: i32) {
+    pub(super) fn hush(&self, index: i32) {
         let minutes = usize::try_from(index).ok().and_then(|index| TIMES.get(index)).copied().unwrap_or(0);
         let path = self.space_path(&format!("/mutes/{}", self.state.borrow().target));
         self.act(Method::PUT, path, json!({ "minutes": minutes }), |_, _| {});

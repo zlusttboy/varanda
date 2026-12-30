@@ -45,7 +45,7 @@ O restante é proposta minha para atender a isso.
 
 ### Avisos e integrações
 - Notificações do Windows com o app aberto ou ao lado do relógio, com silenciar por canal e servidor.
-- Webhooks e uma API simples para bots com token próprio.
+- Webhooks e uma API simples para bots com token próprio. O uso está em [robos.md](robos.md).
 
 ## Fora do desenho
 
@@ -84,7 +84,9 @@ Regras:
   - LiveKit Cloud grátis faz as chamadas: 5.000 minutos por mês, somando cada pessoa. Ao acabar, a chamada para e nada é cobrado.
 - O app usa o kit oficial do LiveKit em Rust para voz, câmera e tela. O servidor confere a permissão e emite um passe curto para cada entrada em chamada. A chave do LiveKit nunca vai para o app.
 - O som passa por um misturador próprio, porque o kit não tem volume por pessoa. O corte de eco é o do kit. A tela é mostrada sem o som do computador.
-- Os ajustes de voz (aparelhos, tecla de falar e volumes) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
+- Os ajustes deste computador (aparelhos de voz, tecla de falar, volumes e o que acontece ao fechar a janela) ficam em `%APPDATA%\Varanda\ajustes.json`, um arquivo de poucas letras. Conversas e contas continuam só no servidor.
+- Fechar a janela deixa o Varanda ao lado do relógio. O servidor decide quem é avisado de cada mensagem, e o app só mostra o aviso quando não está na frente. Enquanto não há menções, dá para avisar de tudo ou silenciar, por canal e por servidor. Resposta em tópico não avisa.
+- Robôs usam só as rotas deles, com os cargos que receberem. Um webhook só escreve texto no canal dele. O banco guarda o resumo da chave, nunca a chave.
 - Senhas com `scrypt`, com no máximo dois cálculos ao mesmo tempo, para caber na memória do Render. Limite de tentativas de login e validação de toda entrada.
 - Arquivos que não são mídia são baixados, nunca abertos dentro do app.
 - Cores, ladrilhos e textos vêm da primeira versão. O [React Bits](https://reactbits.dev/get-started/index) é só referência visual: nada dele é instalado nem copiado.

@@ -1078,7 +1078,7 @@ component Person inherits Frame {
 
             PersonButton {
                 text: "Encerrar silêncio";
-                clicked => { Home.silence(-1); }
+                clicked => { Home.hush(-1); }
             }
         }
 
@@ -1101,7 +1101,7 @@ component Person inherits Frame {
                     plain: true;
                     text: "Silenciar";
                     enabled: !Home.busy;
-                    clicked => { Home.silence(root.time); }
+                    clicked => { Home.hush(root.time); }
                 }
             }
         }

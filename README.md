@@ -30,6 +30,8 @@ Configurado por variáveis de ambiente:
 
 A primeira conta criada administra o Varanda. As outras precisam de um código de convite.
 
+Outros programas podem escrever e ler nos canais: veja [docs/robos.md](docs/robos.md).
+
 ## Primeira versão
 
 As pastas `server`, `web` e `test` são a versão anterior, em Node.js e React. Ficam como referência até o app em Rust fazer tudo o que ela faz.

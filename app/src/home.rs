@@ -660,7 +660,7 @@ impl Varanda {
         on!(home.on_more_ledger, |this| this.load_ledger(true));
         on!(home.on_strike, |this, index| this.strike(index as usize));
         on!(home.on_create_bot, |this, name, job| this.create_bot(&name, job));
-        on!(home.on_silence, |this, index| this.silence(index));
+        on!(home.on_hush, |this, index| this.hush(index));
         on!(home.on_set_alert, |this, channel, index| this.set_alert(channel, index as usize));
         on!(home.on_toggle_stay, |this| this.toggle_stay());
         on!(home.on_join_call, |this, channel| this.join_call(channel.into()));

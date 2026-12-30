@@ -906,10 +906,10 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.turn();
     assert!(screen.home().get_may_mute() && screen.home().get_may_kick() && screen.home().get_may_ban());
     screen.photo("pessoa-moderacao", 1100, 720);
-    screen.home().invoke_silence(1);
+    screen.home().invoke_hush(1);
     screen.until("silenciar", |home| home.get_target_muted() != "");
     screen.photo("pessoa-em-silencio", 1100, 720);
-    screen.home().invoke_silence(-1);
+    screen.home().invoke_hush(-1);
     screen.until("encerrar o silêncio", |home| home.get_target_muted() == "");
     screen.home().invoke_ask("expel".into(), 3);
     screen.photo("expulsar", 1100, 720);
