@@ -818,7 +818,8 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     };
     let direct = events.is_none();
     let (inside, mut within) = unbounded_channel();
-    let mut mixer = Mixer { master: Some(setup.tuning.speaker as f32 / 100.0), ..Mixer::default() };
+    let mut mixer = Mixer::default();
+    mixer.master = Some(setup.tuning.speaker as f32 / 100.0);
     setup.volumes.iter().for_each(|(person, volume)| mixer.volume(*person, *volume));
     let mut talk_key = setup.talk_key;
     let mut call = Call {
