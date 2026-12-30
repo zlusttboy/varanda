@@ -79,3 +79,7 @@ Preto quase puro, cartões cinza-escuros de canto 16 a 24 com moldura fina, bot�
 ## Peso
 
 O app desenha pelo processador. Por isso cada fundo é calculado numa imagem pequena e ampliado, no máximo 30 vezes por segundo, e só enquanto aparece. O protótipo usa essa mesma conta, sem placa de vídeo, para não prometer o que o app não entrega.
+
+Tempo de cálculo por quadro no protótipo, numa janela de 1440 × 900, em um núcleo do PC do dono: Aurora 0,2 ms, Brasa 1,3, Retícula 1,8, Fios 4,8, Seda 5,7, Tinta 8,1. A 30 quadros por segundo há 33 ms para cada um. Falta medir no app a ampliação e o desenho da janela, que entram por cima disso.
+
+O protótipo está em [prototipos/boteco.html](prototipos/boteco.html).
