@@ -99,6 +99,12 @@ export struct HintItem { person: int, own: int, glyph: string, name: string, det
 /// Aparelho em que a conta está aberta.
 export struct SessionItem { id: int, label: string, note: string, current: bool }
 
+/// Um painel de vidro na janela, em pontos da tela. `whole`: a janela inteira atrás de um painel.
+export struct GlassShape { x: float, y: float, width: float, height: float, radius: float, scale: float, tint: color, whole: bool }
+
+/// Marca que escorre de um lugar para outro. `turn` vai de 0 a 1.
+export struct DropShape { width: float, height: float, from-x: float, from-y: float, to-x: float, to-y: float, radius: float, turn: float, color: color }
+
 export struct CheckItem { id: int, label: string, on: bool }
 
 /// Conversa a dois ou grupo. `person` é a outra pessoa, ou 0 em grupo.
@@ -143,7 +149,7 @@ export global Home {
     /// 0 qualquer pessoa, 1 quem divide servidor, 2 ninguém.
     in property <int> ask-from;
     callback pick-ask-from(index: int);
-    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast ou streamer.
+    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast, no-glass ou streamer.
     callback flip(what: string);
     in property <bool> compact;
     in property <bool> photos: true;
@@ -441,7 +447,18 @@ export global Home {
     callback pick-image(what: string);
     callback drop-image(what: string);
     pure callback thumb(scene: int, width: float, height: float, radius: float) -> image;
-    pure callback card(scene: int, width: float, height: float, x: float, y: float, scale: float) -> image;
+    pure callback card(scene: int, shape: GlassShape, x: float, y: float, frost: int) -> image;
+    /// O mouse passou pelo fundo da entrada, de 0 a 1.
+    callback stir(x: float, y: float);
+    pure callback ambience(channel: int, width: float, height: float) -> image;
+    in property <bool> glass: true;
+    in property <bool> no-glass;
+    /// Muda quando muda o que está atrás do vidro.
+    in property <int> frost;
+    pure callback pane(shape: GlassShape, frost: int) -> image;
+    pure callback flow(shape: DropShape) -> image;
+    /// Copia a tela para o vidro que vai abrir.
+    callback freeze();
     pure callback tint(person: int) -> color;
     /// Um fio da moldura de quem fala; muda a cada batida.
     pure callback spark(width: float, height: float, strand: int, beat: int) -> string;

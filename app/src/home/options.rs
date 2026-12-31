@@ -82,7 +82,7 @@ impl Mesinha {
         self.show_options();
     }
 
-    /// `what`: compact, no-photos, no-gifs, calm, contrast ou streamer.
+    /// `what`: compact, no-photos, no-gifs, calm, contrast, no-glass ou streamer.
     fn flip(&self, what: &str) {
         {
             let mut settings = self.settings.borrow_mut();
@@ -126,6 +126,10 @@ impl Mesinha {
         home.set_calm(settings.has("calm"));
         home.set_still(settings.has("calm") || looks::still());
         home.set_stays(!settings.closes);
+        let glassy = !settings.has("no-glass") && !settings.has("contrast");
+        home.set_glass(glassy);
+        home.set_no_glass(settings.has("no-glass"));
+        crate::glass::turn(glassy);
         home.set_streamer(settings.has("streamer"));
         app.global::<crate::Theme>().set_contrast(settings.has("contrast"));
         home.set_camera_quality(settings.quality.camera);

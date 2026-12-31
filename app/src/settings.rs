@@ -111,7 +111,7 @@ impl Settings {
             closes: saved["fechar"] == true,
             explained: saved["explicado"] == true,
             look: choice("tema", 5),
-            scene: choice("fundo", 6),
+            scene: choice("fundo", crate::art::SCENES.len() as i64),
             no_overlay: saved["semOverlay"] == true,
             places: serde_json::from_value(saved["quadros"].clone()).map(Places).unwrap_or_default(),
         }

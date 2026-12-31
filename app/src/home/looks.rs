@@ -5,6 +5,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM
 
 use super::*;
 use crate::art;
+use crate::glass;
 
 const FRAME: Duration = Duration::from_millis(33);
 /// Lugares lembrados pelas setas da barra de título.
@@ -69,7 +70,13 @@ impl Mesinha {
         home.set_scenes(ModelRc::new(art::SCENES.iter().map(|name| SharedString::from(*name)).collect::<VecModel<_>>()));
         self.bind_faces(&home);
         home.on_thumb(|scene, width, height, radius| art::thumb(scene, width, height, radius));
-        home.on_card(|scene, width, height, x, y, scale| art::card(scene.max(0) as usize, width, height, (x, y), scale));
+        home.on_card(|scene, shape, x, y, _| art::card(scene.max(0) as usize, &shape, (x, y)));
+        home.on_stir(art::stir);
+        home.on_ambience(art::ambience);
+        home.on_pane(|shape, _| glass::pane(&shape));
+        home.on_flow(|shape| glass::flow(&shape));
+        let this = self.clone();
+        home.on_freeze(move || this.freeze());
         home.on_tint(art::tint);
         home.on_spark(|width, height, strand, beat| art::spark(width, height, strand, beat).into());
         self.show_looks();
@@ -141,7 +148,23 @@ impl Mesinha {
             return;
         }
         let scene = self.settings.borrow().scene.max(0) as usize;
+        let home = app.global::<Home>();
+        home.set_frost(home.get_frost().wrapping_add(1));
         app.set_backdrop(art::backdrop(scene, size.width, size.height, app.window().scale_factor(), 20.0 + self.opened.elapsed().as_secs_f32()));
+    }
+
+    /// Guarda, borrado, o que está na tela agora: é o que o próximo painel de vidro mostra atrás.
+    pub(super) fn freeze(&self) {
+        let Some(app) = self.window.upgrade() else { return };
+        let home = app.global::<Home>();
+        if !home.get_glass() {
+            return;
+        }
+        // Se a tela não puder ser copiada, fica o vidro de antes.
+        if let Ok(picture) = app.window().take_snapshot() {
+            glass::freeze(glass::Frost::of(&picture));
+            home.set_frost(home.get_frost().wrapping_add(1));
+        }
     }
 
     /// Volta ou avança pelos lugares visitados.

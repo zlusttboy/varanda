@@ -452,6 +452,17 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
 
     // Entrada, só com o teclado.
     screen.photo("entrar", 1100, 720);
+    // Os fundos líquidos, com o mouse empurrando.
+    for (scene, name) in [(6, "eter"), (7, "cromo")] {
+        screen.home().invoke_pick_scene(scene);
+        for step in 0..14 {
+            screen.point(180.0 + step as f32 * 26.0, 200.0 + step as f32 * 18.0);
+            sleep(Duration::from_millis(45));
+            screen.turn();
+        }
+        screen.photo(&format!("entrar-{name}"), 1100, 720);
+    }
+    screen.home().invoke_pick_scene(0);
     screen.write("dona");
     screen.press(Key::Tab);
     screen.write("senha longa");
@@ -997,6 +1008,14 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_tune("microphone".into(), 130);
     assert_eq!((screen.home().get_gate(), screen.home().get_microphone_volume()), (40, 130));
     screen.photo("ajustes-voz", 1100, 1300);
+    // A marca no meio do caminho entre duas opções.
+    screen.home().set_still(false);
+    screen.home().invoke_pick_quality(2, 2);
+    for _ in 0..6 {
+        sleep(Duration::from_millis(30));
+        screen.turn();
+    }
+    screen.home().invoke_pick_quality(2, 0);
     screen.photo("ajustes-voz-baixa", 1100, 720);
     screen.home().invoke_open_panel(Panel::Cues, 0);
     screen.home().invoke_toggle_cue(4);

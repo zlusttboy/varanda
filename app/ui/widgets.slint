@@ -176,6 +176,104 @@ export component Notice inherits VerticalLayout {
     @children
 }
 
+/// Fundo de vidro do que flutua: o que está atrás aparece borrado, com a borda acesa. `left` e `top` são o lugar na janela.
+export component Pane inherits Rectangle {
+    in property <length> left;
+    in property <length> top;
+    in property <length> radius: 14px;
+    in property <color> tint: Theme.card;
+
+    border-radius: root.radius;
+    border-width: Home.glass ? 0px : 1px;
+    border-color: Theme.line;
+    background: Home.glass ? transparent : root.tint;
+
+    if Home.glass: Image {
+        width: 100%;
+        height: 100%;
+        source: Home.pane({
+            x: root.left / 1px * Home.scale, y: root.top / 1px * Home.scale,
+            width: root.width / 1px * Home.scale, height: root.height / 1px * Home.scale,
+            radius: root.radius / 1px * Home.scale, scale: Home.scale, tint: root.tint, whole: false,
+        }, Home.frost);
+        accessible-role: none;
+    }
+}
+
+/// Marca da opção escolhida, que escorre como gota até a próxima. `spot-x` e `spot-y` são o lugar dela agora.
+export component Drop inherits Rectangle {
+    in property <length> spot-x;
+    in property <length> spot-y;
+    in property <length> wide;
+    in property <length> tall;
+    in property <length> radius: 8px;
+    in property <color> ink;
+    /// Enquanto falso, muda de lugar sem escorrer.
+    in property <bool> placed: true;
+    property <length> was-x;
+    property <length> was-y;
+    property <length> now-x;
+    property <length> now-y;
+    property <float> turn: 1;
+    property <float> shown: root.turn;
+    animate shown { duration: root.turn == 1 && !Home.still ? 380ms : 0ms; easing: cubic-bezier(0.3, 0, 0.2, 1); }
+    property <length> left: min(root.was-x, root.now-x);
+    property <length> above: min(root.was-y, root.now-y);
+
+    function go() {
+        root.was-x = root.now-x;
+        root.was-y = root.now-y;
+        root.now-x = root.spot-x;
+        root.now-y = root.spot-y;
+        if (root.placed) {
+            root.turn = 0;
+            start.running = true;
+        }
+    }
+
+    init => {
+        root.was-x = root.spot-x;
+        root.was-y = root.spot-y;
+        root.now-x = root.spot-x;
+        root.now-y = root.spot-y;
+    }
+    changed spot-x => { root.go(); }
+    changed spot-y => { root.go(); }
+
+    // Um quadro no lugar antigo, e então ela escorre.
+    start := Timer {
+        interval: 16ms;
+        running: false;
+        triggered() => {
+            self.running = false;
+            root.turn = 1;
+        }
+    }
+
+    if root.shown >= 1 || Home.still: Rectangle {
+        x: root.spot-x;
+        y: root.spot-y;
+        width: root.wide;
+        height: root.tall;
+        border-radius: root.radius;
+        background: root.ink;
+    }
+
+    if root.shown < 1 && !Home.still: Image {
+        x: root.left;
+        y: root.above;
+        width: abs(root.now-x / 1px - root.was-x / 1px) * 1px + root.wide;
+        height: abs(root.now-y / 1px - root.was-y / 1px) * 1px + root.tall;
+        source: Home.flow({
+            width: root.wide / 1px * Home.scale, height: root.tall / 1px * Home.scale,
+            from-x: (root.was-x - root.left) / 1px * Home.scale, from-y: (root.was-y - root.above) / 1px * Home.scale,
+            to-x: (root.now-x - root.left) / 1px * Home.scale, to-y: (root.now-y - root.above) / 1px * Home.scale,
+            radius: root.radius / 1px * Home.scale, turn: root.shown, color: root.ink,
+        });
+        accessible-role: none;
+    }
+}
+
 /// Desenho no meio da altura de uma linha.
 export component Glyph inherits VerticalLayout {
     in property <image> source;
@@ -481,10 +579,16 @@ export component EmojiGrid inherits Rectangle {
 
 /// Fundo dos quadros que abrem sobre a conversa.
 export component Sheet inherits Rectangle {
-    border-radius: 14px;
-    border-width: 1px;
-    border-color: Theme.line;
-    background: Theme.card;
+    /// Lugar na janela, para o vidro.
+    in property <length> left;
+    in property <length> top;
+
+    Pane {
+        width: 100%;
+        height: 100%;
+        left: root.left;
+        top: root.top;
+    }
 
     // O clique entre dois itens não passa para a conversa.
     TouchArea { }
@@ -567,38 +671,42 @@ export component Avatar inherits Rectangle {
     }
 }
 
-/// Escolha entre poucas opções, lado a lado. A marca estica na direção em que anda.
+/// Escolha entre poucas opções, lado a lado. A marca escorre como gota até a escolhida.
 export component Segment inherits Rectangle {
     in property <[string]> options;
     in property <int> index;
     in property <length> tall: 40px;
     callback picked(index: int);
-    property <bool> forward;
     property <length> cell: (root.width - 8px) / max(1, root.options.length);
+    /// A mudança veio de uma escolha, e não do tamanho.
+    property <bool> settled;
+    property <int> chosen: root.index;
+    changed chosen => { root.settled = true; }
+    changed cell => { root.settled = false; }
 
     function pick(index: int) {
         if (index != root.index) {
-            root.forward = index > root.index;
+            root.settled = true;
             root.picked(index);
         }
     }
 
     height: root.tall + 8px;
     border-radius: 12px;
-    background: #1e1e22;
+    background: Home.glass ? #00000042 : #1e1e22;
 
-    Rectangle {
-        property <length> start: 4px + root.cell * root.index;
-        property <length> end: self.start + root.cell;
-        animate start { duration: root.forward ? 320ms : 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-        animate end { duration: root.forward ? 160ms : 320ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-
-        x: self.start;
-        y: 4px;
-        width: self.end - self.start;
-        height: root.tall;
-        border-radius: 8px;
-        background: #303036;
+    Drop {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        spot-x: 4px + root.cell * root.index;
+        spot-y: 4px;
+        wide: root.cell;
+        tall: root.tall;
+        // Mudar o tamanho da janela também muda o lugar: aí ela só acompanha.
+        placed: root.settled;
+        ink: #303036;
     }
 
     for option[index] in root.options: scope := FocusScope {

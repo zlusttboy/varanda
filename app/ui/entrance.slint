@@ -338,6 +338,9 @@ export component Entrance inherits Rectangle {
 
     // A moldura do cartão acende perto do mouse.
     near := TouchArea {
+        changed mouse-x => { Home.stir(self.mouse-x / root.width, self.mouse-y / root.height); }
+        changed mouse-y => { Home.stir(self.mouse-x / root.width, self.mouse-y / root.height); }
+
         logo := Logo {
             x: (parent.width - self.width) / 2;
             y: max(56px, (parent.height - self.height - 40px - card.height) / 2 - 8px);
@@ -352,7 +355,11 @@ export component Entrance inherits Rectangle {
             Image {
                 width: 100%;
                 height: 100%;
-                source: Home.card(Home.scene, card.width / 1px * Home.scale, card.height / 1px * Home.scale, (near.has-hover ? near.mouse-x - card.x : card.width / 2) / 1px * Home.scale, (near.has-hover ? near.mouse-y - card.y : 0px) / 1px * Home.scale, Home.scale);
+                source: Home.card(Home.scene, {
+                    x: card.x / 1px * Home.scale, y: card.y / 1px * Home.scale,
+                    width: card.width / 1px * Home.scale, height: card.height / 1px * Home.scale,
+                    radius: 24 * Home.scale, scale: Home.scale, tint: #101013, whole: false,
+                }, (near.has-hover ? near.mouse-x - card.x : card.width / 2) / 1px * Home.scale, (near.has-hover ? near.mouse-y - card.y : 0px) / 1px * Home.scale, Home.frost);
                 accessible-role: none;
             }
 

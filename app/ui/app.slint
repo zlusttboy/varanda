@@ -7,15 +7,16 @@ import {
     AttachItem, ChannelItem, CheckItem, DeedItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
     ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem
 } from "home.slint";
+import { DropShape, GlassShape } from "home.slint";
 import { CrewItem, LineItem, Overlay, PlaceItem, Veil } from "overlay.slint";
 import { Panels } from "panels.slint";
 import { Members, Profile, Sidebar } from "sidebar.slint";
-import { Glyph, IconButton, Slider, SpaceTile } from "widgets.slint";
+import { Glyph, IconButton, Pane, Slider, SpaceTile } from "widgets.slint";
 
 export {
     AttachItem, ChannelItem, CheckItem, DeedItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
     ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem, Theme,
-    CrewItem, LineItem, Overlay, PlaceItem, Veil
+    CrewItem, DropShape, GlassShape, LineItem, Overlay, PlaceItem, Veil
 }
 
 component TitleButton inherits IconButton {
@@ -527,10 +528,14 @@ component PopMenu inherits FocusScope {
         y: max(8px, min(Home.menu-y * 1px, root.height - self.height - 8px));
         width: 232px;
         height: rows.preferred-height;
-        border-radius: 12px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.card;
+
+        Pane {
+            width: 100%;
+            height: 100%;
+            left: root.absolute-position.x + main.x;
+            top: root.absolute-position.y + main.y;
+        }
+
         accessible-role: list;
 
         // O vão entre as linhas não fecha o menu.
@@ -584,17 +589,20 @@ component PopMenu inherits FocusScope {
         }
     }
 
-    if Home.menu-more >= 0: Rectangle {
+    if Home.menu-more >= 0: branch := Rectangle {
         x: main.x + main.width + self.width + 12px < root.width ? main.x + main.width + 4px : main.x - self.width - 4px;
         y: max(8px, min(main.y + root.beside, root.height - self.height - 8px));
         width: 232px;
         height: min(root.height - 16px, extra.preferred-height);
-        border-radius: 12px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.card;
         accessible-role: list;
         clip: true;
+
+        Pane {
+            width: 100%;
+            height: 100%;
+            left: root.absolute-position.x + branch.x;
+            top: root.absolute-position.y + branch.y;
+        }
 
         TouchArea { }
 
@@ -656,6 +664,11 @@ export component AppWindow inherits Window {
         y: Home.whole ? 0px : 32px;
         height: root.height - self.y;
         person: root.person;
+    }
+
+    // Quase invisível: obriga a janela a se redesenhar inteira depois que o vidro a copiou.
+    if root.person != "": Rectangle {
+        background: mod(Home.frost, 2) == 0 ? #00000001 : #00000002;
     }
 
     if !Home.whole: TitleBar {

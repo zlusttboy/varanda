@@ -331,6 +331,7 @@ impl Mesinha {
 
     /// `kind`: message, thread, person, channel, direct ou space.
     pub(super) fn open_menu(&self, kind: &str, target: i64, x: f32, y: f32) {
+        self.freeze();
         let menu = match kind {
             "message" => self.message_menu(target, false),
             "thread" => self.message_menu(target, true),

@@ -1,7 +1,7 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
+import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -18,8 +18,21 @@ component Frame inherits Rectangle {
     /// O painel mostra o erro perto do campo, porque a lista dele pode ser longa.
     in property <bool> own-error;
 
-    background: #000000a8;
+    background: Home.glass ? transparent : #000000a8;
     property <bool> on: Home.still;
+    property <length> wideness: min(root.wide, root.width - 48px);
+    property <length> tallness: min(body.preferred-height, root.height - 48px);
+
+    if Home.glass: Image {
+        width: 100%;
+        height: 100%;
+        source: Home.pane({
+            x: 0, y: root.absolute-position.y / 1px * Home.scale,
+            width: root.width / 1px * Home.scale, height: root.height / 1px * Home.scale,
+            radius: 0, scale: Home.scale, tint: #000000, whole: true,
+        }, Home.frost);
+        accessible-role: none;
+    }
 
     // Depois do primeiro desenho, para haver de onde sair.
     Timer {
@@ -49,17 +62,22 @@ component Frame inherits Rectangle {
 
         Rectangle {
             y: (parent.height - self.height) / 2 + (root.on ? 0px : 16px);
-            width: min(root.wide, root.width - 48px);
-            height: min(body.preferred-height, root.height - 48px);
+            width: root.wideness;
+            height: root.tallness;
             border-radius: 20px;
-            border-width: 1px;
-            border-color: Theme.line;
-            background: Theme.card;
             opacity: root.on ? 1 : 0;
             animate y, opacity { duration: 220ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
             clip: true;
             accessible-role: groupbox;
             accessible-label: root.title;
+
+            Pane {
+                width: 100%;
+                height: 100%;
+                left: root.absolute-position.x + (root.width - root.wideness) / 2;
+                top: root.absolute-position.y + (root.height - root.tallness) / 2;
+                radius: 20px;
+            }
 
             ScrollView {
                 content-width: self.visible-width;
@@ -2410,10 +2428,10 @@ component Looks inherits Page {
     for row in 2: HorizontalLayout {
         spacing: 10px;
 
-        for column in 3: scene := RowButton {
-            property <int> index: row * 3 + column;
+        for column in 4: scene := RowButton {
+            property <int> index: row * 4 + column;
 
-            width: (root.room - 20px) / 3;
+            width: (root.room - 30px) / 4;
             inside: true;
             height: 96px;
             label: "Fundo " + Home.scenes[self.index];
@@ -2449,6 +2467,12 @@ component Looks inherits Page {
                 }
             }
         }
+    }
+
+    Check {
+        text: "Vidro nas janelas e nos menus";
+        checked: !Home.no-glass;
+        toggled => { Home.flip("no-glass"); }
     }
 }
 

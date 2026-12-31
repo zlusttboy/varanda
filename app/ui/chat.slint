@@ -373,6 +373,7 @@ component Message inherits Rectangle {
     }
 
     function choose-emoji() {
+        Home.freeze();
         picker.show();
     }
 
@@ -720,6 +721,9 @@ component Message inherits Rectangle {
         close-policy: PopupClosePolicy.close-on-click-outside;
 
         Sheet {
+            left: root.absolute-position.x + root.width - 396px;
+            top: root.absolute-position.y + root.top + 40px;
+
             EmojiGrid {
                 picked(emoji) => {
                     Home.react(root.message.id, emoji);
@@ -1146,7 +1150,10 @@ component Composer inherits VerticalLayout {
             y: parent.height - self.height - 10px;
             icon: @image-url("icones/reagir.svg");
             label: "Emojis, figurinhas e GIFs";
-            clicked => { grid.show(); }
+            clicked => {
+                Home.freeze();
+                grid.show();
+            }
         }
 
         grid := PopupWindow {
@@ -1157,6 +1164,8 @@ component Composer inherits VerticalLayout {
             close-policy: PopupClosePolicy.close-on-click-outside;
 
             Picker {
+                left: box.absolute-position.x + box.width - 376px;
+                top: box.absolute-position.y - 426px;
                 side: root.side;
                 sent => {
                     grid.close();

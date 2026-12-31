@@ -9,27 +9,34 @@ use image::RgbaImage;
 use image::imageops::{FilterType, crop_imm, resize};
 use slint::{Color, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
-pub const SCENES: [&str; 6] = ["Seda", "Brasa", "Aurora", "Tinta", "Retícula", "Fios"];
+use crate::GlassShape;
+use crate::glass::{self, Frost, Pool};
+
+pub const SCENES: [&str; 8] = ["Seda", "Brasa", "Aurora", "Tinta", "Retícula", "Fios", "Éter", "Cromo"];
 const SILK: usize = 0;
 const EMBER: usize = 1;
 const AURORA: usize = 2;
 const INK: usize = 3;
 const DOTS: usize = 4;
 const THREADS: usize = 5;
+const ETHER: usize = 6;
+const CHROME: usize = 7;
 
 /// Cores de cada fundo, da sombra à luz.
-const COLORS: [&[u32]; 6] = [
+const COLORS: [&[u32]; 8] = [
     &[0x020108, 0x1a0d5e, 0x5227ff, 0x7f5cff, 0xb7a2ff],
     &[0x120f17, 0x2a0f0a, 0x9a3412, 0xf97316, 0xfed7aa],
     &[0x5227ff, 0x2563eb, 0x10b981, 0x7cff67, 0x0ea5e9, 0x5227ff],
     &[0x162325, 0x15262b, 0x0b5f9c, 0x3d8fd0, 0x1a2628, 0xa22f2a, 0xde443b, 0xff9a90],
     &[0x0b0b0c, 0x4a4a4f, 0x8d8d94, 0xcfcfd6],
     &[0x08080a, 0xffffff],
+    &[0x07040f, 0x0c0733, 0x2a1180, 0x8a2f8f, 0xb58cf0, 0xe6d2ff],
+    &[0x040405, 0x0b0b0d, 0x1b1c1f, 0x6d7078, 0xf3f4f6, 0x9a9da5, 0x1c1d20, 0x08080a, 0xdcdee3],
 ];
 /// Luz que cada fundo joga na moldura do cartão de entrada.
-const GLOWS: [u32; 6] = [0x8b5cf6, 0xf97316, 0x4ade80, 0xef6a62, 0xd4d4d8, 0xffffff];
+const GLOWS: [u32; 8] = [0x8b5cf6, 0xf97316, 0x4ade80, 0xef6a62, 0xd4d4d8, 0xffffff, 0xd8a5ff, 0xe4e6eb];
 /// Largura da imagem pequena.
-const WIDTHS: [u32; 6] = [300, 160, 170, 200, 0, 900];
+const WIDTHS: [u32; 8] = [300, 160, 170, 200, 0, 900, 200, 260];
 
 /// Arte das pessoas e dos servidores: fundo, instante, deslocamento e cores.
 const LOOKS: [(usize, f32, f32, &[u32]); 8] = [
@@ -51,7 +58,7 @@ fn parts(color: u32) -> [f32; 3] {
     [(color >> 16 & 255) as f32, (color >> 8 & 255) as f32, (color & 255) as f32]
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], share: f32) -> [f32; 3] {
+pub fn mix(a: [f32; 3], b: [f32; 3], share: f32) -> [f32; 3] {
     std::array::from_fn(|part| a[part] + (b[part] - a[part]) * share)
 }
 
@@ -69,10 +76,10 @@ fn shade(ramp: &Ramp, light: f32) -> [u8; 3] {
     ramp[(light.clamp(0.0, 1.0) * 255.0) as usize]
 }
 
-struct Sketch {
-    width: usize,
-    height: usize,
-    pixels: Vec<[u8; 3]>,
+pub struct Sketch {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[u8; 3]>,
 }
 
 fn each(width: usize, height: usize, mut paint: impl FnMut(f32, f32) -> [u8; 3]) -> Vec<[u8; 3]> {
@@ -83,6 +90,16 @@ fn each(width: usize, height: usize, mut paint: impl FnMut(f32, f32) -> [u8; 3])
         }
     }
     pixels
+}
+
+/// Torce o plano sobre ele mesmo, volta após volta, como tinta girando na água.
+fn swirl(mut x: f32, mut y: f32, t: f32, turns: u32) -> (f32, f32) {
+    for turn in 1..=turns {
+        let turn = turn as f32;
+        x += 0.62 / turn * (turn * 1.7 * y + t + turn * 1.3).cos();
+        y += 0.62 / turn * (turn * 1.5 * x + t * 0.8 + turn * 0.7).cos();
+    }
+    (x, y)
 }
 
 fn sketch(scene: usize, width: usize, height: usize, time: f32, seed: f32, ramp: &Ramp) -> Sketch {
@@ -135,6 +152,16 @@ fn sketch(scene: usize, width: usize, height: usize, time: f32, seed: f32, ramp:
             }
             let light = 0.5 + 0.5 * (x * 0.85 + y * 0.5 + far * 0.7).sin();
             shade(ramp, 0.02 + 0.98 * (light * 0.62 + (far * 0.55).min(1.0) * 0.38) + 0.10 * gloss / 3.0)
+        }),
+        ETHER => each(width, height, |u, v| {
+            let (x, y) = swirl((u * wide + seed) * 2.1, v * 2.1, t * 0.35, 4);
+            // Fitas claras com a beirada rosa, sobre um poço azul.
+            let light = 0.5 + 0.5 * (x * 1.15 + y * 0.9).sin();
+            shade(ramp, light * light * (1.45 - 0.45 * light))
+        }),
+        CHROME => each(width, height, |u, v| {
+            let (x, y) = swirl((u * wide + seed) * 1.7, v * 1.7, t * 0.22, 5);
+            shade(ramp, 0.5 + 0.5 * (x + y * 0.7).sin())
         }),
         DOTS => dots(width, height, t, seed, ramp),
         _ => threads(width, height, t, seed, ramp),
@@ -208,7 +235,7 @@ fn threads(width: usize, height: usize, t: f32, seed: f32, ramp: &Ramp) -> Vec<[
 }
 
 /// Amplia a imagem pequena. `smooth` mistura os pontos vizinhos e põe um grão fino por cima.
-fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPixelBuffer<Rgb8Pixel> {
+pub fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPixelBuffer<Rgb8Pixel> {
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
     let place = |at: u32, size: u32, count: usize| {
         if !smooth {
@@ -243,29 +270,45 @@ fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPixelB
     buffer
 }
 
+/// O mouse passou pelo fundo da entrada, de 0 a 1 nos dois sentidos.
+pub fn stir(x: f32, y: f32) {
+    POOL.with_borrow_mut(|pool| pool.stir(x, y));
+}
+
+/// Fundo parado e escuro da sala da chamada, diferente em cada canal.
+pub fn ambience(seed: i32, width: f32, height: f32) -> Image {
+    let (width, height) = (width.clamp(2.0, 4096.0) as u32, height.clamp(2.0, 4096.0) as u32);
+    let tall = (120 * height / width).max(2) as usize;
+    let mut from = sketch(ETHER, 120, tall, 4.0 + seed as f32 * 2.7, 0.0, &ramp(COLORS[ETHER]));
+    from.pixels.iter_mut().for_each(|pixel| *pixel = pixel.map(|part| (f32::from(part) * 0.3) as u8));
+    Image::from_rgb8(stretch(&from, width, height, true))
+}
+
 /// Um quadro do fundo da entrada. `scale` é quantos pontos da tela cabem em um do desenho.
 pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32) -> Image {
     let scene = scene.min(SCENES.len() - 1);
     let small = if scene == DOTS { (width as f32 / (3.0 * scale)).ceil() as u32 } else { WIDTHS[scene] }.max(2);
     let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
-    let from = sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene]));
+    let mut from = sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene]));
+    POOL.with_borrow_mut(|pool| pool.liquefy(&mut from));
+    glass::freeze(Frost::under(&from, width));
     Image::from_rgb8(stretch(&from, width, height, scene != DOTS))
 }
 
 /// Quanto do ponto fica dentro de um retângulo de cantos redondos; negativo é dentro.
-fn outside(x: f32, y: f32, width: f32, height: f32, radius: f32) -> f32 {
+pub fn outside(x: f32, y: f32, width: f32, height: f32, radius: f32) -> f32 {
     let far = |at: f32, size: f32| (at - size / 2.0).abs() - size / 2.0 + radius;
     let (x, y) = (far(x, width), far(y, height));
     x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius
 }
 
 /// Já multiplicado pela transparência, como a tela espera.
-fn cut(color: [f32; 3], cover: f32) -> Rgba8Pixel {
+pub fn cut(color: [f32; 3], cover: f32) -> Rgba8Pixel {
     let [r, g, b] = color.map(|part| (part * cover) as u8);
     Rgba8Pixel { r, g, b, a: (cover * 255.0) as u8 }
 }
 
-fn drawn(width: u32, height: u32, mut paint: impl FnMut(usize, f32, f32) -> Rgba8Pixel) -> Image {
+pub fn drawn(width: u32, height: u32, mut paint: impl FnMut(usize, f32, f32) -> Rgba8Pixel) -> Image {
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
     for (at, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
         *pixel = paint(at, (at % width as usize) as f32 + 0.5, (at / width as usize) as f32 + 0.5);
@@ -274,6 +317,7 @@ fn drawn(width: u32, height: u32, mut paint: impl FnMut(usize, f32, f32) -> Rgba
 }
 
 thread_local! {
+    static POOL: RefCell<Pool> = RefCell::new(Pool::new());
     /// Desenhos prontos: tipo, número, largura e altura.
     static READY: RefCell<HashMap<(u8, i32, u32, u32), Image>> = RefCell::default();
 }
@@ -417,9 +461,13 @@ pub fn thumb(scene: i32, width: f32, height: f32, radius: f32) -> Image {
 }
 
 /// Cartão da entrada: a moldura acende perto do mouse. Medidas em pontos da tela.
-pub fn card(scene: usize, width: f32, height: f32, mouse: (f32, f32), scale: f32) -> Image {
+pub fn card(scene: usize, shape: &GlassShape, mouse: (f32, f32)) -> Image {
+    let GlassShape { width, height, scale, .. } = *shape;
     const FILL: [f32; 3] = [20.0, 20.0, 23.0];
     let glow = parts(GLOWS[scene.min(GLOWS.len() - 1)]);
+    if let Some(card) = glass::card(shape, mouse, glow) {
+        return card;
+    }
     let side = |size: f32| (size.round() as u32).clamp(1, 4096);
     drawn(side(width), side(height), |_, x, y| {
         let out = outside(x, y, width, height, 24.0 * scale);

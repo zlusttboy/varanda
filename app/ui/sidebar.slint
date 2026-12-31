@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
 import { CallBar } from "call.slint";
-import { Avatar, Button, Glyph, Hint, IconButton, RowButton, SpaceTile } from "widgets.slint";
+import { Avatar, Button, Drop, Glyph, Hint, IconButton, RowButton, SpaceTile } from "widgets.slint";
 
 /// Contador vermelho.
 component Count inherits Rectangle {
@@ -594,14 +594,16 @@ component Column inherits Rectangle {
                 Rectangle {
                     height: 0px;
 
-                    if Home.space-ready && !Home.direct && Home.channel != 0: Rectangle {
+                    if Home.space-ready && !Home.direct && Home.channel != 0: Drop {
                         x: 0px;
-                        y: root.glow - list.absolute-position.y - 8px;
+                        y: 0px;
                         width: parent.width;
                         height: 34px;
-                        border-radius: 8px;
-                        background: Theme.chosen;
-                        animate y { duration: Home.still ? 0ms : 200ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                        spot-x: 0px;
+                        spot-y: root.glow - list.absolute-position.y - 8px;
+                        wide: self.width;
+                        tall: 34px;
+                        ink: Theme.chosen;
                     }
                 }
 

@@ -2028,6 +2028,12 @@ impl Mesinha {
     }
 
     fn open_panel(&self, panel: Panel, target: i64) {
+        // Um painel aberto a partir de outro continua mostrando a conversa atrás.
+        let mut covered = false;
+        self.home(|home| covered = home.get_covered());
+        if !covered {
+            self.freeze();
+        }
         {
             let mut state = self.state.borrow_mut();
             state.target = target;
