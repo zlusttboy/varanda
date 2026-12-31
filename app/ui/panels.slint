@@ -1,6 +1,7 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
+import { ProfileCard } from "card.slint";
 import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
 
 component Problem inherits Text {
@@ -1350,51 +1351,28 @@ component Person inherits Frame {
     property <bool> blocked: Home.target-tie == "blocked";
     property <int> time;
 
-    title: Home.target-name;
-    wide: 520px;
+    title: root.blocked ? "Pessoa bloqueada" : "Perfil";
+    wide: 440px;
     init => { self.rest(); }
 
     HorizontalLayout {
-        spacing: 12px;
+        alignment: center;
 
-        Avatar {
-            width: 60px;
-            height: 60px;
-            person: Home.target;
-            name: Home.target-name;
-            presence: Home.target-presence;
-            behind: Theme.card;
-            dot: 20px;
-        }
-
-        Text {
-            text: root.blocked ? Home.target-detail + "\nVocê bloqueou esta pessoa, e nenhum dos dois consegue escrever na conversa." : Home.target-detail;
-            color: Theme.soft;
-            font-size: 16px;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            wrap: word-wrap;
+        ProfileCard {
+            card: Home.card;
         }
     }
 
-    if Home.target-status != "": Text {
-        text: Home.target-status;
-        color: Theme.text;
-        font-size: 16px;
-        wrap: word-wrap;
+    // Escrever daqui abre a conversa a dois. Fora do cartão, a cor dele não atrapalha a leitura.
+    if !Home.target-bot && !root.blocked: Field {
+        label: "Mensagem para " + Home.target-name;
+        accepted => { Home.say-to(Home.target, self.text); }
     }
 
-    if Home.target-bio != "": Text {
-        text: Home.target-bio;
-        color: Theme.text;
-        font-size: 16px;
-        wrap: word-wrap;
-    }
-
-    if Home.target-roles != "": Text {
-        text: "Cargos: " + Home.target-roles;
+    if root.blocked: Text {
+        text: "Você bloqueou esta pessoa, e nenhum dos dois consegue escrever na conversa.";
         color: Theme.soft;
-        font-size: 14px;
+        font-size: 16px;
         wrap: word-wrap;
     }
 
@@ -2202,24 +2180,96 @@ component Remark inherits Text {
     wrap: word-wrap;
 }
 
+/// Uma cor entre as da paleta. A primeira volta à de sempre.
+component Tones inherits VerticalLayout {
+    in property <string> label;
+    in property <string> part;
+    in property <int> index;
+
+    spacing: 6px;
+
+    Heading {
+        text: root.label;
+    }
+
+    FlexboxLayout {
+        spacing: 2px;
+
+        Swatch {
+            label: root.label + ": a de sempre";
+            colorless: true;
+            selected: root.index == 0;
+            clicked => { Home.wear(root.part, 0); }
+        }
+
+        for tone[index] in Home.tones: Swatch {
+            label: root.label + ", cor " + (index + 1);
+            color: tone;
+            selected: root.index == index + 1;
+            clicked => { Home.wear(root.part, index + 1); }
+        }
+    }
+}
+
 component Me inherits Page {
-    title: "Seu perfil";
+    title: "Perfil";
+    property <bool> beside: root.room >= 640px;
 
     function save() {
         Home.save-me(name.text, status.text, bio.text);
     }
 
-    ChosenImage {
-        what: "avatar";
-        label: "Trocar foto de perfil";
-        kind: 0;
-        id: Home.me;
+    HorizontalLayout {
+        spacing: 24px;
+        alignment: start;
 
-        Avatar {
-            width: 60px;
-            height: 60px;
-            person: Home.me;
-            name: Home.my-name;
+        // Mostra o cartão como os outros veem, e muda na hora.
+        if root.beside: VerticalLayout {
+            alignment: start;
+
+            ProfileCard {
+                card: Home.my-card;
+            }
+        }
+
+        VerticalLayout {
+            width: root.beside ? root.room - 372px : root.room;
+            alignment: start;
+            spacing: 16px;
+
+            if !root.beside: ProfileCard {
+                card: Home.my-card;
+            }
+
+            ChosenImage {
+                what: "avatar";
+                label: "Trocar foto";
+                kind: 0;
+                id: Home.me;
+            }
+
+            ChosenImage {
+                what: "banner";
+                label: "Trocar capa";
+                kind: 3;
+                id: Home.me;
+            }
+
+            Remark {
+                text: "As duas aceitam GIF.";
+            }
+
+            Tones {
+                label: "Cor de cima";
+                part: "top";
+                index: Home.look.top;
+            }
+
+            Tones {
+                label: "Cor de baixo";
+                part: "bottom";
+                index: Home.look.bottom;
+            }
         }
     }
 
@@ -2229,11 +2279,8 @@ component Me inherits Page {
         picked(index) => { Home.pick-mode(index); }
     }
 
-    if Home.my-mode >= 2: Text {
+    if Home.my-mode >= 2: Remark {
         text: Home.my-mode == 2 ? "Você não recebe avisos do Windows." : "Os outros veem você como fora.";
-        color: Theme.soft;
-        font-size: 14px;
-        wrap: word-wrap;
     }
 
     name := Field {
@@ -2260,6 +2307,48 @@ component Me inherits Page {
             enabled: !Home.busy;
             clicked => { root.save(); }
         }
+    }
+
+    Line { }
+
+    Tones {
+        label: "Cor do nome e dos enfeites";
+        part: "ink";
+        index: Home.look.ink;
+    }
+
+    Choice {
+        label: "Letra do nome";
+        options: Home.fonts;
+        index: Home.look.font;
+        picked(index) => { Home.wear("font", index); }
+    }
+
+    Check {
+        text: "Nome brilhando";
+        checked: Home.look.glow;
+        toggled => { Home.wear("glow", Home.look.glow ? 0 : 1); }
+    }
+
+    Choice {
+        label: "Moldura do cartão";
+        options: Home.trims;
+        index: Home.look.frame;
+        picked(index) => { Home.wear("frame", index); }
+    }
+
+    Choice {
+        label: "Enfeite da foto";
+        options: Home.trims;
+        index: Home.look.ring;
+        picked(index) => { Home.wear("ring", index); }
+    }
+
+    Choice {
+        label: "Placa na lista de membros";
+        options: Home.plates;
+        index: Home.look.plate;
+        picked(index) => { Home.wear("plate", index); }
     }
 }
 
@@ -2468,6 +2557,81 @@ component Looks inherits Page {
             }
         }
     }
+
+    Heading {
+        text: "Fundo do app";
+    }
+
+    for row in 2: HorizontalLayout {
+        spacing: 10px;
+
+        for column in 5: wall := RowButton {
+            property <int> index: row * 5 + column;
+
+            width: (root.room - 40px) / 5;
+            inside: true;
+            height: 76px;
+            label: "Fundo do app: " + Home.walls[self.index];
+            clicked => { Home.pick-wall(self.index); }
+
+            if wall.index > 0 && wall.index < Home.walls.length - 1: Image {
+                width: 100%;
+                height: 100%;
+                source: Home.thumb(wall.index - 1, wall.width / 1px * Home.scale, wall.height / 1px * Home.scale, 12 * Home.scale);
+                accessible-role: none;
+            }
+
+            Rectangle {
+                border-radius: 12px;
+                border-width: wall.index == Home.wall || wall.has-focus ? 2px : 1px;
+                border-color: wall.index == Home.wall ? #ffffff : wall.has-focus ? Theme.accent : Theme.line;
+            }
+
+            Rectangle {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                width: min(parent.width - 16px, tag.preferred-width + 16px);
+                height: 24px;
+                border-radius: 7px;
+                background: #000000a0;
+
+                tag := Text {
+                    width: parent.width - 12px;
+                    text: Home.walls[wall.index];
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    if Home.wall == Home.walls.length - 1: Actions {
+        Button {
+            plain: true;
+            text: "Trocar imagem";
+            clicked => { Home.choose-wall(); }
+        }
+    }
+
+    if Home.wall != 0: Level {
+        label: "Escurecer o fundo";
+        value: Home.wall-dim;
+        maximum: 90;
+        step: 5;
+        moved(value) => { Home.dim-wall(value); }
+    }
+
+    if Home.wall != 0: Check {
+        text: "Borrar o fundo";
+        checked: Home.wall-soft;
+        toggled => { Home.flip("soft-wall"); }
+    }
+
+    Line { }
 
     Check {
         text: "Vidro nas janelas e nos menus";

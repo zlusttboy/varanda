@@ -4,20 +4,25 @@ use std::fs::{self, File};
 use std::io::{self, Cursor, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 pub const MAX_FILES: usize = 10;
 const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_PREVIEW: usize = 256 * 1024;
 const MAX_EMBLEM: usize = 512 * 1024;
+/// GIF de capa e de figurinha, e o de avatar, que todo mundo do servidor baixa.
+const MAX_MOVING: usize = 1000 * 1000;
+const MAX_MOVING_FACE: usize = 400 * 1000;
 const UNREADABLE: &str = "Não foi possível abrir essa imagem. Escolha outra.";
 /// Foto de perfil e ícone, quadrados, e o espaço da capa.
 const FACE: u32 = 256;
 const COVER: (u32, u32) = (900, 500);
+const BANNER: (u32, u32) = (680, 280);
 const EMOJI: (u32, u32) = (96, 96);
 /// Sem compressão nenhuma, ela ainda cabe no limite.
 const STICKER: (u32, u32) = (240, 240);
@@ -122,23 +127,60 @@ pub fn preview(data: &[u8]) -> Option<Vec<u8>> {
     pack(&shrink(decode(data)?, SMALL), MAX_PREVIEW)
 }
 
-/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon, cover, emoji ou sticker.
-pub fn emblem(data: &[u8], what: &str) -> Result<Vec<u8>, String> {
-    // A figurinha que se mexe vai como veio: reduzir pararia o GIF.
-    if what == "sticker" && moves(data) && data.len() > MAX_EMBLEM {
-        return Err(format!("O GIF tem {} e o limite de uma figurinha é 512 KB. Escolha um menor.", size_label(data.len() as u64)));
+/// O GIF inteiro, menor e com menos quadros até caber no limite. Um que já cabe vai como veio.
+fn lighter(data: &[u8], (width, height): (u32, u32), most: usize) -> Option<Vec<u8>> {
+    if data.len() <= most {
+        return Some(data.to_vec());
     }
+    for (share, skip) in [(1.0, 1), (0.8, 2), (0.6, 2), (0.45, 3), (0.3, 4)] {
+        let room = ((width as f32 * share) as u32, (height as f32 * share) as u32);
+        let mut decoder = GifDecoder::new(Cursor::new(data)).ok()?;
+        decoder.set_limits(limits()).ok()?;
+        let mut small = Vec::new();
+        let mut encoder = GifEncoder::new_with_speed(&mut small, 30);
+        encoder.set_repeat(Repeat::Infinite).ok()?;
+        for frame in decoder.into_frames().step_by(skip) {
+            let Ok(frame) = frame else { break };
+            let (over, under) = frame.delay().numer_denom_ms();
+            let picture = shrink(frame.into_buffer().into(), room).into_rgba8();
+            encoder.encode_frame(Frame::from_parts(picture, 0, 0, Delay::from_numer_denom_ms(over * skip as u32, under))).ok()?;
+        }
+        drop(encoder);
+        if small.len() <= most {
+            return Some(small);
+        }
+    }
+    None
+}
+
+/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, banner, icon, cover, emoji ou sticker.
+pub fn emblem(data: &[u8], what: &str) -> Result<Vec<u8>, String> {
     let image = decode(data).ok_or(UNREADABLE)?;
-    if what == "sticker" && moves(data) {
-        return Ok(data.to_vec());
+    let room = match what {
+        "avatar" => Some((FACE, FACE)),
+        "banner" => Some(BANNER),
+        "sticker" => Some(STICKER),
+        _ => None,
+    };
+    if let Some(room) = room.filter(|_| moves(data)) {
+        let most = if what == "avatar" { MAX_MOVING_FACE } else { MAX_MOVING };
+        return lighter(data, room, most).ok_or_else(|| "Esse GIF é pesado demais, mesmo reduzido. Escolha um mais curto.".into());
     }
     let image = match what {
         "cover" => shrink(image, COVER),
+        "banner" => shrink(image, BANNER),
         "emoji" => shrink(image, EMOJI),
         "sticker" => shrink(image, STICKER),
         _ => image.resize_to_fill(FACE, FACE, FilterType::Triangle),
     };
     pack(&image, MAX_EMBLEM).ok_or_else(|| UNREADABLE.into())
+}
+
+/// Fundo do app escolhido pela pessoa, em um JPEG que cabe em `room`.
+pub fn backdrop(data: &[u8], room: (u32, u32)) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 88).encode_image(&shrink(decode(data)?, room).to_rgb8()).ok()?;
+    Some(out)
 }
 
 pub fn pixels(data: &[u8]) -> Option<RgbaImage> {

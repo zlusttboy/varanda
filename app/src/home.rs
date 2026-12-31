@@ -2,6 +2,7 @@
 
 mod alerts;
 mod call;
+mod dressing;
 mod faces;
 mod forward;
 mod looks;
@@ -43,10 +44,11 @@ use crate::tray::Tray;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, LookItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
+use dressing::Wall;
 use faces::Faces;
 use forward::Forwarding;
 use looks::Trail;
@@ -499,6 +501,7 @@ pub struct Mesinha {
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
     motion: Rc<RefCell<Motion>>,
+    wall: Rc<RefCell<Wall>>,
     /// Novidades que o ícone mostra agora.
     counted: Rc<Cell<usize>>,
     tray: Rc<Cell<Option<Tray>>>,
@@ -562,6 +565,7 @@ impl Mesinha {
             over: Rc::default(),
             faces: Rc::default(),
             motion: Rc::default(),
+            wall: Rc::default(),
             counted: Rc::default(),
             tray: Rc::default(),
             menu: Rc::default(),
@@ -605,6 +609,7 @@ impl Mesinha {
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         self.bind_picker(&home);
         self.bind_motion(&home);
+        self.bind_dressing(&home);
         home.on_initial(|name| view::initial(&name).into());
 
         /// Liga um pedido da tela a um método daqui.
@@ -2064,6 +2069,7 @@ impl Mesinha {
             self.paint_panel(home, panel);
             home.set_panel(panel);
         });
+        self.fetch_faces();
         if panel == Panel::Channel && self.state.borrow().space_perm(MANAGE_ROLES) {
             self.load_rules();
         }
@@ -2380,6 +2386,9 @@ impl Mesinha {
             let peer = members.iter().find(|member| alone && i64::from(member.id) != state.me).cloned();
             home.set_with_peer(peer.is_some());
             home.set_peer(peer.unwrap_or_default());
+            if let Some(person) = find(list(&state.detail, "members"), home.get_peer().id.into()) {
+                home.set_peer_card(view::card(person, &Value::Null, state.online.contains(&id(person))));
+            }
             home.set_may_go_back(state.trail.has(-1));
             home.set_may_go_on(state.trail.has(1));
             view::sync(&self.lists.members, members);
@@ -2482,6 +2491,7 @@ impl Mesinha {
             Panel::Friends => view::sync(&self.lists.persons, view::friends(&state.people, &state.online)),
             Panel::Person => {
                 let person = state.person(state.target).unwrap_or(&Value::Null);
+                home.set_card(view::card(person, &state.detail, state.online.contains(&state.target)));
                 home.set_target_name(text(person, "display_name").into());
                 home.set_target_detail(view::handle(person).into());
                 home.set_target_status(text(person, "status_text").into());

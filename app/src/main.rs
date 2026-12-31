@@ -24,6 +24,7 @@ mod sound;
 #[cfg(test)]
 mod tests;
 mod tray;
+mod trims;
 mod update;
 mod view;
 

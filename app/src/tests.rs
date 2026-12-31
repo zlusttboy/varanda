@@ -990,6 +990,50 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("pessoa-perfil", 1100, 720);
     screen.home().invoke_close_panel();
 
+    // Personalizar: GIF na foto, capa, cores, moldura, enfeite, placa e fundo do app.
+    let folder = std::env::temp_dir().join(format!("mesinha-visual-{}", std::process::id()));
+    create_dir_all(&folder).unwrap();
+    let (dance, art) = (folder.join("rosto.gif"), folder.join("arte.png"));
+    std::fs::write(&dance, gif(200, 200, &[[240, 120, 40], [60, 160, 230], [90, 210, 120]])).unwrap();
+    image::RgbImage::from_fn(900, 500, |x, y| image::Rgb([(x / 4) as u8, 40, (y / 2) as u8])).save(&art).unwrap();
+    screen.home().set_still(false);
+    screen.home().invoke_open_panel(Panel::Me, 0);
+    mesinha.use_image("avatar", &dance);
+    screen.until("pôr um GIF na foto", |home| home.invoke_lively(false, 1, 0) && !home.get_busy());
+    mesinha.use_image("banner", &art);
+    screen.until("pôr a capa", |home| home.invoke_pictured(3, 1, 0) && !home.get_busy());
+    for (part, value) in [("top", 5), ("bottom", 8), ("ink", 6), ("font", 1), ("glow", 1), ("frame", 2), ("ring", 4), ("plate", 7)] {
+        screen.home().invoke_wear(part.into(), value);
+        screen.until("vestir", |home| !home.get_busy());
+    }
+    let dress = screen.home().get_my_card().dress;
+    assert_eq!((dress.font.as_str(), dress.frame, dress.ring, dress.plate, dress.inked, dress.glow), ("Segoe Script", 2, 4, 7, true, true));
+    screen.photo("config-perfil", 1100, 1000);
+    screen.photo("config-perfil-estreita", 800, 660);
+    let key = "rosto:1:80@cartao";
+    screen.until("a foto andar no cartão", |home| home.invoke_frame(key.into(), 0).size().width == 80);
+    let looks = |look: Value| ana.ask(Method::PATCH, "/api/me", json!({ "look": look }));
+    for (frame, name) in ["neon", "espinhos", "derretendo", "chamas", "cristais", "nuvens"].into_iter().enumerate() {
+        looks(json!({ "top": "#1e3a8a", "bottom": "#0b0b0c", "ink": "#0ea5e9", "frame": frame + 1, "ring": frame + 1, "plate": 3, "font": 4 }));
+        screen.home().invoke_open_panel(Panel::Person, 2);
+        screen.until("ver o cartão dela", |home| home.get_card().dress.frame == frame as i32 + 1);
+        screen.photo(&format!("cartao-{name}"), 1100, 900);
+    }
+    screen.home().invoke_close_panel();
+    mesinha.use_wall(&art);
+    screen.until("pôr o fundo", |home| home.get_wall() == 9 && home.get_wallpaper().size().width > 0);
+    screen.photo("fundo-imagem", 1440, 900);
+    screen.home().invoke_pick_wall(7);
+    screen.until("trocar o fundo", |home| home.get_wall() == 7);
+    screen.until("pintar o fundo", |home| home.get_wallpaper().size().width == 1440);
+    screen.photo("fundo-eter", 1440, 900);
+    screen.home().invoke_open_panel(Panel::Looks, 0);
+    screen.photo("config-aparencia", 1100, 1000);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_pick_wall(0);
+    screen.until("tirar o fundo", |home| home.get_wall() == 0 && home.get_wallpaper().size().width == 0);
+    std::fs::remove_dir_all(folder).unwrap();
+
     // Atalhos: achar pelo nome e andar entre os canais.
     assert!(mesinha.shortcut(KeyCode::KeyK, (true, false, false)));
     screen.turn();
@@ -1602,7 +1646,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, wall: 9, dim: 55, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     // Quem escolheu a tela fluida na versão 80 continua com ela.

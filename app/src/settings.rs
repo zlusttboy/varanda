@@ -56,6 +56,10 @@ pub struct Settings {
     /// Tema e fundo da entrada, na ordem em que aparecem nos ajustes.
     pub look: i32,
     pub scene: i32,
+    /// Fundo do app: 0 nenhum, os da entrada a partir de 1 e, por último, a imagem da pessoa.
+    pub wall: i32,
+    /// Quanto ele escurece, de 0 a 90.
+    pub dim: i32,
     /// Não mostrar a chamada por cima do jogo.
     pub no_overlay: bool,
     pub places: Places,
@@ -68,9 +72,18 @@ impl Default for Settings {
     }
 }
 
-fn place() -> Option<PathBuf> {
+fn folder() -> Option<PathBuf> {
     // O nome antigo do programa: quem já usava não perde os ajustes.
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Varanda").join("ajustes.json"))
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Varanda"))
+}
+
+fn place() -> Option<PathBuf> {
+    Some(folder()?.join("ajustes.json"))
+}
+
+/// A imagem que a pessoa pôs de fundo, já reduzida.
+pub fn wallpaper() -> Option<PathBuf> {
+    Some(folder()?.join("fundo.jpg"))
 }
 
 impl Settings {
@@ -112,6 +125,8 @@ impl Settings {
             explained: saved["explicado"] == true,
             look: choice("tema", 5),
             scene: choice("fundo", crate::art::SCENES.len() as i64),
+            wall: choice("fundoApp", crate::art::SCENES.len() as i64 + 2),
+            dim: saved["escurecer"].as_i64().unwrap_or(40).clamp(0, 90) as i32,
             no_overlay: saved["semOverlay"] == true,
             places: serde_json::from_value(saved["quadros"].clone()).map(Places).unwrap_or_default(),
         }
@@ -142,7 +157,7 @@ impl Settings {
                 "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,
             },
             "fechar": self.closes, "explicado": self.explained,
-            "tema": self.look, "fundo": self.scene, "semOverlay": self.no_overlay, "quadros": self.places.0,
+            "tema": self.look, "fundo": self.scene, "fundoApp": self.wall, "escurecer": self.dim, "semOverlay": self.no_overlay, "quadros": self.places.0,
         });
         saved.to_string()
     }

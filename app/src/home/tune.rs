@@ -312,6 +312,7 @@ impl Mesinha {
         home.set_my_bio(text(&mine, "bio").into());
         home.set_entrance(sound::SOUNDS.iter().position(|(name, _)| *name == text(&mine, "entrance")).map_or(0, |at| at as i32 + 1));
         self.show_privacy(&home, &mine);
+        self.show_look(&home, &mine);
         home.set_my_mode(MODES.iter().position(|mode| *mode == text(&mine, "mode")).unwrap_or(0) as i32);
     }
 }

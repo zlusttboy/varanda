@@ -40,3 +40,13 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Atalhos trocáveis e modo streamer.
 - [x] Qualidade da câmera e da tela.
 - [ ] Prévia de links: o servidor teria que abrir o site de cada link que alguém manda.
+- [x] Menu da pessoa completo: ligação privada, nota, volume, silenciar, ignorar, convidar, cargos, mover e desconectar.
+- [x] Cartão de perfil: capa e foto em GIF, duas cores, letra, brilho, moldura e enfeite.
+- [x] Placa atrás do nome na lista de membros.
+- [x] Fundo do app, que só a própria pessoa vê.
+- [ ] Chat dentro do canal de voz.
+- [ ] Ping e qualidade da ligação.
+- [ ] Mensagem de voz e mensagem agendada.
+- [ ] Caixa de entrada com o que não foi lido.
+- [ ] Favoritar mensagem e criar lembrete.
+- [ ] Status do canal de voz.

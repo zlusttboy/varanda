@@ -188,7 +188,7 @@ async fn profile_changed(app: &App, connection: &Connection, user: &Row) -> Resu
     let event = |mode: &str| {
         json!({
             "type": "person.changed", "userId": id, "avatar": user["avatar"], "display_name": user["display_name"],
-            "bio": user["bio"], "status_text": user["status_text"], "mode": mode,
+            "bio": user["bio"], "status_text": user["status_text"], "mode": mode, "banner": user["banner"], "look": user["look"], "moving": user["moving"],
         })
     };
     let mode = user["mode"].as_str().unwrap_or("online");
@@ -217,7 +217,24 @@ async fn avatar(app: &App, user: i64, data: Option<Vec<u8>>) -> Result<Json<Valu
     let connection = app.db.lease().await?;
     let avatar = images::set_avatar(&connection, user, data).await?;
     profile_changed(app, &connection, &auth::user_by_id(&connection, user).await?).await?;
-    Ok(Json(json!({ "avatar": avatar })))
+    let moving = auth::user_by_id(&connection, user).await?["moving"].clone();
+    Ok(Json(json!({ "avatar": avatar, "moving": moving })))
+}
+
+async fn banner(app: &App, user: i64, data: Option<Vec<u8>>) -> Result<Json<Value>> {
+    let connection = app.db.lease().await?;
+    images::set_banner(&connection, user, data).await?;
+    let user = auth::user_by_id(&connection, user).await?;
+    profile_changed(app, &connection, &user).await?;
+    Ok(Json(json!({ "banner": user["banner"], "moving": user["moving"] })))
+}
+
+async fn set_banner(State(app): Shared, user: User, body: Bytes) -> Result<Json<Value>> {
+    banner(&app, user.id(), Some(body.into())).await
+}
+
+async fn drop_banner(State(app): Shared, user: User) -> Result<Json<Value>> {
+    banner(&app, user.id(), None).await
 }
 
 async fn set_avatar(State(app): Shared, user: User, body: Bytes) -> Result<Json<Value>> {
@@ -813,6 +830,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/me", get(me).patch(change_me))
         .route("/api/me/avatar", put(set_avatar).delete(drop_avatar))
+        .route("/api/me/banner", put(set_banner).delete(drop_banner))
         .route("/api/images/{id}", get(send_image))
         .route("/api/me/sessions", get(list_sessions).delete(drop_other_sessions))
         .route("/api/me/sessions/{id}", delete(drop_session))

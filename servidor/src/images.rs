@@ -12,13 +12,13 @@ use crate::manage::audit;
 use crate::permissions::{ADMIN, Access, MANAGE_CHANNELS};
 
 /// O app já manda reduzida.
-const MAX_IMAGE: usize = 512 * 1024;
+const MAX_IMAGE: usize = 1000 * 1000;
 /// De emojis e, à parte, de figurinhas.
 const MAX_EMOJIS: i64 = 100;
 
 fn check(data: &[u8]) -> Result<&'static str> {
     if data.len() > MAX_IMAGE {
-        return Err(fail(StatusCode::PAYLOAD_TOO_LARGE, "A imagem passa de 512 KB."));
+        return Err(fail(StatusCode::PAYLOAD_TOO_LARGE, "A imagem passa de 1 MB."));
     }
     match kind(data) {
         found if found.starts_with("image/") => Ok(found),
@@ -47,6 +47,16 @@ pub async fn set_avatar(connection: &Connection, user: i64, data: Option<Vec<u8>
     };
     run(connection, "UPDATE users SET avatar = ? WHERE id = ?", args![image.clone(), user]).await?;
     Ok(image)
+}
+
+/// A capa do cartão da pessoa.
+pub async fn set_banner(connection: &Connection, user: i64, data: Option<Vec<u8>>) -> Result<()> {
+    let image = match data {
+        Some(data) => Some(save(connection, data).await?),
+        None => None,
+    };
+    run(connection, "UPDATE users SET banner = ? WHERE id = ?", args![image, user]).await?;
+    Ok(())
 }
 
 /// Todos que podem ver a foto da pessoa, ela inclusive.

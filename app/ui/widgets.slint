@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Home } from "home.slint";
+import { DressItem, Home } from "home.slint";
 import { Theme } from "theme.slint";
 
 /// Rótulo, campo de uma linha e, quando preciso, a regra que a pessoa não adivinha.
@@ -298,7 +298,7 @@ export component Hint inherits Rectangle {
     border-radius: 8px;
     border-width: 1px;
     border-color: Theme.line;
-    background: Theme.base;
+    background: Theme.card;
 
     HorizontalLayout {
         padding: 8px;
@@ -627,15 +627,22 @@ export component Avatar inherits Rectangle {
     in property <bool> speaking;
     in property <color> behind: Theme.shutter;
     in property <length> dot: max(12px, root.width * 0.38);
+    /// Só para o enfeite em volta.
+    in property <DressItem> dress;
+    /// Onde a foto anda, se for um GIF: cartao, mouse ou vazio, que a deixa parada.
+    in property <string> place;
+    property <length> room: root.width * 0.17;
 
     width: 36px;
     height: 36px;
 
-    Image {
+    Moving {
         width: 100%;
         height: 100%;
-        source: Home.portrait(root.person, root.width / 1px * Home.scale, Home.faces);
-        accessible-role: none;
+        key: root.place != "" && Home.lively(false, root.person, Home.faces) ? "rosto:" + root.person + ":" + round(root.width / 1px * Home.scale) + "@" + root.place : "";
+        near: true;
+        rest: Home.portrait(root.person, root.width / 1px * Home.scale, Home.faces);
+        image-fit: fill;
     }
 
     if !Home.pictured(0, root.person, Home.faces): Text {
@@ -643,6 +650,15 @@ export component Avatar inherits Rectangle {
         color: #ffffff;
         font-size: root.width * 0.42;
         font-weight: 600;
+        accessible-role: none;
+    }
+
+    if root.dress.ring != 0: Image {
+        x: -root.room;
+        y: -root.room;
+        width: root.width + root.room * 2;
+        height: self.width;
+        source: Home.halo(root.dress.ring, root.width / 1px * Home.scale, root.room / 1px * Home.scale, root.dress.inked ? root.dress.ink : root.dress.top.brighter(80%));
         accessible-role: none;
     }
 
@@ -660,7 +676,7 @@ export component Avatar inherits Rectangle {
         width: root.dot;
         height: root.dot;
         border-radius: self.width / 2;
-        background: root.behind;
+        background: root.behind.with-alpha(1);
 
         Rectangle {
             width: parent.width - 6px;

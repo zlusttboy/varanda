@@ -204,6 +204,7 @@ impl Mesinha {
         let Some(app) = self.window.upgrade() else { return };
         app.global::<Home>().set_maximized(app.window().is_maximized());
         app.global::<Home>().set_scale(app.window().scale_factor());
+        self.show_wall();
     }
 }
 

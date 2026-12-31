@@ -446,6 +446,41 @@ pub fn badge(count: usize, side: u32) -> RgbaImage {
     })
 }
 
+/// Um fundo parado, do tamanho pedido.
+pub fn still(scene: usize, width: u32, height: u32, time: f32) -> SharedPixelBuffer<Rgb8Pixel> {
+    let scene = scene.min(SCENES.len() - 1);
+    let small = if scene == DOTS { width.div_ceil(3) } else if scene == THREADS { width } else { WIDTHS[scene].min(width) }.max(2);
+    let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
+    stretch(&sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene])), width, height, scene != DOTS)
+}
+
+/// Capa do cartão de alguém, com os dois cantos de cima redondos.
+pub fn photo_banner(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Image {
+    let (across, down) = (width as f32, height as f32);
+    framed(from, width, height, |x, y| (1.0, top(x, y, across, down, radius, true)))
+}
+
+/// Fundo do app: a imagem cobre a janela toda, mais escura, para o texto aparecer. `dim` vai de 0 a 90.
+pub fn wallpaper(from: &RgbaImage, width: u32, height: u32, dim: i32, soft: bool) -> Image {
+    // Borrada, ela pode ser calculada pequena e depois esticada.
+    let share = if soft { 12 } else { 1 };
+    let picture = fill(from, width.div_ceil(share).max(2), height.div_ceil(share).max(2));
+    let keep = 1.0 - dim.clamp(0, 90) as f32 / 100.0;
+    let calm = |pixel: &image::Rgba<u8>| {
+        let [r, g, b, _] = pixel.0.map(f32::from);
+        let light = r * 0.3 + g * 0.59 + b * 0.11;
+        // Uma foto muito clara apagaria as letras brancas.
+        let keep = keep * if light > 150.0 { 150.0 / light } else { 1.0 };
+        [r, g, b].map(|part| (part * keep) as u8)
+    };
+    let small = Sketch { width: picture.width() as usize, height: picture.height() as usize, pixels: picture.pixels().map(calm).collect() };
+    if soft {
+        return Image::from_rgb8(stretch(&small, width, height, true));
+    }
+    let bytes: Vec<u8> = small.pixels.into_iter().flatten().collect();
+    Image::from_rgb8(SharedPixelBuffer::clone_from_slice(&bytes, width, height))
+}
+
 /// Miniatura de um fundo, para escolher.
 pub fn thumb(scene: i32, width: f32, height: f32, radius: f32) -> Image {
     ready(4, scene, width, height, |width, height| {

@@ -87,8 +87,17 @@ export struct MessageItem {
     fresh: bool,
 }
 
+/// Visual que a pessoa escolheu. `paper` é a cor das letras no cartão; `ink`, a do nome, se `inked`.
+export struct DressItem { top: color, bottom: color, paper: color, ink: color, inked: bool, font: string, glow: bool, frame: int, ring: int, plate: int }
+
+/// Cartão de alguém.
+export struct CardItem { id: int, name: string, handle: string, status: string, bio: string, roles: string, presence: int, dress: DressItem }
+
+/// As próprias escolhas, pela posição nas listas. Nas cores, 0 é a de sempre.
+export struct LookItem { top: int, bottom: int, ink: int, font: int, glow: bool, frame: int, ring: int, plate: int }
+
 /// `heading` só vem na primeira pessoa de cada grupo.
-export struct MemberItem { id: int, name: string, detail: string, presence: int, bio: string, color: color, colored: bool, online: bool, heading: string }
+export struct MemberItem { id: int, name: string, detail: string, presence: int, bio: string, color: color, colored: bool, online: bool, heading: string, dress: DressItem }
 
 /// Linha do menu de botão direito. `gap`: começa um grupo. `kind`: 0 comum, 1 caixinha (`on`), 2 volume e 3 abre outra lista ao lado.
 export struct DeedItem { label: string, note: string, danger: bool, gap: bool, kind: int, on: bool }
@@ -135,6 +144,34 @@ export global Home {
     /// Para onde encaminhar a mensagem `target`.
     callback seek-place(words: string);
     callback forward(index: int);
+    // Personalização
+    in property <CardItem> card;
+    in property <CardItem> my-card;
+    in property <CardItem> peer-card;
+    in property <LookItem> look;
+    in property <[string]> fonts;
+    in property <[string]> trims;
+    in property <[string]> plates;
+    in property <[color]> tones;
+    /// `part`: top, bottom, ink, font, glow, frame, ring ou plate.
+    callback wear(part: string, value: int);
+    /// Recado mandado do cartão.
+    callback say-to(person: int, text: string);
+    in property <image> wallpaper;
+    in property <[string]> walls;
+    in property <int> wall;
+    in property <int> wall-dim;
+    in property <bool> wall-soft;
+    callback pick-wall(index: int);
+    callback choose-wall();
+    callback dim-wall(value: int);
+    pure callback banner(person: int, width: float, height: float, radius: float, faces: int) -> image;
+    /// Se a foto ou a capa é um GIF.
+    pure callback lively(banner: bool, person: int, faces: int) -> bool;
+    pure callback trim(kind: int, width: float, height: float, room: float, radius: float, ink: color) -> image;
+    pure callback halo(kind: int, size: float, room: float, ink: color) -> image;
+    pure callback plate(kind: int, seed: int, width: float, height: float, radius: float) -> image;
+
     // Configurações
     in property <string> username;
     in-out property <string> old-password;
@@ -149,7 +186,7 @@ export global Home {
     /// 0 qualquer pessoa, 1 quem divide servidor, 2 ninguém.
     in property <int> ask-from;
     callback pick-ask-from(index: int);
-    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast, no-glass ou streamer.
+    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast, no-glass, soft-wall ou streamer.
     callback flip(what: string);
     in property <bool> compact;
     in property <bool> photos: true;
@@ -436,7 +473,7 @@ export global Home {
     pure callback cover(seed: int, width: float, height: float, radius: float, both: bool, faces: int) -> image;
     /// Emoji do servidor.
     pure callback sticker(emoji: int, size: float, faces: int) -> image;
-    /// Se há imagem escolhida. `kind`: 0 pessoa, 1 ícone, 2 capa.
+    /// Se há imagem escolhida. `kind`: 0 pessoa, 1 ícone, 2 capa do servidor, 3 capa do cartão.
     pure callback pictured(kind: int, id: int, faces: int) -> bool;
     /// `tick` muda a cada quadro de um GIF. Sem quadro, a imagem vem vazia.
     in property <int> tick;

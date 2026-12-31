@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::channel;
 
 use super::*;
-use crate::moving;
+use super::faces::Kind;
+use crate::{art, moving};
 
 /// Quantos andam ao mesmo tempo.
 const MOST: usize = 6;
@@ -15,6 +16,11 @@ const KEPT: usize = 48 * 1024 * 1024;
 /// A da foto aberta na tela inteira é só `aberta:arquivo`.
 const OPENED: &str = "aberta:";
 const STICKER: &str = "figurinha:";
+/// Foto e capa de alguém: `rosto:5:84@lugar` e `capa:5:300x108@lugar`, com o tamanho em pontos da tela.
+/// O lugar é `cartao`, ou `mouse` enquanto ele está em cima.
+const FACE: &str = "rosto:";
+const BANNER: &str = "capa:";
+const HOVER: &str = "@mouse";
 
 #[derive(Default)]
 pub(super) struct Motion {
@@ -39,12 +45,40 @@ fn file_path(file: &str) -> String {
     format!("/api/files/{file}")
 }
 
+/// Corte de uma foto que se mexe: redondo, ou de capa com o tamanho dela.
+#[derive(Clone, Copy)]
+enum Cut {
+    Round(u32),
+    Banner(u32, u32),
+}
+
+fn cut(key: &str) -> Option<Cut> {
+    let size = |rest: &str| rest.split(':').nth(1)?.split('@').next().map(str::to_owned);
+    if let Some(rest) = key.strip_prefix(FACE) {
+        return Some(Cut::Round(size(rest)?.parse().ok()?));
+    }
+    let size = size(key.strip_prefix(BANNER)?)?;
+    let (width, height) = size.split_once('x')?;
+    Some(Cut::Banner(width.parse().ok()?, height.parse().ok()?))
+}
+
+impl Cut {
+    fn shape(self, frame: moving::Frame) -> Image {
+        let Some(picture) = image::RgbaImage::from_raw(frame.width(), frame.height(), frame.as_bytes().to_vec()) else { return Image::default() };
+        match self {
+            Cut::Round(size) => art::photo(&picture, size.clamp(1, 512), size.clamp(1, 512), size as f32 / 2.0),
+            Cut::Banner(width, height) => art::photo_banner(&picture, width.clamp(1, 2048), height.clamp(1, 1024), 16.0),
+        }
+    }
+}
+
 impl State {
     /// Se a mensagem dele ainda está na tela. Quem some junto com a conversa não avisa.
-    fn still_shown(&self, key: &str) -> bool {
+    fn still_shown(&self, key: &str, cards: bool) -> bool {
         let mut parts = key.split('|');
         match (parts.next().unwrap_or_default(), parts.next(), parts.next()) {
             (_, Some(message), side) => message.parse().is_ok_and(|message| self.talk(side == Some("1")).place(message).is_ok()),
+            (key, ..) if key.starts_with(FACE) || key.starts_with(BANNER) => key.ends_with(HOVER) || cards,
             (opened, ..) => opened.strip_prefix(OPENED) == Some(self.shown.0.as_str()),
         }
     }
@@ -58,6 +92,10 @@ impl Mesinha {
         home.on_play(move |key, on| {
             {
                 let mut motion = this.motion.borrow_mut();
+                if on && key.ends_with(HOVER) {
+                    // Uma linha que sumiu debaixo do mouse não avisa que ele saiu.
+                    motion.wanted.retain(|other| !other.ends_with(HOVER));
+                }
                 if on { motion.wanted.insert(key.into()) } else { motion.wanted.remove(key.as_str()) };
             }
             // A tela pede no meio do desenho; o trabalho fica para depois dele.
@@ -69,14 +107,18 @@ impl Mesinha {
     /// Começa os que apareceram e para os que saíram da vista. Com a janela atrás de outra, param todos.
     pub(super) fn drive(&self) {
         let mut still = false;
-        self.home(|home| still = home.get_still());
+        let mut cards = false;
+        self.home(|home| {
+            still = home.get_still();
+            cards = matches!(home.get_panel(), Panel::Person | Panel::Me) || home.get_with_peer();
+        });
         let (starting, stopped) = {
             let mut motion = self.motion.borrow_mut();
             if motion.wanted.is_empty() && motion.playing.is_empty() {
                 return;
             }
             let Motion { wanted, playing, turn, .. } = &mut *motion;
-            wanted.retain(|key| self.state.borrow().still_shown(key));
+            wanted.retain(|key| self.state.borrow().still_shown(key, cards));
             let on = self.awake.get() && !still && !self.has("no-gifs");
             let before = playing.len();
             playing.retain(|key, _| on && wanted.contains(key));
@@ -105,6 +147,12 @@ impl Mesinha {
             let state = self.state.borrow();
             return Some(format!("/api/images/{}", text(find(list(&state.detail, "emojis"), emoji.parse().ok()?)?, "image")));
         }
+        for (start, kind) in [(FACE, Kind::Person), (BANNER, Kind::Banner)] {
+            if let Some(rest) = shown.strip_prefix(start) {
+                let person = rest.split(':').next()?.parse().ok()?;
+                return self.faces.borrow().moving(kind, person).map(|address| format!("/api/images/{address}"));
+            }
+        }
         Some(file_path(shown.strip_prefix(OPENED).unwrap_or(shown)))
     }
 
@@ -126,9 +174,13 @@ impl Mesinha {
             };
             let opened = key.starts_with(OPENED);
             let (out, mut frames) = channel(1);
+            let cut = cut(&key);
             moving::play(data, if opened { files::LARGE } else { files::SMALL }, out);
             while let Some(frame) = frames.recv().await {
-                let frame = Image::from_rgba8(frame);
+                let frame = match cut {
+                    Some(cut) => cut.shape(frame),
+                    None => Image::from_rgba8(frame),
+                };
                 {
                     let mut motion = this.motion.borrow_mut();
                     let Some((now, place)) = motion.playing.get_mut(&key) else { return };

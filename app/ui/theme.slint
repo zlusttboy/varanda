@@ -3,11 +3,13 @@ export global Theme {
     in-out property <int> look;
     /// A pessoa pediu mais contraste.
     in-out property <bool> contrast;
+    /// Há uma imagem atrás do app: as partes grandes deixam ela aparecer.
+    in-out property <bool> pictured;
 
     /// Atrás de tudo: barra de título e fileira de servidores.
-    out property <color> base: [#121214, #000000, #110c1d, #160d0a, #08131a][self.look];
-    out property <color> shutter: [#1a1a1e, #070708, #191229, #1f1310, #0d1b24][self.look];
-    out property <color> wall: [#202024, #0b0b0c, #1e1630, #251814, #11212c][self.look];
+    out property <color> base: self.pictured ? [#121214, #000000, #110c1d, #160d0a, #08131a][self.look].with-alpha(0.62) : [#121214, #000000, #110c1d, #160d0a, #08131a][self.look];
+    out property <color> shutter: self.pictured ? [#1a1a1e, #070708, #191229, #1f1310, #0d1b24][self.look].with-alpha(0.5) : [#1a1a1e, #070708, #191229, #1f1310, #0d1b24][self.look];
+    out property <color> wall: self.pictured ? [#202024, #0b0b0c, #1e1630, #251814, #11212c][self.look].with-alpha(0.3) : [#202024, #0b0b0c, #1e1630, #251814, #11212c][self.look];
     out property <color> card: [#242429, #121214, #261d3b, #2e1e19, #172a36][self.look];
     out property <color> raised: [#2c2d32, #1c1d21, #35294f, #402b23, #233b4a][self.look];
     /// Amostra de cada tema, para escolher.

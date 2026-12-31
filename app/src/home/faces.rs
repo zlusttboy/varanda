@@ -3,7 +3,7 @@
 use image::RgbaImage;
 
 use super::*;
-use crate::art;
+use crate::{art, trims};
 
 /// De quem é a imagem. A tela usa a posição.
 #[derive(Clone, Copy)]
@@ -12,12 +12,15 @@ pub(super) enum Kind {
     Icon,
     Cover,
     Emoji,
+    Banner,
 }
 
 #[derive(Default)]
 pub(super) struct Faces {
     /// Endereço da imagem de cada pessoa, ícone, capa e emoji.
-    chosen: [HashMap<i64, String>; 4],
+    chosen: [HashMap<i64, String>; 5],
+    /// Endereços das que são GIF.
+    moving: HashSet<String>,
     /// Vazias enquanto não chegam.
     images: HashMap<String, Option<Rc<RgbaImage>>>,
     /// Já no tamanho da tela.
@@ -47,6 +50,7 @@ impl Faces {
         let image = match kind {
             Kind::Cover => art::photo_cover(&picture, width, height, radius),
             Kind::Emoji => art::sticker(&picture, width),
+            Kind::Banner => art::photo_banner(&picture, width, height, radius),
             _ => art::photo(&picture, width, height, radius),
         };
         // shortcut: esvazia tudo quando enche; rever se houver centenas de fotos na mesma tela.
@@ -55,6 +59,11 @@ impl Faces {
         }
         self.ready.insert(key, image.clone());
         Some(image)
+    }
+
+    /// Endereço da foto ou da capa de alguém, se ela se mexe.
+    pub fn moving(&self, kind: Kind, id: i64) -> Option<&String> {
+        self.chosen[kind as usize].get(&id).filter(|address| self.moving.contains(*address))
     }
 
     pub fn portrait(&mut self, person: i32, size: f32) -> Image {
@@ -72,7 +81,7 @@ impl Faces {
 }
 
 /// O que muda no perfil de alguém.
-const PROFILE: [&str; 8] = ["avatar", "display_name", "bio", "status_text", "mode", "entrance", "talk_from", "ask_from"];
+const PROFILE: [&str; 11] = ["banner", "look", "moving", "avatar", "display_name", "bio", "status_text", "mode", "entrance", "talk_from", "ask_from"];
 
 /// Atualiza o perfil da pessoa em tudo o que já veio do servidor. `news` traz só o que mudou.
 pub(super) fn wear(value: &mut Value, person: i64, news: &Value) {
@@ -108,8 +117,9 @@ impl State {
         directs.iter_mut().chain(&mut main.messages).chain(&mut aside.messages).for_each(|value| wear(value, person, news));
     }
 
-    fn chosen(&self) -> [HashMap<i64, String>; 4] {
-        let mut people = HashMap::new();
+    /// `cards`: de quem o cartão está à vista. As capas são pesadas, e só essas são baixadas.
+    fn chosen(&self, cards: &[i64]) -> ([HashMap<i64, String>; 5], HashSet<String>) {
+        let (mut people, mut banners, mut moving) = (HashMap::new(), HashMap::new(), HashSet::new());
         // Quem escreveu e já saiu só está na mensagem; as listas são mais novas.
         for message in self.main.messages.iter().chain(&self.aside.messages) {
             if let Some(avatar) = message["author_avatar"].as_str() {
@@ -123,6 +133,10 @@ impl State {
                 Some(avatar) => people.insert(id(person), avatar.to_owned()),
                 None => people.remove(&id(person)),
             };
+            if let Some(banner) = person["banner"].as_str().filter(|_| cards.contains(&id(person))) {
+                banners.insert(id(person), banner.to_owned());
+            }
+            moving.extend(text(person, "moving").split(',').filter(|address| !address.is_empty()).map(str::to_owned));
         }
         let space = &self.detail["space"];
         let named = |rows: &[&Value], field: &str| -> HashMap<i64, String> {
@@ -130,7 +144,7 @@ impl State {
         };
         let icons = named(&self.spaces.iter().collect::<Vec<_>>(), "icon");
         let emojis = named(&list(&self.detail, "emojis").iter().collect::<Vec<_>>(), "image");
-        [people, icons, named(&[space], "cover"), emojis]
+        ([people, icons, named(&[space], "cover"), emojis, banners], moving)
     }
 }
 
@@ -148,18 +162,37 @@ impl Mesinha {
         home.on_sticker(move |emoji, size, _| faces.borrow_mut().cut(Kind::Emoji, emoji.into(), size, size, 0.0).unwrap_or_default());
         let faces = self.faces.clone();
         home.on_pictured(move |kind, id, _| {
-            let kind = [Kind::Person, Kind::Icon, Kind::Cover][kind.clamp(0, 2) as usize];
+            let kind = [Kind::Person, Kind::Icon, Kind::Cover, Kind::Banner][kind.clamp(0, 3) as usize];
             faces.borrow().has(kind, id.into())
         });
+        let faces = self.faces.clone();
+        home.on_banner(move |person, width, height, radius, _| faces.borrow_mut().cut(Kind::Banner, person.into(), width, height, radius).unwrap_or_default());
+        let faces = self.faces.clone();
+        home.on_lively(move |banner, person, _| faces.borrow().moving(if banner { Kind::Banner } else { Kind::Person }, person.into()).is_some());
+        home.on_trim(|kind, width, height, room, radius, ink| trims::frame(kind, width, height, room, radius, ink));
+        home.on_halo(|kind, size, room, ink| trims::ring(kind, size, room, ink));
+        home.on_plate(|kind, seed, width, height, radius| trims::plate(kind, seed, width, height, radius));
     }
 
     /// Confere quem trocou de foto e busca as que faltam.
     pub(super) fn fetch_faces(&self) {
+        let mut cards = Vec::new();
+        self.home(|home| {
+            match home.get_panel() {
+                Panel::Person => cards.push(home.get_target().into()),
+                Panel::Me => cards.push(home.get_me().into()),
+                _ => {}
+            }
+            if home.get_with_peer() {
+                cards.push(home.get_peer().id.into());
+            }
+        });
         let missing: Vec<String> = {
             let (state, mut faces) = (self.state.borrow(), self.faces.borrow_mut());
-            let chosen = state.chosen();
-            if faces.chosen != chosen {
+            let (chosen, moving) = state.chosen(&cards);
+            if faces.chosen != chosen || faces.moving != moving {
                 faces.chosen = chosen;
+                faces.moving = moving;
                 faces.version += 1;
             }
             let Faces { chosen, images, ready, .. } = &mut *faces;
@@ -207,7 +240,7 @@ impl Mesinha {
 
     fn image_path(&self, what: &str) -> String {
         match what {
-            "avatar" => "/api/me/avatar".into(),
+            "avatar" | "banner" => format!("/api/me/{what}"),
             _ => self.space_path(&format!("/{what}")),
         }
     }

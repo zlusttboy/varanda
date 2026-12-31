@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { Name, ProfileCard } from "card.slint";
 import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
 import { CallBar } from "call.slint";
@@ -805,14 +806,22 @@ component MemberRow inherits VerticalLayout {
         }
     }
 
-    RowButton {
+    line := RowButton {
         height: 46px;
         // Na própria linha, só o botão direito serve.
         enabled: !Home.covered;
         label: root.member.name + ", " + root.member.detail;
         menu: "person";
         menu-id: root.member.id;
-        clicked => { Home.open-panel(root.member.id == Home.me ? Panel.looks : Panel.person, root.member.id); }
+        clicked => { Home.open-panel(root.member.id == Home.me ? Panel.me : Panel.person, root.member.id); }
+
+        if root.member.dress.plate != 0: Image {
+            width: 100%;
+            height: 100%;
+            source: Home.plate(root.member.dress.plate, root.member.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 8 * Home.scale);
+            opacity: root.member.online ? 1 : 0.45;
+            accessible-role: none;
+        }
 
         HorizontalLayout {
             padding-left: 8px;
@@ -830,6 +839,8 @@ component MemberRow inherits VerticalLayout {
                     name: root.member.name;
                     presence: root.member.presence;
                     behind: Theme.wall;
+                    dress: root.member.dress;
+                    place: line.hovered ? "mouse" : "";
                 }
             }
 
@@ -837,13 +848,11 @@ component MemberRow inherits VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
 
-                Text {
+                Name {
                     text: root.member.name;
-                    color: root.member.colored ? root.member.color : Theme.text;
-                    font-size: 16px;
-                    font-weight: 500;
-                    overflow: elide;
-                    accessible-role: none;
+                    dress: root.member.dress;
+                    ink: root.member.dress.inked ? root.member.dress.ink : root.member.colored ? root.member.color : Theme.text;
+                    weight: 500;
                 }
 
                 Text {
@@ -888,91 +897,31 @@ export component Members inherits Rectangle {
 export component Profile inherits Rectangle {
     background: Theme.wall;
 
-    card := Rectangle {
-        x: 8px;
-        y: 8px;
-        width: root.width - 16px;
-        height: root.height - 16px;
-        border-radius: 16px;
-        border-width: 2px;
-        border-color: Home.tint(Home.peer.id).brighter(60%);
-        background: @linear-gradient(180deg, Home.tint(Home.peer.id) 0%, Home.tint(Home.peer.id).darker(120%) 75%);
-        clip: true;
-
-        Image {
-            x: 2px;
-            y: 2px;
-            width: parent.width - 4px;
-            height: 120px;
-            source: Home.cover(Home.peer.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 14 * Home.scale, true, Home.faces);
-            accessible-role: none;
-        }
-
-        Rectangle {
-            x: 14px;
-            y: 74px;
-            width: 96px;
-            height: 96px;
-            border-radius: 48px;
-            background: Home.tint(Home.peer.id);
-
-            Avatar {
-                width: 84px;
-                height: 84px;
-                person: Home.peer.id;
-                name: Home.peer.name;
-                presence: Home.peer.presence;
-                behind: Home.tint(Home.peer.id);
-                dot: 26px;
-            }
-        }
+    ScrollView {
+        content-width: self.visible-width;
 
         VerticalLayout {
-            x: 0px;
-            y: 176px;
-            width: 100%;
-            height: parent.height - 176px;
-            padding: 16px;
-            padding-top: 4px;
-            spacing: 2px;
+            alignment: start;
 
-            Text {
-                text: Home.peer.name;
-                color: #ffffff;
-                font-size: 22px;
-                font-weight: 600;
-                overflow: elide;
-            }
+            HorizontalLayout {
+                alignment: center;
 
-            Text {
-                text: Home.peer.detail;
-                color: #ffffffcc;
-                font-size: 14px;
-                overflow: elide;
-            }
+                ProfileCard {
+                    width: min(348px, root.width);
+                    card: Home.peer-card;
 
-            Text {
-                text: Home.peer.online ? "Por aqui agora" : "Fora agora";
-                color: #ffffffcc;
-                font-size: 14px;
-            }
+                    HorizontalLayout {
+                        padding-top: 8px;
 
-            if Home.peer.bio != "": Text {
-                text: Home.peer.bio;
-                color: #ffffff;
-                font-size: 14px;
-                wrap: word-wrap;
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-            }
-
-            Button {
-                plain: true;
-                text: "Ver perfil";
-                enabled: !Home.covered;
-                clicked => { Home.open-panel(Panel.person, Home.peer.id); }
+                        Button {
+                            horizontal-stretch: 1;
+                            plain: true;
+                            text: "Ver perfil";
+                            enabled: !Home.covered;
+                            clicked => { Home.open-panel(Panel.person, Home.peer.id); }
+                        }
+                    }
+                }
             }
         }
     }

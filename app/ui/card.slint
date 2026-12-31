@@ -1,0 +1,187 @@
+import { CardItem, DressItem, Home } from "home.slint";
+import { Theme } from "theme.slint";
+import { Avatar, Moving } from "widgets.slint";
+
+/// Nome com a letra, a cor e o brilho que a pessoa escolheu.
+export component Name inherits Rectangle {
+    in property <string> text;
+    in property <DressItem> dress;
+    in property <color> ink;
+    in property <length> size: 16px;
+    in property <int> weight: 600;
+
+    height: face.preferred-height;
+    min-width: 0px;
+    preferred-width: face.preferred-width;
+
+    // O brilho são cópias fracas em volta: o desenho pelo processador não borra letras.
+    if root.dress.glow: Rectangle {
+        for spot in [{ x: -2, y: 0 }, { x: 2, y: 0 }, { x: 0, y: -2 }, { x: 0, y: 2 }, { x: -1, y: -1 }, { x: 1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: 1 }]: Text {
+            x: spot.x * 1px;
+            y: spot.y * 1px;
+            width: parent.width;
+            text: root.text;
+            color: root.ink.transparentize(78%);
+            font-family: root.dress.font;
+            font-size: root.size;
+            font-weight: root.weight;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    face := Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        text: root.text;
+        color: root.ink;
+        font-family: root.dress.font;
+        font-size: root.size;
+        font-weight: root.weight;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+/// Cartão de alguém: capa, foto com enfeite, nome e a moldura por fora. O conteúdo a mais vem de quem usa.
+export component ProfileCard inherits Rectangle {
+    in property <CardItem> card;
+    /// Espaço da moldura, para cada lado.
+    out property <length> room: 24px;
+    property <color> ink: root.card.dress.paper;
+    property <color> soft: root.card.dress.paper.transparentize(22%);
+    property <length> wide: root.width - root.room * 2;
+
+    width: 348px;
+    height: inside.preferred-height + root.room * 2;
+    accessible-role: groupbox;
+    accessible-label: "Cartão de " + root.card.name;
+
+    plate := Rectangle {
+        x: root.room;
+        y: root.room;
+        width: root.wide;
+        height: root.height - root.room * 2;
+        border-radius: 16px;
+        border-width: 2px;
+        border-color: root.card.dress.top.brighter(45%);
+        background: @linear-gradient(180deg, root.card.dress.top 0%, root.card.dress.bottom 100%);
+
+        banner := Moving {
+            property <bool> chosen: Home.pictured(3, root.card.id, Home.faces);
+
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: 116px;
+            key: self.chosen && Home.lively(true, root.card.id, Home.faces)
+                ? "capa:" + root.card.id + ":" + round(self.width / 1px * Home.scale) + "x" + round(self.height / 1px * Home.scale) + "@cartao" : "";
+            near: true;
+            rest: self.chosen ? Home.banner(root.card.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 14 * Home.scale, Home.faces)
+                : Home.cover(root.card.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 14 * Home.scale, true, Home.faces);
+            image-fit: fill;
+        }
+
+        Rectangle {
+            x: 16px;
+            y: 68px;
+            width: 92px;
+            height: 92px;
+            border-radius: 46px;
+            background: root.card.dress.top;
+
+            Avatar {
+                width: 80px;
+                height: 80px;
+                person: root.card.id;
+                name: root.card.name;
+                presence: root.card.presence;
+                behind: root.card.dress.top;
+                dot: 24px;
+                dress: root.card.dress;
+                place: "cartao";
+            }
+        }
+
+        // A frase num balão, ao lado da foto.
+        if root.card.status != "": Rectangle {
+            x: 116px;
+            y: 98px;
+            width: min(parent.width - 132px, saying.preferred-width + 24px);
+            height: saying.preferred-height + 16px;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #ffffff30;
+            background: #17171bf0;
+
+            Rectangle {
+                x: -5px;
+                y: 9px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: #17171bf0;
+            }
+
+            saying := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                max-height: 40px;
+                text: root.card.status;
+                color: #ffffff;
+                font-size: 14px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        inside := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            padding: 16px;
+            padding-top: 168px;
+            spacing: 4px;
+            alignment: start;
+
+            Name {
+                text: root.card.name;
+                dress: root.card.dress;
+                ink: root.card.dress.inked ? root.card.dress.ink : root.ink;
+                size: 22px;
+            }
+
+            Text {
+                text: root.card.handle;
+                color: root.soft;
+                font-size: 14px;
+                overflow: elide;
+            }
+
+            if root.card.bio != "": Text {
+                text: root.card.bio;
+                color: root.ink;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+
+            if root.card.roles != "": Text {
+                text: "Cargos: " + root.card.roles;
+                color: root.soft;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+
+            @children
+        }
+    }
+
+    if root.card.dress.frame != 0: Image {
+        width: 100%;
+        height: 100%;
+        source: Home.trim(root.card.dress.frame, root.width / 1px * Home.scale, root.height / 1px * Home.scale, root.room / 1px * Home.scale, 16 * Home.scale,
+            root.card.dress.inked ? root.card.dress.ink : root.card.dress.top.brighter(60%));
+        accessible-role: none;
+    }
+}

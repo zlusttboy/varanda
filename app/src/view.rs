@@ -9,7 +9,9 @@ use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 use crate::files::size_label;
 use crate::markup::{self, Named};
 use crate::mentions::EVERYONE;
-use crate::{ChannelItem, DirectItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, PieceItem, ReactionItem, ResultItem};
+use crate::art;
+use crate::trims::{FONTS, TRIMS};
+use crate::{CardItem, ChannelItem, DirectItem, DressItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, PieceItem, ReactionItem, ResultItem};
 
 pub const VIEW: i64 = 1;
 pub const SEND: i64 = 2;
@@ -277,11 +279,50 @@ pub fn members(detail: &Value, online: &HashSet<i64>) -> Vec<MemberItem> {
                 color: shade.unwrap_or_default(),
                 colored: shade.is_some(),
                 online: here,
+                dress: dress(member),
                 heading: if index == 0 { format!("{title}, {}", group.len()) } else { String::new() }.into(),
             });
         }
     }
     items
+}
+
+/// O visual que a pessoa escolheu. Sem escolha, o cartão usa a cor que sai do número dela.
+pub fn dress(person: &Value) -> DressItem {
+    let look: Value = serde_json::from_str(text(person, "look")).unwrap_or_default();
+    let tint = art::tint(id(person) as i32);
+    let chosen = |part: &str| look[part].as_str().map(color);
+    let top = chosen("top").unwrap_or(tint);
+    let bottom = chosen("bottom").unwrap_or_else(|| chosen("top").unwrap_or(tint).darker(1.2));
+    let light = |color: Color| f32::from(color.red()) * 0.3 + f32::from(color.green()) * 0.59 + f32::from(color.blue()) * 0.11;
+    let pick = |part: &str, count: usize| look[part].as_u64().map_or(0, |value| (value as usize).min(count - 1));
+    DressItem {
+        top,
+        bottom,
+        // As letras ficam escuras em um cartão claro.
+        paper: if light(top).max(light(bottom)) > 150.0 { rgb(0x0b0b0c) } else { rgb(0xffffff) },
+        ink: chosen("ink").unwrap_or_default(),
+        inked: chosen("ink").is_some(),
+        font: FONTS[pick("font", FONTS.len())].1.into(),
+        glow: look["glow"] == 1,
+        frame: pick("frame", TRIMS.len()) as i32,
+        ring: pick("ring", TRIMS.len()) as i32,
+        plate: pick("plate", art::SCENES.len() + 1) as i32,
+    }
+}
+
+/// O cartão de alguém.
+pub fn card(person: &Value, detail: &Value, online: bool) -> CardItem {
+    CardItem {
+        id: id(person) as i32,
+        name: text(person, "display_name").into(),
+        handle: handle(person).into(),
+        status: text(person, "status_text").into(),
+        bio: text(person, "bio").into(),
+        roles: roles(detail, id(person)).into(),
+        presence: presence(person, online),
+        dress: dress(person),
+    }
 }
 
 /// Quem pode ser chamado com `@`: pessoas, cargos e todos.
