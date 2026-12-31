@@ -306,7 +306,7 @@ async fn drop_cover(State(app): Shared, user: User, Path(id): Path<i64>) -> Resu
 
 async fn add_emoji(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Bytes) -> Result<Json<Value>> {
     let connection = app.db.lease().await?;
-    images::add_emoji(&connection, user.id(), id, query.get("name").map_or("", String::as_str), body.into()).await?;
+    images::add_emoji(&connection, user.id(), id, query.get("name").map_or("", String::as_str), query.contains_key("sticker"), body.into()).await?;
     changed(&app, &connection, id).await
 }
 
@@ -662,6 +662,32 @@ async fn search(State(app): Shared, user: Anyone, Path(id): Path<i64>, Query(que
     Ok(Json(messages::search(&*app.db.lease().await?, user.id(), id, &query).await?))
 }
 
+async fn forward(State(app): Shared, user: Anyone, Path(id): Path<i64>, Body(body): Body) -> Result<Response> {
+    let connection = app.db.lease().await?;
+    let sent = messages::forward(&connection, user.id(), id, &body).await?;
+    delivered(&app, &connection, sent).await
+}
+
+async fn list_writable(State(app): Shared, user: User) -> Result<Json<Value>> {
+    let channels = spaces::list_writable(&*app.db.lease().await?, user.id()).await?;
+    Ok(Json(json!({ "channels": channels })))
+}
+
+async fn list_gifs(State(app): Shared, user: User) -> Result<Json<Value>> {
+    let gifs = files::list_gifs(&*app.db.lease().await?, user.id()).await?;
+    Ok(Json(json!({ "gifs": gifs })))
+}
+
+async fn keep_gif(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Json<Value>> {
+    files::keep_gif(&*app.db.lease().await?, user.id(), &id, true).await?;
+    Ok(done())
+}
+
+async fn drop_gif(State(app): Shared, user: User, Path(id): Path<String>) -> Result<Json<Value>> {
+    files::keep_gif(&*app.db.lease().await?, user.id(), &id, false).await?;
+    Ok(done())
+}
+
 async fn upload(State(app): Shared, user: Anyone, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>, body: Payload) -> Result<Response> {
     let name = query.get("name").map_or("", String::as_str);
     let file = files::save_file(&app.db, user.id(), id, name, body).await?;
@@ -713,7 +739,7 @@ async fn join_call(State(app): Shared, user: User, Path(id): Path<i64>) -> Resul
 
 /// Pedidos que não mudam quem pode o quê.
 fn only_talk(path: &str) -> bool {
-    ["/api/messages/", "/api/files/", "/api/webhooks/", "/api/alerts"].iter().any(|start| path.starts_with(start))
+    ["/api/messages/", "/api/files/", "/api/webhooks/", "/api/alerts", "/api/gifs/"].iter().any(|start| path.starts_with(start))
         || ["/messages", "/read", "/typing", "/files"].iter().any(|end| path.ends_with(end))
 }
 
@@ -797,6 +823,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/messages/{id}/reactions", put(react).delete(unreact))
         .route("/api/messages/{id}/vote", put(vote))
         .route("/api/messages/{id}/pin", put(pin).delete(unpin))
+        .route("/api/messages/{id}/forward", post(forward))
+        .route("/api/channels", get(list_writable))
+        .route("/api/gifs", get(list_gifs))
+        .route("/api/gifs/{id}", put(keep_gif).delete(drop_gif))
         .route("/api/channels/{id}/pins", get(list_pinned))
         .route("/api/spaces/{id}/search", get(search))
         .route("/api/spaces/{id}/read", post(mark_space_read))

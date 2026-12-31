@@ -12,8 +12,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::db::{Db, Row, args, begin, number, one, run};
 use crate::errors::{Result, fail, internal, text};
+use crate::realtime::SOUNDS;
 
-const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode";
+const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode, u.entrance";
 pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)";
 /// O que os outros veem do perfil. Quem está invisível só parece estar fora.
 pub const PROFILE: &str = "u.avatar, u.bio, u.status_text, iif(u.mode = 'invisible', 'online', u.mode) AS mode";
@@ -102,7 +103,7 @@ pub async fn user_by_id(connection: &Connection, id: i64) -> Result<Row> {
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Pessoa não encontrada."))
 }
 
-/// Muda só o que veio: nome, frase, sobre e situação. Devolve a conta como ficou.
+/// Muda só o que veio: nome, frase, sobre, situação e som de entrada. Devolve a conta como ficou.
 pub async fn change_me(connection: &Connection, user: i64, body: &Row) -> Result<Row> {
     let name = match body.get("displayName") {
         None => None,
@@ -118,9 +119,14 @@ pub async fn change_me(connection: &Connection, user: i64, body: &Row) -> Result
     if mode == Some(None) {
         return Err(fail(StatusCode::BAD_REQUEST, "Escolha uma situação válida."));
     }
-    let sql = "UPDATE users SET display_name = COALESCE(?, display_name), status_text = COALESCE(?, status_text), bio = COALESCE(?, bio), mode = COALESCE(?, mode)
+    let entrance = body.get("entrance").map(|sound| sound.as_str().filter(|sound| sound.is_empty() || SOUNDS.contains(sound)).map(str::to_owned));
+    if entrance == Some(None) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Escolha um som do painel."));
+    }
+    let entrance = entrance.flatten();
+    let sql = "UPDATE users SET display_name = COALESCE(?, display_name), status_text = COALESCE(?, status_text), bio = COALESCE(?, bio), mode = COALESCE(?, mode), entrance = COALESCE(?, entrance)
        WHERE id = ?";
-    run(connection, sql, args![name, status, bio, mode.flatten(), user]).await?;
+    run(connection, sql, args![name, status, bio, mode.flatten(), entrance, user]).await?;
     user_by_id(connection, user).await
 }
 

@@ -1772,3 +1772,102 @@ async fn an_invisible_person_looks_away_and_do_not_disturb_silences_alerts() {
     hers.until("alert", |event| event["body"] == "@ana voltou?").await;
     assert_eq!(hers.events.iter().filter(|event| event["type"] == "alert").count(), 1);
 }
+
+#[tokio::test]
+async fn a_forwarded_message_takes_its_files_and_calls_no_one() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    server.must("POST", "/api/spaces/1/channels", owner, json!({ "name": "cartas", "kind": "text" })).await;
+    let photo = b"GIF89a dancando".to_vec();
+    let (_, file) = home.upload(owner, "danca.gif", photo.clone()).await;
+    let sent = server.must("POST", GERAL, owner, json!({ "body": "olha isso @ana", "files": [file["id"]] })).await["message"].clone();
+    let path = format!("/api/messages/{}/forward", sent["id"]);
+    let body = json!({ "channelId": 3, "nonce": "um" });
+    let copy = server.must("POST", &path, ana, body.clone()).await["message"].clone();
+    assert_eq!((&copy["body"], &copy["forwarded"], &copy["mentions"], &copy["author_name"]), (&sent["body"], &json!(1), &json!([]), &json!("ana")));
+    // O mesmo pedido de novo não repete a mensagem nem o arquivo.
+    assert_eq!(server.must("POST", &path, ana, body).await["message"]["id"], copy["id"]);
+    assert_eq!(home.count("files").await, 2);
+    let edit = format!("/api/messages/{}", copy["id"]);
+    assert_eq!(server.status("PATCH", &edit, ana, json!({ "body": "outra coisa" })).await, 400);
+    // A cópia vive sem a original.
+    server.must("DELETE", &format!("/api/messages/{}", sent["id"]), owner, json!({})).await;
+    assert_eq!(home.download(ana, &copy["files"][0]).await, (200, "image/gif".into(), photo));
+
+    let poll = json!({ "body": "Vamos?", "poll": { "options": ["sim", "não"] } });
+    let poll = server.must("POST", GERAL, owner, poll).await["message"]["id"].clone();
+    assert_eq!(server.status("POST", &format!("/api/messages/{poll}/forward"), ana, json!({ "channelId": 3 })).await, 400);
+    // Quem não vê a mensagem não a leva, e ninguém escreve onde não pode.
+    let secret = home.say(owner, "segredo").await;
+    let names = async |who: &str| {
+        let reply = server.must("GET", "/api/channels", who, json!({})).await;
+        reply["channels"].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(ana).await, ["geral", "cartas"]);
+    home.deny("role", 1, 0, SEND).await;
+    assert_eq!(names(ana).await, ["cartas"]);
+    assert_eq!(server.status("POST", &format!("/api/messages/{secret}/forward"), ana, json!({ "channelId": 1 })).await, 403);
+    home.deny("role", 1, 0, VIEW).await;
+    assert_eq!(server.status("POST", &format!("/api/messages/{secret}/forward"), ana, json!({ "channelId": 3 })).await, 404);
+}
+
+#[tokio::test]
+async fn kept_gifs_are_private_and_can_be_sent_again() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let send = async |name: &str, data: &[u8]| {
+        let file = home.upload(owner, name, data.to_vec()).await.1["id"].clone();
+        server.must("POST", GERAL, owner, json!({ "files": [file] })).await;
+        file.as_str().unwrap().to_owned()
+    };
+    let (gif, photo) = (send("a.gif", b"GIF89a oi").await, send("a.png", PNG).await);
+    let path = |file: &str| format!("/api/gifs/{file}");
+    assert_eq!((server.status("PUT", &path(&gif), ana, json!({})).await, server.status("PUT", &path(&photo), ana, json!({})).await), (200, 400));
+    let kept = async |who: &str| server.must("GET", "/api/gifs", who, json!({})).await["gifs"].as_array().unwrap().len();
+    assert_eq!((kept(ana).await, kept(owner).await), (1, 0));
+    let sent = server.must("POST", GERAL, ana, json!({ "copies": [gif] })).await["message"].clone();
+    assert_eq!((&sent["files"][0]["type"], &sent["body"]), (&json!("image/gif"), &json!("")));
+    // Perder o acesso ao canal esconde o GIF e impede de mandar de novo.
+    home.deny("role", 1, 0, VIEW).await;
+    let talk = json!({ "body": "x", "copies": [gif] });
+    assert_eq!((kept(ana).await, server.status("POST", GERAL, ana, talk).await), (0, 404));
+    server.must("DELETE", &path(&gif), ana, json!({})).await;
+    assert_eq!(home.count("gifs").await, 0);
+}
+
+#[tokio::test]
+async fn a_sticker_shares_the_names_but_does_not_react() {
+    let home = Home::start().await;
+    let Home { server, owner, .. } = &home;
+    let add = async |name: &str, rest: &str, data: &[u8]| home.bytes("POST", owner, &format!("/api/spaces/1/emojis?name={name}{rest}"), data.to_vec()).await.0;
+    assert_eq!((add("gato", "", PNG).await, add("gato", "&sticker=1", PNG).await, add("festa", "&sticker=1", b"GIF89a oi").await), (200, 409, 200));
+    let emojis = home.space(owner).await["emojis"].clone();
+    let flags = |at: usize| (emojis[at]["name"].clone(), emojis[at]["sticker"].clone(), emojis[at]["moves"].clone());
+    assert_eq!((flags(0), flags(1)), ((json!("festa"), json!(1), json!(1)), (json!("gato"), json!(0), json!(0))));
+    let id = home.say(owner, ":festa:").await;
+    assert_eq!(server.status("PUT", &format!("/api/messages/{id}/reactions"), owner, json!({ "emoji": ":festa:" })).await, 400);
+}
+
+#[tokio::test]
+async fn the_entrance_sound_plays_once_for_who_is_in_the_call() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let Home { server, owner, ana } = &home;
+    assert_eq!(server.status("PATCH", "/api/me", ana, json!({ "entrance": "inventado" })).await, 400);
+    let me = server.must("PATCH", "/api/me", ana, json!({ "entrance": "corneta" })).await;
+    assert_eq!(me["user"]["entrance"], "corneta");
+    let address = home.listen().await;
+    let mut dona = Live::open(&address, owner, None).await.unwrap();
+    let mut live = Live::open(&address, ana, None).await.unwrap();
+    dona.enter(&json!(2)).await;
+    live.enter(&json!(2)).await;
+    for one in [&mut dona, &mut live] {
+        one.until("sound", |event| event["sound"] == "corneta" && event["entrance"] == true && event["userId"] == 2).await;
+    }
+    // Sair e voltar em seguida, ou só mudar o microfone, não toca de novo.
+    live.say(json!({ "type": "voice", "state": null })).await;
+    live.enter(&json!(2)).await;
+    live.say(json!({ "type": "voice", "state": { "channelId": 2, "muted": true } })).await;
+    dona.until("voice", |event| event["userId"] == 2 && event["state"]["muted"] == true).await;
+    assert_eq!(dona.events.iter().filter(|event| event["type"] == "sound").count(), 1);
+}

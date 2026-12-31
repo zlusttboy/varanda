@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
@@ -13,10 +14,10 @@ use tokio::sync::mpsc::channel;
 
 use crate::app::App;
 use crate::auth::now;
-use crate::db::{Db, Row, args, blob, int, number, one, run, string};
+use crate::db::{Db, Row, all, args, blob, int, number, one, run, string};
 use crate::errors::{Result, fail, internal, text};
 use crate::messages::require_send;
-use crate::permissions::Access;
+use crate::permissions::{Access, VIEW};
 
 pub const MAX_FILE: usize = 25 * 1024 * 1024;
 /// Foto reduzida que o app de quem envia manda junto, para a conversa não baixar a original.
@@ -25,6 +26,7 @@ const MAX_PREVIEW: usize = 256 * 1024;
 const MAX_TOTAL: i64 = 4 * 1024 * 1024 * 1024;
 /// Cada pedaço vira uma linha do banco: o servidor tem pouca memória e nenhum disco.
 const PART: usize = 512 * 1024;
+const MAX_GIFS: i64 = 200;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// O tipo vem do conteúdo, não do que foi declarado. Só imagem aparece dentro da conversa.
@@ -46,21 +48,82 @@ fn clean(name: &str) -> String {
     name.chars().filter(|c| !hidden(*c)).collect()
 }
 
+async fn require_room(connection: &Connection) -> Result<()> {
+    if number(&one(connection, "SELECT SUM(size) AS total FROM files", args![]).await?, "total") > MAX_TOTAL {
+        let full = "O espaço para arquivos acabou. Apague mensagens antigas com arquivos.";
+        return Err(fail(StatusCode::INSUFFICIENT_STORAGE, full));
+    }
+    Ok(())
+}
+
+fn new_id() -> Result<String> {
+    let mut key = [0; 18];
+    getrandom::fill(&mut key).map_err(internal)?;
+    Ok(BASE64_URL_SAFE_NO_PAD.encode(key))
+}
+
+/// Confere se a pessoa abre todos os arquivos que quer repetir em outra mensagem.
+pub async fn require_copies(connection: &Connection, user: i64, ids: &[&str]) -> Result<()> {
+    for id in ids {
+        require_file(connection, user, id).await?;
+    }
+    if ids.is_empty() { Ok(()) } else { require_room(connection).await }
+}
+
+/// Repete o arquivo em outra mensagem, sem ele passar pelo computador da pessoa.
+// shortcut: cada cópia ocupa espaço de novo; rever se os 4 GB começarem a encher.
+pub async fn copy_file(connection: &Connection, user: i64, id: &str, channel: i64, message: i64) -> Result<()> {
+    let copy = new_id()?;
+    let sql = "INSERT INTO files (id, message_id, channel_id, uploader_id, name, type, size, created_at, preview)
+       SELECT ?, ?, ?, ?, name, type, size, ?, preview FROM files WHERE id = ?";
+    run(connection, sql, args![copy.as_str(), message, channel, user, now(), id]).await?;
+    run(connection, "INSERT INTO file_parts SELECT ?, position, data FROM file_parts WHERE file_id = ?", args![copy, id]).await?;
+    Ok(())
+}
+
+/// GIFs que a pessoa guardou, do mais novo para o mais antigo. Some o que ela não pode mais ver ou cuja mensagem foi apagada.
+pub async fn list_gifs(connection: &Connection, user: i64) -> Result<Vec<Row>> {
+    let sql = "SELECT f.id, f.name, f.type, f.size, f.channel_id, f.preview IS NOT NULL AS preview FROM gifs g JOIN files f ON f.id = g.file_id
+       WHERE g.user_id = ? ORDER BY g.created_at DESC, g.rowid DESC";
+    let mut gifs = all(connection, sql, args![user]).await?;
+    let mut open = HashMap::new();
+    for channel in gifs.iter().map(|row| int(row, "channel_id")).collect::<HashSet<_>>() {
+        let access = Access::around(connection, channel).await?;
+        open.insert(channel, access.is_some_and(|access| access.can(user, channel, VIEW)));
+    }
+    gifs.retain(|row| open[&int(row, "channel_id")]);
+    for row in &mut gifs {
+        let seen = int(row, "preview") == 1;
+        row.insert("preview".into(), seen.into());
+    }
+    Ok(gifs)
+}
+
+pub async fn keep_gif(connection: &Connection, user: i64, id: &str, keep: bool) -> Result<()> {
+    if !keep {
+        run(connection, "DELETE FROM gifs WHERE user_id = ? AND file_id = ?", args![user, id]).await?;
+        return Ok(());
+    }
+    if string(&require_file(connection, user, id).await?, "type") != "image/gif" {
+        return Err(fail(StatusCode::BAD_REQUEST, "Só dá para guardar GIFs."));
+    }
+    if number(&one(connection, "SELECT COUNT(*) AS n FROM gifs WHERE user_id = ?", args![user]).await?, "n") >= MAX_GIFS {
+        return Err(fail(StatusCode::BAD_REQUEST, format!("Você já guardou {MAX_GIFS} GIFs. Tire algum antes.")));
+    }
+    run(connection, "INSERT OR IGNORE INTO gifs VALUES (?, ?, ?)", args![user, id, now()]).await?;
+    Ok(())
+}
+
 /// Guarda o arquivo ainda sem mensagem. A vez no banco só é usada para gravar, nunca enquanto o envio chega.
 pub async fn save_file(db: &Db, user: i64, channel: i64, name: &str, body: Body) -> Result<Json> {
     let name = text(Some(&clean(name).into()), "nome do arquivo", 200)?;
-    let mut key = [0; 18];
-    getrandom::fill(&mut key).map_err(internal)?;
-    let id = BASE64_URL_SAFE_NO_PAD.encode(key);
+    let id = new_id()?;
     {
         let connection = db.lease().await?;
         require_send(&connection, user, channel).await?;
         // Envios abandonados há mais de um dia.
         run(&connection, "DELETE FROM files WHERE message_id IS NULL AND created_at < ?", args![now() - DAY]).await?;
-        if number(&one(&connection, "SELECT SUM(size) AS total FROM files", args![]).await?, "total") > MAX_TOTAL {
-            let full = "O espaço para arquivos acabou. Apague mensagens antigas com arquivos.";
-            return Err(fail(StatusCode::INSUFFICIENT_STORAGE, full));
-        }
+        require_room(&connection).await?;
         // Tamanho 0 marca o envio que ainda não terminou.
         let sql = "INSERT INTO files (id, channel_id, uploader_id, name, type, size, created_at) VALUES (?, ?, ?, ?, '', 0, ?)";
         run(&connection, sql, args![id.as_str(), channel, user, name.as_str(), now()]).await?;

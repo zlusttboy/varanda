@@ -7,6 +7,7 @@ use serde_json::{Value as Json, json};
 use crate::auth::now;
 use crate::db::{Row, all, args, begin, int, number, one, run, string};
 use crate::errors::{HttpError, Result, fail, internal, text};
+use crate::files;
 use crate::manage::{audit, require_channel};
 use crate::mentions::{self, EVERYONE};
 use crate::permissions::{Access, MANAGE_MESSAGES, SEND, VIEW};
@@ -19,7 +20,7 @@ const CLOSED: &str = "Esta conversa não recebe novas mensagens.";
 /// Os mesmos emojis que a janela oferece.
 const EMOJIS: &str = include_str!("../../emojis.txt");
 /// Traz a mensagem completa de uma vez, porque no Turso cada consulta é uma ida e volta.
-const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, u.avatar AS author_avatar, u.bot AS author_bot, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id, m.pinned,
+const SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, u.avatar AS author_avatar, u.bot AS author_bot, m.body, m.nonce, m.created_at, m.edited_at, m.thread_id, m.pinned, m.forwarded,
   (SELECT json_group_array(user_id) FROM mentions WHERE message_id = m.id) AS mentions,
   (SELECT json_object('id', r.id, 'author_name', a.display_name, 'body', substr(r.body, 1, 200))
      FROM messages r JOIN users a ON a.id = r.author_id WHERE r.id = m.reply_to) AS reply,
@@ -138,8 +139,9 @@ fn content(body: &Row, has_files: bool) -> Result<String> {
     }
 }
 
-fn file_ids(body: &Row) -> Result<Vec<&str>> {
-    let Some(files) = body.get("files") else { return Ok(Vec::new()) };
+/// `field`: `files` traz os que a pessoa acabou de enviar, e `copies`, os que já estão em outra mensagem.
+fn file_ids<'a>(body: &'a Row, field: &str) -> Result<Vec<&'a str>> {
+    let Some(files) = body.get(field) else { return Ok(Vec::new()) };
     let ids: Option<Vec<&str>> = files.as_array().and_then(|files| files.iter().map(Json::as_str).collect());
     ids.filter(|ids| ids.len() <= MAX_FILES).ok_or_else(|| bad(format!("Uma mensagem aceita até {MAX_FILES} arquivos.")))
 }
@@ -217,8 +219,29 @@ pub async fn send_message(connection: &Connection, user: i64, channel: i64, body
 
 /// Sem conferir permissão: quem chama já conferiu, ou é um webhook preso ao canal.
 pub async fn insert_message(connection: &Connection, access: Access, user: i64, channel: i64, body: &Row) -> Result<(Seen, bool)> {
-    let files = file_ids(body)?;
-    let content = content(body, !files.is_empty())?;
+    insert(connection, access, user, channel, body, false).await
+}
+
+/// Leva a mensagem para outro canal, com os arquivos. Ela não chama ninguém de novo.
+pub async fn forward(connection: &Connection, user: i64, id: i64, body: &Row) -> Result<(Seen, bool)> {
+    let from = require_message(connection, user, id).await?.message;
+    if from["poll"].is_object() {
+        return Err(bad("Enquetes não podem ser encaminhadas."));
+    }
+    let channel = body.get("channelId").and_then(Json::as_i64).unwrap_or(0);
+    let access = require_send(connection, user, channel).await?;
+    let copies: Vec<&Json> = list(&from, "files").iter().map(|file| &file["id"]).collect();
+    let mut sent = Row::from_iter([("body".to_owned(), from["body"].clone()), ("copies".to_owned(), json!(copies))]);
+    if let Some(nonce) = body.get("nonce") {
+        sent.insert("nonce".into(), nonce.clone());
+    }
+    insert(connection, access, user, channel, &sent, true).await
+}
+
+async fn insert(connection: &Connection, access: Access, user: i64, channel: i64, body: &Row, forwarded: bool) -> Result<(Seen, bool)> {
+    let (files, copies) = (file_ids(body, "files")?, file_ids(body, "copies")?);
+    let content = content(body, !files.is_empty() || !copies.is_empty())?;
+    files::require_copies(connection, user, &copies).await?;
     let nonce = match body.get("nonce") {
         None | Some(Json::Null) => None,
         nonce => Some(text(nonce, "nonce", 64)?),
@@ -239,9 +262,9 @@ pub async fn insert_message(connection: &Connection, access: Access, user: i64, 
     };
 
     let tx = begin(connection).await?;
-    let sql = "INSERT INTO messages (channel_id, author_id, body, nonce, reply_to, thread_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    let sql = "INSERT INTO messages (channel_id, author_id, body, nonce, reply_to, thread_id, created_at, forwarded) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO NOTHING RETURNING id";
-    let inserted = one(&tx, sql, args![channel, user, content, nonce.clone(), reply, thread, now()]).await?;
+    let inserted = one(&tx, sql, args![channel, user, content, nonce.clone(), reply, thread, now(), i64::from(forwarded)]).await?;
     let created = inserted.is_some();
     let id = match inserted {
         Some(row) => {
@@ -253,13 +276,18 @@ pub async fn insert_message(connection: &Connection, access: Access, user: i64, 
                     return Err(bad("Um dos arquivos não está mais disponível. Envie de novo."));
                 }
             }
+            for file in copies {
+                files::copy_file(&tx, user, file, channel, id).await?;
+            }
             if let Some((labels, multiple)) = poll {
                 run(&tx, "INSERT INTO polls VALUES (?, ?)", args![id, i64::from(multiple)]).await?;
                 for label in labels {
                     run(&tx, "INSERT INTO poll_options (message_id, label) VALUES (?, ?)", args![id, label]).await?;
                 }
             }
-            set_mentions(&tx, &access, id, false).await?;
+            if !forwarded {
+                set_mentions(&tx, &access, id, false).await?;
+            }
             id
         }
         None => {
@@ -297,6 +325,9 @@ pub async fn edit_message(connection: &Connection, user: i64, id: i64, body: &Ro
     }
     if seen.message["poll"].is_object() {
         return Err(bad("Enquetes não podem ser editadas, porque os votos já valem para a pergunta original."));
+    }
+    if int(&seen.message, "forwarded") == 1 {
+        return Err(bad("Mensagens encaminhadas não podem ser editadas."));
     }
     require_send(connection, user, seen.channel()).await?;
     let content = content(body, !list(&seen.message, "files").is_empty())?;
@@ -400,7 +431,7 @@ pub async fn set_reaction(connection: &Connection, user: i64, id: i64, body: &Ro
         let own = emoji.strip_prefix(':').and_then(|name| name.strip_suffix(':'));
         let known = match own {
             Some(name) => {
-                let sql = "SELECT 1 FROM emojis WHERE space_id = ? AND name = ?";
+                let sql = "SELECT 1 FROM emojis WHERE space_id = ? AND name = ? AND sticker = 0";
                 one(connection, sql, args![seen.access.id, name]).await?.is_some()
             }
             None => EMOJIS.split_whitespace().any(|known| known == emoji),

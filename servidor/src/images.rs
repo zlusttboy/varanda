@@ -13,6 +13,7 @@ use crate::permissions::{ADMIN, Access, MANAGE_CHANNELS};
 
 /// O app já manda reduzida.
 const MAX_IMAGE: usize = 512 * 1024;
+/// De emojis e, à parte, de figurinhas.
 const MAX_EMOJIS: i64 = 100;
 
 fn check(data: &[u8]) -> Result<&'static str> {
@@ -77,33 +78,38 @@ pub async fn set_space_image(connection: &Connection, user: i64, space: i64, par
     audit(connection, space, user, &format!("{verb} {what} do servidor")).await
 }
 
-pub async fn add_emoji(connection: &Connection, user: i64, space: i64, name: &str, data: Vec<u8>) -> Result<()> {
+/// Figurinha é um emoji que só aparece grande e sozinho na mensagem.
+pub async fn add_emoji(connection: &Connection, user: i64, space: i64, name: &str, sticker: bool, data: Vec<u8>) -> Result<()> {
     Access::of_space(connection, user, space).await?.require(user, MANAGE_CHANNELS)?;
     let name = name.trim().to_lowercase();
     let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
     if !(2..=32).contains(&name.len()) || !name.chars().all(valid) {
-        return Err(fail(StatusCode::BAD_REQUEST, "O nome do emoji precisa ter de 2 a 32 letras sem acento, números ou _."));
+        return Err(fail(StatusCode::BAD_REQUEST, "O nome precisa ter de 2 a 32 letras sem acento, números ou _."));
     }
     check(&data)?;
     if one(connection, "SELECT 1 FROM emojis WHERE space_id = ? AND name = ?", args![space, name.as_str()]).await?.is_some() {
-        return Err(fail(StatusCode::CONFLICT, "Já existe um emoji com esse nome."));
+        return Err(fail(StatusCode::CONFLICT, "Já existe um emoji ou uma figurinha com esse nome."));
     }
-    if number(&one(connection, "SELECT COUNT(*) AS n FROM emojis WHERE space_id = ?", args![space]).await?, "n") >= MAX_EMOJIS {
-        return Err(fail(StatusCode::BAD_REQUEST, format!("Um servidor tem até {MAX_EMOJIS} emojis.")));
+    if number(&one(connection, "SELECT COUNT(*) AS n FROM emojis WHERE space_id = ? AND sticker = ?", args![space, i64::from(sticker)]).await?, "n") >= MAX_EMOJIS {
+        return Err(fail(StatusCode::BAD_REQUEST, format!("Um servidor tem até {MAX_EMOJIS} {}.", if sticker { "figurinhas" } else { "emojis" })));
     }
     let image = save(connection, data).await?;
-    run(connection, "INSERT INTO emojis (space_id, name, image) VALUES (?, ?, ?)", args![space, name.as_str(), image]).await?;
-    audit(connection, space, user, &format!("criou o emoji :{name}:")).await
+    run(connection, "INSERT INTO emojis (space_id, name, image, sticker) VALUES (?, ?, ?, ?)", args![space, name.as_str(), image, i64::from(sticker)]).await?;
+    audit(connection, space, user, &format!("criou {} :{name}:", thing(sticker))).await
+}
+
+fn thing(sticker: bool) -> &'static str {
+    if sticker { "a figurinha" } else { "o emoji" }
 }
 
 /// Devolve o servidor dele.
 pub async fn delete_emoji(connection: &Connection, user: i64, id: i64) -> Result<i64> {
     let missing = || fail(StatusCode::NOT_FOUND, "Emoji não encontrado.");
-    let emoji: Row = one(connection, "SELECT space_id, name FROM emojis WHERE id = ?", args![id]).await?.ok_or_else(missing)?;
+    let emoji: Row = one(connection, "SELECT space_id, name, sticker FROM emojis WHERE id = ?", args![id]).await?.ok_or_else(missing)?;
     let space = int(&emoji, "space_id");
     let access = Access::of_space(connection, user, space).await.map_err(|_| missing())?;
     access.require(user, MANAGE_CHANNELS)?;
     run(connection, "DELETE FROM emojis WHERE id = ?", args![id]).await?;
-    audit(connection, space, user, &format!("apagou o emoji :{}:", string(&emoji, "name"))).await?;
+    audit(connection, space, user, &format!("apagou {} :{}:", thing(int(&emoji, "sticker") == 1), string(&emoji, "name"))).await?;
     Ok(space)
 }

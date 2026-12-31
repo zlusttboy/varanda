@@ -7,7 +7,7 @@ use serde_json::{Value as Json, json};
 use crate::auth::{PROFILE, VALID_INVITE, new_code, now};
 use crate::db::{Row, all, args, begin, int, number, one, run, string};
 use crate::errors::{Result, fail, optional_count, text};
-use crate::permissions::{Access, DEFAULT, INVITE, VIEW};
+use crate::permissions::{Access, DEFAULT, INVITE, MANAGE_MESSAGES, SEND, VIEW};
 
 pub async fn create_space(connection: &Connection, owner: i64, body: &Row) -> Result<Row> {
     let name = text(body.get("name"), "nome do servidor", 60)?;
@@ -94,11 +94,27 @@ pub async fn get_space(connection: &Connection, user: i64, id: i64) -> Result<Js
         "alert": level("space", id),
         "categories": all(connection, "SELECT * FROM categories WHERE space_id = ? ORDER BY position, id", args![id]).await?,
         "channels": channels,
-        "emojis": all(connection, "SELECT id, name, image FROM emojis WHERE space_id = ? ORDER BY name", args![id]).await?,
+        "emojis": all(connection, "SELECT e.id, e.name, e.image, e.sticker, i.type = 'image/gif' AS moves FROM emojis e JOIN images i ON i.id = e.image WHERE e.space_id = ? ORDER BY e.name", args![id]).await?,
         "roles": all(connection, "SELECT * FROM roles WHERE space_id = ? ORDER BY position DESC, id", args![id]).await?,
         "members": all(connection, &members, args![id]).await?,
         "memberRoles": all(connection, "SELECT role_id, user_id FROM member_roles WHERE space_id = ?", args![id]).await?,
     }))
+}
+
+/// Canais de todos os servidores em que a pessoa pode escrever, para onde ela pode encaminhar.
+pub async fn list_writable(connection: &Connection, user: i64) -> Result<Vec<Row>> {
+    let sql = "SELECT c.id, c.name, c.kind, c.space_id, s.name AS space FROM channels c JOIN spaces s ON s.id = c.space_id
+       JOIN members m ON m.space_id = s.id AND m.user_id = ? WHERE s.direct = 0 AND c.kind <> 'voice' ORDER BY m.joined_at, s.id, c.position, c.id";
+    let mut channels = all(connection, sql, args![user]).await?;
+    let mut spaces = HashMap::new();
+    for space in channels.iter().map(|row| int(row, "space_id")).collect::<HashSet<_>>() {
+        spaces.insert(space, Access::of_space(connection, user, space).await?);
+    }
+    channels.retain(|row| {
+        let perm = if string(row, "kind") == "news" { MANAGE_MESSAGES } else { SEND };
+        spaces.get(&int(row, "space_id")).is_some_and(|access| access.can(user, int(row, "id"), perm))
+    });
+    Ok(channels)
 }
 
 pub async fn create_invite(connection: &Connection, user: i64, space: i64, body: &Row) -> Result<String> {

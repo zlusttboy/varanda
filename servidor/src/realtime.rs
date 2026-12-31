@@ -22,8 +22,10 @@ const WAITING: usize = 256;
 const SESSION_ENDED: u16 = 4001;
 
 /// Sons do painel da chamada. O app gera cada um na hora; aqui só se confere o nome.
-const SOUNDS: [&str; 8] = ["sino", "tambor", "cuica", "palmas", "grilo", "corneta", "vitoria", "queda"];
+pub const SOUNDS: [&str; 8] = ["sino", "tambor", "cuica", "palmas", "grilo", "corneta", "vitoria", "queda"];
 const BETWEEN_SOUNDS: Duration = Duration::from_secs(1);
+/// Quem cai e volta, ou fica entrando e saindo, não toca o som de entrada toda vez.
+const BETWEEN_ENTRANCES: Duration = Duration::from_secs(20);
 
 /// Como a pessoa está na chamada.
 #[derive(Clone, PartialEq)]
@@ -76,6 +78,8 @@ struct Board {
     /// Pessoa e chamada de cada conexão. Fica até a conexão terminar de fechar, mesmo que ela já não receba nada.
     calls: HashMap<u64, (i64, InCall)>,
     passes: Passes,
+    /// Quando a pessoa entrou em chamada ou saiu dela pela última vez.
+    entered: HashMap<i64, Instant>,
     /// Canais em que a ligação direta falhou e a chamada passa pelo LiveKit, até esvaziar.
     relayed: HashSet<i64>,
 }
@@ -184,23 +188,35 @@ impl Hub {
         found
     }
 
-    /// Muda a chamada da conexão. Devolve os canais de onde a pessoa saiu e se há algo novo a contar.
-    fn set_call(&self, id: u64, user: i64, next: Option<InCall>) -> (Vec<i64>, bool) {
+    /// Muda a chamada da conexão. Devolve os canais de onde a pessoa saiu, se há algo novo a contar e se ela acabou de entrar.
+    fn set_call(&self, id: u64, user: i64, next: Option<InCall>) -> (Vec<i64>, bool, bool) {
         let mut board = self.board();
         if next.as_ref() == board.calls.get(&id).map(|(_, call)| call) {
-            return (Vec::new(), false);
+            return (Vec::new(), false, false);
         }
         // A pessoa fica em uma chamada só, mesmo com o app aberto em dois lugares.
         let old = board.calls.extract_if(|other, (person, _)| *other == id || (*person == user && next.is_some()));
         let mut from: Vec<i64> = old.map(|(_, (_, call))| call.channel).collect();
         let Some(next) = next else {
+            if !from.is_empty() {
+                board.entered.insert(user, Instant::now());
+            }
             board.forget_empty();
-            return (from, false);
+            return (from, false, false);
         };
+        let came = !from.contains(&next.channel) && board.entered.insert(user, Instant::now()).is_none_or(|at| at.elapsed() >= BETWEEN_ENTRANCES);
         from.retain(|channel| *channel != next.channel);
         board.calls.insert(id, (user, next));
         board.forget_empty();
-        (from, true)
+        (from, true, came)
+    }
+
+    /// Toca o som de entrada da pessoa para quem está na chamada, ela inclusive.
+    fn announce_entrance(&self, channel: i64, user: i64, sound: &str) {
+        let board = self.board();
+        if board.passes.get(&channel).and_then(|people| people.get(&user)) == Some(&true) {
+            board.tell_call(channel, &json!({ "type": "sound", "userId": user, "sound": sound, "entrance": true }));
+        }
     }
 
     fn call_of(&self, id: u64) -> Option<InCall> {
@@ -293,10 +309,17 @@ async fn tell(app: &App, channel: i64, event: Json) {
     app.hub.publish(&viewers, event);
 }
 
+/// O som que a pessoa escolheu tocar ao entrar, se escolheu.
+async fn entrance(app: &App, user: i64) -> Option<String> {
+    let connection = app.db.lease().await.ok()?;
+    let row = one(&connection, "SELECT entrance FROM users WHERE id = ?", args![user]).await.ok()??;
+    Some(string(&row, "entrance").to_owned()).filter(|sound| !sound.is_empty())
+}
+
 /// `dropped`: a conexão caiu, e a pessoa pode estar voltando.
 async fn set_call(app: &App, id: u64, user: i64, next: Option<InCall>, dropped: bool) {
     let event = next.as_ref().map(|next| (next.channel, next.event(user)));
-    let (from, changed) = app.hub.set_call(id, user, next);
+    let (from, changed, came) = app.hub.set_call(id, user, next);
     for channel in from {
         let mut event = left(user, channel);
         event["dropped"] = dropped.into();
@@ -304,6 +327,9 @@ async fn set_call(app: &App, id: u64, user: i64, next: Option<InCall>, dropped: 
     }
     if let (Some((channel, event)), true) = (event, changed) {
         tell(app, channel, event).await;
+        if came && let Some(sound) = entrance(app, user).await {
+            app.hub.announce_entrance(channel, user, &sound);
+        }
     }
 }
 
