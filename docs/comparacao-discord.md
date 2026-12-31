@@ -32,3 +32,11 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Tecla escolhida para o microfone.
 - [x] Aviso na barra de tarefas.
 - [x] Contador no ícone.
+- [x] Tela única de configurações, com menu ao lado.
+- [x] Conta: trocar a senha, ver os aparelhos conectados e desconectar qualquer um.
+- [x] Privacidade: quem pode começar conversa e quem pode pedir amizade.
+- [x] Conversa: modo compacto, esconder fotos e parar GIFs.
+- [x] Acessibilidade: reduzir movimento e aumentar o contraste.
+- [x] Atalhos trocáveis e modo streamer.
+- [x] Qualidade da câmera e da tela.
+- [ ] Prévia de links: o servidor teria que abrir o site de cada link que alguém manda.

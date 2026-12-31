@@ -990,7 +990,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_change_password();
     screen.until("recusar a senha errada", |home| home.get_error() != "" && !home.get_busy());
     // Pelo menu ao lado.
-    screen.click(100.0, 158.0);
+    screen.click(100.0, 138.0);
     assert_eq!((screen.home().get_panel(), screen.home().get_error(), screen.home().get_old_password()), (Panel::Privacy, "".into(), "".into()));
     screen.home().invoke_pick_talk_from(1);
     screen.until("só amigos conversam", |home| home.get_talk_from() == 1 && !home.get_busy());
