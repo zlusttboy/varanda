@@ -1950,6 +1950,7 @@ async fn who_moderates_moves_and_disconnects_people_in_calls() {
     let mut live = Live::open(&address, ana, None).await.unwrap();
     dona.enter(&json!(2)).await;
     live.enter(&json!(2)).await;
+    dona.until("voice", |event| event["userId"] == 2 && event["channelId"] == 2).await;
     // Ninguém mexe em quem está acima, nem manda para um canal de texto.
     assert_eq!((server.status("PUT", &path(1), ana, to.clone()).await, server.status("PUT", &path(2), owner, json!({ "channelId": 1 })).await), (403, 400));
     server.must("PUT", &path(2), owner, to).await;
