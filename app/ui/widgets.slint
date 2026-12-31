@@ -909,9 +909,6 @@ export component Check inherits FocusScope {
 }
 
 component Nothing inherits Text {
-    x: 24px;
-    y: 24px;
-    width: parent.width - 48px;
     color: Theme.soft;
     font-size: 14px;
     horizontal-alignment: center;
@@ -947,6 +944,8 @@ export component Picker inherits Sheet {
         height: parent.height - 56px;
 
         if Home.stickers.length == 0: Nothing {
+            y: 24px;
+            width: parent.width - 48px;
             text: Home.direct ? "Figurinhas só funcionam nos canais do servidor delas."
                 : Home.may-channels ? "Nenhuma figurinha neste servidor. Crie em Ajustes do servidor, Emojis e figurinhas."
                 : "Nenhuma figurinha neste servidor.";
@@ -991,6 +990,8 @@ export component Picker inherits Sheet {
         height: parent.height - 56px;
 
         if Home.gifs.length == 0: Nothing {
+            y: 24px;
+            width: parent.width - 48px;
             text: "Nenhum GIF guardado. Clique com o botão direito em um GIF da conversa e escolha Guardar GIF.";
         }
 
