@@ -131,7 +131,7 @@ impl Mesinha {
         home.set_camera_quality(settings.quality.camera);
         home.set_screen_quality(settings.quality.screen);
         home.set_screen_pace(settings.quality.pace);
-        home.set_screen_cost((settings.quality.shared().2 / 1_000_000) as i32);
+        home.set_screen_cost(settings.quality.shared().2.div_ceil(1_000_000) as i32);
         let rows = SHORTCUTS.iter().zip(&settings.shortcuts);
         view::sync(&self.lists.shortcuts, rows.map(|((label, _), keys)| FindItem { label: (*label).into(), note: shown(keys).into(), done: false }).collect());
     }
