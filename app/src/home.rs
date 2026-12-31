@@ -2491,7 +2491,7 @@ impl Mesinha {
             Panel::Friends => view::sync(&self.lists.persons, view::friends(&state.people, &state.online)),
             Panel::Person => {
                 let person = state.person(state.target).unwrap_or(&Value::Null);
-                home.set_card(view::card(person, &state.detail, state.online.contains(&state.target)));
+                home.set_person_card(view::card(person, &state.detail, state.online.contains(&state.target)));
                 home.set_target_name(text(person, "display_name").into());
                 home.set_target_detail(view::handle(person).into());
                 home.set_target_status(text(person, "status_text").into());

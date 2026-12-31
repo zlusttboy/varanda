@@ -30,7 +30,7 @@ const COLORS: [&[u32]; 8] = [
     &[0x162325, 0x15262b, 0x0b5f9c, 0x3d8fd0, 0x1a2628, 0xa22f2a, 0xde443b, 0xff9a90],
     &[0x0b0b0c, 0x4a4a4f, 0x8d8d94, 0xcfcfd6],
     &[0x08080a, 0xffffff],
-    &[0x07040f, 0x0c0733, 0x2a1180, 0x8a2f8f, 0xb58cf0, 0xe6d2ff],
+    &[0x07040f, 0x0c0733, 0x2a1180, 0x8a2f8f, 0xa47bea, 0xcbaaff],
     &[0x040405, 0x0b0b0d, 0x1b1c1f, 0x6d7078, 0xf3f4f6, 0x9a9da5, 0x1c1d20, 0x08080a, 0xdcdee3],
 ];
 /// Luz que cada fundo joga na moldura do cartão de entrada.
@@ -275,6 +275,19 @@ pub fn stir(x: f32, y: f32) {
     POOL.with_borrow_mut(|pool| pool.stir(x, y));
 }
 
+/// Escurece atrás da marca e da barra de título, que são brancas e sumiriam nas partes claras.
+fn shelter(sketch: &mut Sketch) {
+    let (width, height) = (sketch.width, sketch.height);
+    for (at, pixel) in sketch.pixels.iter_mut().enumerate() {
+        let (u, v) = ((at % width) as f32 / width as f32, (at / width) as f32 / height as f32);
+        let (across, down) = ((u - 0.5) / 0.30, (v - 0.24) / 0.15);
+        let near = (-(across * across + down * down)).exp();
+        let above = (1.0 - v / 0.09).clamp(0.0, 1.0);
+        let keep = 1.0 - (0.74 * near).max(0.45 * above);
+        *pixel = pixel.map(|part| (f32::from(part) * keep) as u8);
+    }
+}
+
 /// Fundo parado e escuro da sala da chamada, diferente em cada canal.
 pub fn ambience(seed: i32, width: f32, height: f32) -> Image {
     let (width, height) = (width.clamp(2.0, 4096.0) as u32, height.clamp(2.0, 4096.0) as u32);
@@ -291,6 +304,9 @@ pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32) ->
     let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
     let mut from = sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene]));
     POOL.with_borrow_mut(|pool| pool.liquefy(&mut from));
+    if scene == ETHER || scene == CHROME {
+        shelter(&mut from);
+    }
     glass::freeze(Frost::under(&from, width));
     Image::from_rgb8(stretch(&from, width, height, scene != DOTS))
 }
@@ -570,6 +586,19 @@ mod tests {
             assert_eq!((first.width(), first.height()), (1440, 900));
             assert!(first.as_bytes() != later.as_bytes(), "{name} ficou parado");
             assert!(first.as_slice().iter().any(|pixel| pixel.r > 90 || pixel.b > 90), "{name} saiu escuro");
+        }
+    }
+
+    #[test]
+    fn the_white_logo_shows_over_the_liquid_backdrops() {
+        for scene in [ETHER, CHROME] {
+            for time in 0..12 {
+                let picture = backdrop(scene, 1100, 720, 1.0, 20.0 + time as f32 * 5.0).to_rgb8().unwrap();
+                // Onde ficam as letras da marca.
+                let lights = (140..210).step_by(7).flat_map(|y| (345..765).step_by(7).map(move |x| y * 1100 + x)).map(|at| picture.as_slice()[at]);
+                let brightest = lights.map(|pixel| f32::from(pixel.r) * 0.3 + f32::from(pixel.g) * 0.59 + f32::from(pixel.b) * 0.11).fold(0.0, f32::max);
+                assert!(brightest < 150.0, "{}: {brightest}", SCENES[scene]);
+            }
         }
     }
 

@@ -1016,7 +1016,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     for (frame, name) in ["neon", "espinhos", "derretendo", "chamas", "cristais", "nuvens"].into_iter().enumerate() {
         looks(json!({ "top": "#1e3a8a", "bottom": "#0b0b0c", "ink": "#0ea5e9", "frame": frame + 1, "ring": frame + 1, "plate": 3, "font": 4 }));
         screen.home().invoke_open_panel(Panel::Person, 2);
-        screen.until("ver o cartão dela", |home| home.get_card().dress.frame == frame as i32 + 1);
+        screen.until("ver o cartão dela", |home| home.get_person_card().dress.frame == frame as i32 + 1);
         screen.photo(&format!("cartao-{name}"), 1100, 900);
     }
     screen.home().invoke_close_panel();
