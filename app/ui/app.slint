@@ -334,6 +334,7 @@ component Inside inherits Rectangle {
     }
 
     if root.members-open && !Home.with-peer: Members {
+        over: !root.roomy;
         x: root.width - self.width;
         y: 49px;
         width: root.members-width;
@@ -341,6 +342,7 @@ component Inside inherits Rectangle {
     }
 
     if root.members-open && Home.with-peer: Profile {
+        over: !root.roomy;
         x: root.width - self.width;
         y: 49px;
         width: root.members-width;

@@ -3036,7 +3036,7 @@ component Settings inherits Rectangle {
     property <Panel> page: Home.panel;
     property <length> room: min(680px, root.width - 236px - 128px);
 
-    background: Theme.wall;
+    background: Theme.wall.with-alpha(1);
     init => { keys.focus(); }
     // O campo que tinha o teclado some com a página.
     changed page => {
@@ -3045,6 +3045,24 @@ component Settings inherits Rectangle {
     }
 
     TouchArea { }
+
+    // O mesmo fundo do app, na mesma altura; a conversa fica escondida atrás dele.
+    if Theme.pictured: Rectangle {
+        clip: true;
+
+        Image {
+            y: -root.absolute-position.y;
+            width: root.width;
+            height: root.height + root.absolute-position.y;
+            source: Home.wallpaper;
+            image-fit: fill;
+            accessible-role: none;
+        }
+
+        Rectangle {
+            background: Theme.wall;
+        }
+    }
 
     keys := FocusScope {
         focus-on-click: false;

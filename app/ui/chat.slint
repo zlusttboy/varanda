@@ -1330,7 +1330,7 @@ component ReadOnly inherits Text {
 
 /// Tópico aberto ao lado da conversa.
 export component Thread inherits Rectangle {
-    background: Theme.wall;
+    background: Theme.wall.with-alpha(1);
 
     // Em janela estreita, ele fica por cima da conversa.
     TouchArea { }

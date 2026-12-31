@@ -1030,6 +1030,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_panel(Panel::Looks, 0);
     screen.photo("config-aparencia", 1100, 1000);
     screen.home().invoke_close_panel();
+    screen.home().invoke_open_thread(last(&screen.home()).unwrap().id);
+    screen.until("abrir o tópico sobre o fundo", |home| home.get_thread_loaded());
+    screen.photo("fundo-topico-estreita", 800, 660);
+    screen.home().invoke_close_thread();
+    screen.home().invoke_close_panel();
     screen.home().invoke_pick_wall(0);
     screen.until("tirar o fundo", |home| home.get_wall() == 0 && home.get_wallpaper().size().width == 0);
     std::fs::remove_dir_all(folder).unwrap();

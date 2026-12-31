@@ -17,8 +17,8 @@ pub const FONTS: [(&str, &str); 8] = [
     ("Convite", "Gabriola"),
 ];
 /// Cores para o cartão e o nome.
-pub const TONES: [&str; 16] = [
-    "#0b0b0c", "#f5f5f7", "#5b2bff", "#b7a2ff", "#ff2d95", "#ff9ffc", "#d6336c", "#7a0026", "#f23f43", "#ff7a1a", "#f5c04e", "#23a55a", "#7cff67", "#0ea5e9", "#1e3a8a", "#5a1236",
+pub const TONES: [&str; 15] = [
+    "#0b0b0c", "#f5f5f7", "#5b2bff", "#b7a2ff", "#ff2d95", "#ff9ffc", "#d6336c", "#7a0026", "#f23f43", "#ff7a1a", "#f5c04e", "#23a55a", "#7cff67", "#0ea5e9", "#1e3a8a",
 ];
 
 fn chance(seed: i32) -> f32 {
@@ -73,7 +73,7 @@ fn ornament(kind: i32, spot: &Spot, ink: [f32; 3]) -> Option<([f32; 3], f32)> {
             // Escorre para baixo: por dentro em cima, por fora embaixo.
             let (reach, depth) = if down < 0.0 { (long * bump * -down, -out) } else { (long * bump * down, out) };
             let far = depth - reach.max(room * 0.1);
-            let shine = (-((at - 0.32) * size / 3.0).powi(2)).exp() * 0.7;
+            let shine = (-((at - 0.32) * size / 3.0).powi(2)).exp() * 0.7 * down.abs();
             (depth > -room * 0.16 && far < 0.5).then(|| (mix(mix(ink, dark, (depth / room).clamp(0.0, 0.5)), [255.0; 3], shine), edge(far)))
         }
         4 => {

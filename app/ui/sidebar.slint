@@ -874,7 +874,10 @@ component Edge inherits Rectangle {
 }
 
 export component Members inherits Rectangle {
-    background: Theme.wall;
+    /// Está por cima da conversa: nada pode aparecer através.
+    in property <bool> over;
+
+    background: root.over ? Theme.wall.with-alpha(1) : Theme.wall;
 
     ScrollView {
         content-width: self.visible-width;
@@ -895,7 +898,10 @@ export component Members inherits Rectangle {
 
 /// Cartão da outra pessoa, na conversa a dois.
 export component Profile inherits Rectangle {
-    background: Theme.wall;
+    /// Está por cima da conversa: nada pode aparecer através.
+    in property <bool> over;
+
+    background: root.over ? Theme.wall.with-alpha(1) : Theme.wall;
 
     ScrollView {
         content-width: self.visible-width;
