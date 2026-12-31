@@ -35,7 +35,7 @@ pub const PERMS: [(i64, &str); 12] = [
     (MANAGE_ROLES, "Criar e mudar cargos"),
     (KICK, "Expulsar pessoas"),
     (BAN, "Banir pessoas"),
-    (MUTE, "Silenciar pessoas"),
+    (MUTE, "Silenciar, mover e desconectar pessoas"),
     (ADMIN, "Administrar tudo"),
 ];
 
@@ -354,6 +354,8 @@ pub struct Scene<'a> {
     pub may_send: bool,
     pub pictures: &'a HashMap<String, Option<Image>>,
     pub today: DateTime<Local>,
+    /// Pessoas que a dona da conta ignora.
+    pub ignored: &'a HashSet<i64>,
     /// Mensagens com o spoiler à vista.
     pub revealed: &'a HashSet<i64>,
 }
@@ -423,6 +425,16 @@ fn poll(row: &Value, me: i64) -> (Vec<OptionItem>, String) {
     (items.collect(), if row["multiple"] == true { format!("{count} Dá para marcar mais de uma.") } else { count })
 }
 
+/// A mensagem de quem é ignorado, sem nada do que ela dizia.
+fn masked(row: &Value) -> Value {
+    let mut row = row.clone();
+    row["body"] = "Mensagem escondida, de alguém que você ignora.".into();
+    for field in ["files", "reactions", "poll", "reply"] {
+        row[field] = Value::Null;
+    }
+    row
+}
+
 /// Mensagens na ordem em que aparecem. `state` só existe nas que ainda não chegaram ao servidor.
 pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec<MessageItem> {
     let Scene { detail, me, .. } = *scene;
@@ -431,6 +443,8 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
     let (stickers, emojis): (Vec<Value>, Vec<Value>) = list(detail, "emojis").iter().cloned().partition(|emoji| int(emoji, "sticker") == 1);
     let mut last: Option<(i64, i64)> = None;
     for row in rows {
+        let hidden = scene.ignored.contains(&int(row, "author_id")).then(|| masked(row));
+        let row = hidden.as_ref().unwrap_or(row);
         let (author, at) = (int(row, "author_id"), int(row, "created_at"));
         let new_day = last.is_none_or(|(_, before)| when(before).date_naive() != when(at).date_naive());
         let shade = name_color(detail, author);

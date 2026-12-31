@@ -28,6 +28,10 @@ impl State {
         list(&self.detail, "roles").iter().filter(has).map(|role| int(role, "position")).max().unwrap_or(0)
     }
 
+    pub(super) fn holds_role(&self, role: i64, person: i64) -> bool {
+        list(&self.detail, "memberRoles").iter().any(|row| int(row, "role_id") == role && int(row, "user_id") == person)
+    }
+
     /// O que dá para fazer com a pessoa, entre expulsar, banir e silenciar. O servidor confere de novo.
     pub(super) fn powers(&self, person: i64) -> i64 {
         let here = !self.direct && find(list(&self.detail, "members"), person).is_some();

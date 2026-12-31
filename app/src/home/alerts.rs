@@ -118,7 +118,7 @@ impl Mesinha {
 
     /// Mensagem nova, para quem está em outra janela.
     pub(super) fn heard_alert(&self, event: &Value) {
-        if self.awake.get() || self.has("streamer") {
+        if self.awake.get() || self.has("streamer") || self.settings.borrow().marked("ignored", int(event, "authorId")) {
             return;
         }
         self.state.borrow_mut().alerted =

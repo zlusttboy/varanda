@@ -8,7 +8,7 @@ use crate::auth::{VALID_INVITE, hash_token, new_code, new_token, now};
 use crate::db::{Row, all, args, begin, int, number, one, run, string};
 use crate::errors::{Result, fail, text};
 use crate::manage::{audit, require_lower};
-use crate::permissions::{ADMIN, Access, BAN, KICK, MUTE};
+use crate::permissions::{ADMIN, Access, BAN, CONNECT, KICK, MUTE};
 
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
@@ -103,6 +103,25 @@ pub async fn mute(connection: &Connection, user: i64, space: i64, target: i64, b
     let name = name_of(connection, target).await?;
     let action = if minutes > 0 { format!("silenciou {name} por {}", length(minutes)) } else { format!("encerrou o silêncio de {name}") };
     audit(connection, space, user, &action).await
+}
+
+/// Confere se dá para tirar a pessoa da chamada `from` ou, com `to`, levá-la para outro canal. Devolve o nome dele.
+pub async fn move_in_call(connection: &Connection, user: i64, space: i64, target: i64, from: Option<i64>, to: Option<i64>) -> Result<String> {
+    let access = require_below(connection, user, space, target, MUTE).await?;
+    let voice = "SELECT name FROM channels WHERE id = ? AND space_id = ? AND kind = 'voice'";
+    if one(connection, voice, args![from, space]).await?.is_none() {
+        return Err(fail(StatusCode::NOT_FOUND, "Essa pessoa não está em chamada neste servidor."));
+    }
+    let name = name_of(connection, target).await?;
+    let Some(to) = to else {
+        audit(connection, space, user, &format!("desconectou {name} da chamada")).await?;
+        return Ok(String::new());
+    };
+    let place = one(connection, voice, args![to, space]).await?.filter(|_| access.can(target, to, CONNECT));
+    let place = place.ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Essa pessoa não pode entrar nesse canal."))?;
+    let place = string(&place, "name").to_owned();
+    audit(connection, space, user, &format!("moveu {name} para {place}")).await?;
+    Ok(place)
 }
 
 /// Do mais novo para o mais antigo. `more` diz se há registros antes destes.

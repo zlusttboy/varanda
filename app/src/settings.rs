@@ -1,6 +1,6 @@
 //! Ajustes deste computador, em um arquivo de poucas letras na pasta de dados do Windows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -42,6 +42,11 @@ pub struct Settings {
     pub shortcuts: Vec<String>,
     /// Quantas vezes a pessoa usou cada emoji.
     pub emojis: HashMap<String, i32>,
+    /// Quem a pessoa marcou, por marca: hushed (não ouve), quiet (sem sons do painel), blind (sem vídeo) e ignored.
+    pub marks: HashMap<String, HashSet<i64>>,
+    /// Anotações sobre os outros.
+    // shortcut: ficam neste computador; levar ao servidor se alguém usar dois.
+    pub notes: HashMap<i64, String>,
     /// Em por cento, só de quem não está no normal.
     pub volumes: HashMap<i64, i32>,
     /// Fechar a janela fecha o programa, em vez de ele ficar ao lado do relógio.
@@ -100,6 +105,8 @@ impl Settings {
             },
             shortcuts: SHORTCUTS.iter().enumerate().map(|(index, (_, usual))| saved["atalhos"][index].as_str().unwrap_or(usual).to_owned()).collect(),
             emojis: serde_json::from_value(saved["emojis"].clone()).unwrap_or_default(),
+            marks: serde_json::from_value(saved["marcas"].clone()).unwrap_or_default(),
+            notes: serde_json::from_value(saved["notas"].clone()).unwrap_or_default(),
             volumes: volumes.collect(),
             closes: saved["fechar"] == true,
             explained: saved["explicado"] == true,
@@ -108,6 +115,15 @@ impl Settings {
             no_overlay: saved["semOverlay"] == true,
             places: serde_json::from_value(saved["quadros"].clone()).map(Places).unwrap_or_default(),
         }
+    }
+
+    pub fn marked(&self, mark: &str, person: i64) -> bool {
+        self.marks.get(mark).is_some_and(|people| people.contains(&person))
+    }
+
+    /// Altura da voz de alguém: 1 é o normal.
+    pub fn loudness(&self, person: i64) -> f32 {
+        if self.marked("hushed", person) { 0.0 } else { self.volumes.get(&person).copied().unwrap_or(100) as f32 / 100.0 }
     }
 
     pub fn has(&self, option: &str) -> bool {
@@ -119,7 +135,7 @@ impl Settings {
         let Gadgets { microphone, speaker, camera } = &self.gadgets;
         let tuning = &self.tuning;
         let saved = json!({
-            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter, "emojis": self.emojis,
+            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter, "emojis": self.emojis, "marcas": self.marks, "notas": self.notes,
             "opcoes": self.options, "qualidadeCamera": self.quality.camera, "qualidadeTela": self.quality.screen, "quadrosTela": self.quality.pace, "atalhos": self.shortcuts,
             "som": {
                 "microfone": tuning.microphone, "saida": tuning.speaker, "painel": tuning.board, "corte": tuning.gate,

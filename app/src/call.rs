@@ -172,6 +172,8 @@ pub struct Setup {
 pub struct Sight {
     frames: Mutex<HashMap<Key, SharedPixelBuffer<Rgba8Pixel>>>,
     fits: Mutex<HashMap<Key, (u32, u32)>>,
+    /// Pessoas de quem a câmera não aparece.
+    pub blind: Mutex<HashSet<i64>>,
 }
 
 impl Sight {
@@ -185,6 +187,10 @@ impl Sight {
 
     fn size(&self, key: Key) -> (u32, u32) {
         locked(&self.fits).get(&key).copied().unwrap_or((320, 180))
+    }
+
+    fn shut(&self, key: Key) -> bool {
+        !key.screen && locked(&self.blind).contains(&key.person)
     }
 
     /// Devolve se a janela já tinha buscado a anterior.
@@ -565,6 +571,9 @@ impl Call {
                 let mut video = NativeVideoStream::new(track);
                 tokio::spawn(async move {
                     while let Some(frame) = video.next().await {
+                        if sight.shut(key) {
+                            continue;
+                        }
                         if sight.put(key, picture(&mut frame.buffer.to_i420(), sight.size(key), false)) && news.send(News::Frame(key)).is_err() {
                             return;
                         }
@@ -665,6 +674,9 @@ impl Call {
                 tokio::spawn(async move {
                     let mut asked = None;
                     while let Some(frame) = video.next().await {
+                        if sight.shut(key) {
+                            continue;
+                        }
                         let size = sight.size(key);
                         let quality = match size.1 {
                             0..=200 => VideoQuality::Low,

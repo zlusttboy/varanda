@@ -63,7 +63,7 @@ pub async fn alert(connection: &Connection, seen: &Seen) -> Result<Vec<(Vec<i64>
     let body: String = string(message, "body").chars().take(MAX_BODY).collect();
     let body = if body.is_empty() { "Enviou um arquivo".into() } else { body };
     let event = |title: String| {
-        json!({ "type": "alert", "spaceId": seen.access.id, "channelId": channel, "direct": seen.access.direct, "title": title, "body": body })
+        json!({ "type": "alert", "spaceId": seen.access.id, "channelId": channel, "authorId": author, "direct": seen.access.direct, "title": title, "body": body })
     };
     let both = [(named, event(title(&format!("{name} chamou você")))), (rest, event(title(name)))];
     Ok(both.into_iter().filter(|(people, _)| !people.is_empty()).collect())

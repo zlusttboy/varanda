@@ -466,6 +466,7 @@ struct Lists {
     programs: Rc<VecModel<CheckItem>>,
     hints: Rc<VecModel<HintItem>>,
     menu: Rc<VecModel<DeedItem>>,
+    more: Rc<VecModel<DeedItem>>,
     emojis: Rc<VecModel<EmojiItem>>,
     stickers: Rc<VecModel<EmojiItem>>,
     palette: Rc<VecModel<PickItem>>,
@@ -598,6 +599,7 @@ impl Mesinha {
         home.set_finds(self.lists.finds.clone().into());
         home.set_own_emojis(self.lists.emojis.clone().into());
         home.set_menu_items(self.lists.menu.clone().into());
+        home.set_menu_more_items(self.lists.more.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
         home.set_entrances(names_after("Nenhum", crate::sound::SOUNDS.iter().map(|(_, label)| *label)));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
@@ -658,6 +660,10 @@ impl Mesinha {
         on!(home.on_menu, |this, kind, target, x, y| this.open_menu(&kind, target.into(), x, y));
         on!(home.on_close_menu, |this| this.close_menu());
         on!(home.on_pick_menu, |this, index| this.pick_menu(index as usize));
+        on!(home.on_pick_more, |this, index| this.pick_more(index as usize));
+        on!(home.on_open_more, |this, index| this.open_more(index));
+        on!(home.on_change_menu_volume, |this, volume| this.change_menu_volume(volume));
+        on!(home.on_save_note, |this, note| this.save_note(&note));
         on!(home.on_react, |this, message, emoji| this.react(message.into(), &emoji));
         on!(home.on_vote, |this, message, option| this.vote(message.into(), option.into()));
         on!(home.on_open_thread, |this, message| this.open_thread(message.into()));
@@ -702,7 +708,7 @@ impl Mesinha {
             })
         });
         on!(home.on_join, |this, code| {
-            this.act(Method::POST, "/api/invites/accept".into(), json!({ "code": code.as_str() }), |this, reply| {
+            this.act(Method::POST, "/api/invites/accept".into(), json!({ "code": code.rsplit('/').next() }), |this, reply| {
                 this.close_panel();
                 this.open_space(int(&reply, "spaceId"));
             })
@@ -1023,6 +1029,10 @@ impl Mesinha {
                     return self.paint();
                 }
             }
+            "call.move" => {
+                drop(state);
+                return self.moved(&event);
+            }
             "voice" => {
                 drop(state);
                 return self.heard_voice(&event);
@@ -1085,7 +1095,7 @@ impl Mesinha {
             }
             "typing" => {
                 let person = int(&event, "userId");
-                if !here(&state, int(&event, "channelId")) || person == state.me {
+                if !here(&state, int(&event, "channelId")) || person == state.me || self.settings.borrow().marked("ignored", person) {
                     return;
                 }
                 state.typing.insert(person, (text(&event, "name").to_owned(), Instant::now()));
@@ -1197,16 +1207,20 @@ impl Mesinha {
             let people = this.call(Method::GET, "/api/people".into(), Value::Null).await;
             let directs = this.call(Method::GET, "/api/direct".into(), Value::Null).await;
             let (Ok(people), Ok(directs)) = (people, directs) else { return };
-            let direct = {
+            let (direct, known) = {
                 let mut state = this.state.borrow_mut();
                 if state.me == 0 || state.circle_asked != asked {
                     return;
                 }
+                let known: Option<HashSet<i64>> = state.circle_loaded.then(|| state.directs.iter().map(|direct| int(direct, "channel_id")).collect());
                 state.people = people;
                 state.directs = list(&directs, "direct").to_vec();
                 state.circle_loaded = true;
-                state.direct
+                (state.direct, known)
             };
+            if let Some(known) = known {
+                this.ring_new(&known);
+            }
             if direct && !this.show_direct() {
                 this.open_direct(0);
             }
@@ -1997,7 +2011,17 @@ impl Mesinha {
             this.home(|home| home.set_busy(false));
             match reply {
                 Ok(reply) => done(&this, reply),
-                Err(message) => this.home(|home| home.set_error(message.into())),
+                Err(message) => {
+                    let mut panel = Panel::None;
+                    this.home(|home| {
+                        panel = home.get_panel();
+                        home.set_error(message.as_str().into());
+                    });
+                    // Pedido feito por um menu, sem painel onde mostrar o erro.
+                    if panel == Panel::None {
+                        this.tell(&message);
+                    }
+                }
             }
             this.paint();
         });
@@ -2028,6 +2052,7 @@ impl Mesinha {
             home.set_friend_name(Default::default());
             home.set_search_note(Default::default());
             home.set_choosing_shortcut(-1);
+            home.set_join_code(Default::default());
             home.set_results_more(false);
             // As listas do painel precisam estar prontas antes de ele aparecer.
             self.paint_panel(home, panel);
@@ -2091,6 +2116,7 @@ impl Mesinha {
     fn with_person(&self, what: &str, person: i64) {
         let (method, path) = match what {
             "talk" => return self.talk_to(json!({ "userIds": [person] })),
+            "call" => return self.call_person(person),
             "befriend" => {
                 let username = self.state.borrow().person(person).map(|person| text(person, "username").to_owned());
                 return self.ask_friend(&username.unwrap_or_default());
@@ -2352,6 +2378,7 @@ impl Mesinha {
             home.set_may_go_on(state.trail.has(1));
             view::sync(&self.lists.members, members);
             self.paint_picker(state);
+            let ignored = self.settings.borrow().marks.get("ignored").cloned().unwrap_or_default();
             let scene = Scene {
                 detail: &state.detail,
                 me: state.me,
@@ -2360,6 +2387,7 @@ impl Mesinha {
                 pictures: &state.pictures,
                 today: Local::now(),
                 revealed: &state.revealed,
+                ignored: &ignored,
             };
             for (side, messages, files) in [(false, &self.lists.messages, &self.lists.files), (true, &self.lists.aside, &self.lists.aside_files)] {
                 let key = state.key(side);
@@ -2454,6 +2482,7 @@ impl Mesinha {
                 home.set_target_bio(text(person, "bio").into());
                 home.set_target_presence(view::presence(person, state.online.contains(&state.target)));
                 home.set_target_roles(view::roles(&state.detail, state.target).into());
+                home.set_note(self.settings.borrow().notes.get(&state.target).map_or("", String::as_str).into());
                 home.set_target_tie(state.tie(state.target).into());
                 self.paint_moderation(home, panel, &state);
             }
@@ -2473,6 +2502,10 @@ impl Mesinha {
                 view::sync(&self.lists.persons, view::group(group, state.me, &state.online));
             }
             Panel::Alerts => self.paint_alerts(home, &state),
+            Panel::Note => {
+                home.set_target_name(state.person(state.target).map_or("", |person| text(person, "display_name")).into());
+                home.set_note(self.settings.borrow().notes.get(&state.target).map_or("", String::as_str).into());
+            }
             Panel::Forward => self.paint_forward(home, &mut state),
             Panel::Bans | Panel::Invites | Panel::Audit | Panel::Bots => self.paint_moderation(home, panel, &state),
             _ => self.paint_call_panel(home, panel, &state),

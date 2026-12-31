@@ -40,9 +40,16 @@ pub(super) struct Calling {
     orders: Option<UnboundedSender<Order>>,
     sight: Arc<Sight>,
     pub turn: u64,
+    /// Quando ela ligou.
+    since: Option<Instant>,
 }
 
 impl Calling {
+    /// Se a pessoa está calada e se não ouve.
+    pub fn quiet(&self) -> (bool, bool) {
+        (self.muted, self.deafened)
+    }
+
     pub fn order(&self, order: Order) {
         if let Some(orders) = &self.orders {
             // Falha só se a chamada acabou agora mesmo, e o aviso já está a caminho.
@@ -105,12 +112,27 @@ impl Mesinha {
     }
 
     pub(super) fn join_call(&self, channel: i64) {
+        self.enter_call(channel, None);
+    }
+
+    /// Alguém com esse poder levou a pessoa para outro canal, que pode ser de um servidor que não está aberto.
+    pub(super) fn moved(&self, event: &Value) {
+        if self.state.borrow().call.is_none() {
+            return;
+        }
+        let name = text(event, "name");
+        self.enter_call(int(event, "channelId"), Some((int(event, "spaceId"), name.to_owned())));
+        self.tell(&format!("Você foi levado para {name}."));
+    }
+
+    fn enter_call(&self, channel: i64, known: Option<(i64, String)>) {
         self.end_call("");
         let turn = {
             let mut state = self.state.borrow_mut();
             let direct = state.directs.iter().find(|direct| int(direct, "channel_id") == channel);
             let (place, title) = match direct {
                 Some(direct) => (id(direct), view::direct_name(direct, state.me)),
+                None if known.is_some() => known.unwrap_or_default(),
                 None => (state.space, state.channel_row(channel).map(|row| text(row, "name").to_owned()).unwrap_or_default()),
             };
             let direct = direct.is_some();
@@ -160,6 +182,7 @@ impl Mesinha {
 
     fn connect_call(&self, channel: i64, turn: u64) {
         self.await_mute(turn, false);
+        self.time_call(turn);
         let this = self.clone();
         self.spawn(async move {
             let pass = this.call(Method::POST, format!("/api/channels/{channel}/call"), Value::Null).await;
@@ -186,12 +209,13 @@ impl Mesinha {
                     speak: call.speak,
                     muted: call.muted || call.deafened,
                     talk_key: settings.talk_key,
-                    volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
+                    volumes: settings.volumes.keys().chain(settings.marks.get("hushed").into_iter().flatten()).map(|person| (*person, settings.loudness(*person))).collect(),
                     gadgets: settings.gadgets,
                     tuning: settings.tuning,
                     quality: settings.quality,
                     allowed,
                 };
+                *sound::locked(&call.sight.blind) = settings.marks.get("blind").cloned().unwrap_or_default();
                 let (sender, news) = unbounded_channel();
                 (setup, (wanted, sender), news, call.sight.clone())
             };
@@ -211,9 +235,23 @@ impl Mesinha {
         });
     }
 
+    /// Conta o tempo na barra, enquanto a chamada `turn` durar.
+    fn time_call(&self, turn: u64) {
+        let Some(since) = self.state.borrow().call.as_ref().filter(|call| call.turn == turn).map(|call| call.since) else { return };
+        let spent = since.map_or(0, |since| since.elapsed().as_secs());
+        let (hours, minutes, seconds) = (spent / 3600, spent / 60 % 60, spent % 60);
+        let shown = if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") };
+        self.home(|home| home.set_call_time(shown.into()));
+        let this = self.clone();
+        Timer::single_shot(Duration::from_secs(1), move || this.time_call(turn));
+    }
+
     fn call_news(&self, news: News) {
         match news {
-            News::On | News::Back => self.with_call(|call| call.status = 1),
+            News::On | News::Back => self.with_call(|call| {
+                call.status = 1;
+                call.since.get_or_insert_with(Instant::now);
+            }),
             News::Reconnecting => self.with_call(|call| call.status = 2),
             News::Speaking(people) => return self.with_call(|call| call.speaking = people),
             News::Frame(key) => return self.show_frame(key),
@@ -402,6 +440,7 @@ impl Mesinha {
     /// `voice`: alguém entrou, mudou ou saiu de uma chamada.
     pub(super) fn heard_voice(&self, event: &Value) {
         let (person, channel) = (int(event, "userId"), int(event, "channelId"));
+        let ignored = self.settings.borrow().marked("ignored", person);
         let ring = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
@@ -424,7 +463,7 @@ impl Mesinha {
             }
             let direct = state.directs.iter().any(|direct| int(direct, "channel_id") == channel);
             let busy = state.call.as_ref().is_some_and(|call| call.channel == channel);
-            let ring = empty && direct && !busy && person != state.me && !event["state"].is_null() && state.level(channel) != "none";
+            let ring = empty && direct && !busy && person != state.me && !event["state"].is_null() && state.level(channel) != "none" && !ignored;
             if ring {
                 state.ringing = channel;
                 state.ringer = person;
@@ -437,6 +476,26 @@ impl Mesinha {
             self.ring(channel, RINGS);
         }
         self.paint();
+    }
+
+    /// Uma conversa nova pode chegar já com a ligação de quem a abriu: o aviso da chamada vem antes da conversa.
+    pub(super) fn ring_new(&self, known: &HashSet<i64>) {
+        let found = {
+            let mut state = self.state.borrow_mut();
+            let new = |channel: &i64| !known.contains(channel) && state.directs.iter().any(|direct| int(direct, "channel_id") == *channel);
+            let busy = state.call.as_ref().map_or(0, |call| call.channel);
+            let found = state.calls.iter().find(|(person, (channel, _))| **person != state.me && *channel != busy && new(channel)).map(|(person, (channel, _))| (*person, *channel));
+            let found = found.filter(|(person, _)| !self.settings.borrow().marked("ignored", *person));
+            if let Some((person, channel)) = found {
+                state.ringing = channel;
+                state.ringer = person;
+            }
+            found
+        };
+        if let Some((_, channel)) = found {
+            self.alert_ringing();
+            self.ring(channel, RINGS);
+        }
     }
 
     fn ring(&self, channel: i64, left: u32) {
@@ -469,6 +528,9 @@ impl Mesinha {
     pub(super) fn heard_sound(&self, event: &Value) {
         let name = text(event, "sound");
         if event["entrance"] == true && self.settings.borrow().tuning.silent.iter().any(|silent| silent == "entrar") {
+            return;
+        }
+        if self.settings.borrow().marked("quiet", int(event, "userId")) {
             return;
         }
         if let Some(call) = &self.state.borrow().call {
@@ -603,13 +665,56 @@ impl Mesinha {
 
     pub(super) fn set_volume(&self, volume: i32) {
         let person = self.state.borrow().target;
+        self.set_volume_of(person, volume);
+    }
+
+    pub(super) fn set_volume_of(&self, person: i64, volume: i32) {
         let volume = volume.clamp(0, 200);
         {
             let mut settings = self.settings.borrow_mut();
             if volume == 100 { settings.volumes.remove(&person) } else { settings.volumes.insert(person, volume) };
             settings.save();
         }
-        self.with_call(|call| call.order(Order::Volume(person, volume as f32 / 100.0)));
+        self.hear_person(person);
+    }
+
+    fn hear_person(&self, person: i64) {
+        let loud = self.settings.borrow().loudness(person);
+        self.with_call(|call| call.order(Order::Volume(person, loud)));
+    }
+
+    /// Marca ou desmarca alguém: hushed, quiet, blind ou ignored. Só vale para quem marcou, e a pessoa não fica sabendo.
+    pub(super) fn mark_person(&self, mark: &str, person: i64) {
+        let blind = {
+            let mut settings = self.settings.borrow_mut();
+            let people = settings.marks.entry(mark.to_owned()).or_default();
+            if !people.remove(&person) {
+                people.insert(person);
+            }
+            settings.save();
+            settings.marks.get("blind").cloned().unwrap_or_default()
+        };
+        self.with_call(|call| {
+            call.pictures.retain(|key, _| key.screen || !blind.contains(&key.person));
+            *sound::locked(&call.sight.blind) = blind;
+        });
+        self.hear_person(person);
+    }
+
+    /// Abre a conversa a dois e liga.
+    pub(super) fn call_person(&self, person: i64) {
+        self.act(Method::POST, "/api/direct".into(), json!({ "userIds": [person] }), |this, reply| {
+            this.close_panel();
+            let (this, direct, channel) = (this.clone(), id(&reply), int(&reply, "channelId"));
+            this.clone().spawn(async move {
+                // Uma conversa que acabou de nascer ainda não está na lista, e a chamada precisa do nome dela.
+                if let Ok(reply) = this.call(Method::GET, "/api/direct".into(), Value::Null).await {
+                    this.state.borrow_mut().directs = list(&reply, "direct").to_vec();
+                }
+                this.open_direct(direct);
+                this.join_call(channel);
+            });
+        });
     }
 
     // Tela

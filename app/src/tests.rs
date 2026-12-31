@@ -854,7 +854,38 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert!(!channel(&screen.home(), "geral").unwrap().unread);
     screen.home().invoke_menu("person".into(), 2, 900.0, 200.0);
     screen.photo("menu-pessoa", 1440, 900);
+    let labels: Vec<String> = screen.home().get_menu_items().iter().map(|item| item.label.into()).collect();
+    for label in ["Perfil", "Mencionar", "Mensagem", "Iniciar chamada", "Adicionar nota", "Adicionar amigo", "Ignorar", "Bloquear", "Cargos", "Copiar usuário"] {
+        assert!(labels.iter().any(|shown| shown == label), "falta {label}: {labels:?}");
+    }
+    // Fora da chamada, não há volume.
+    assert!(!labels.iter().any(|label| label == "Volume"));
+    let branch = labels.iter().position(|label| label == "Cargos").unwrap() as i32;
+    screen.home().invoke_open_more(branch);
+    assert_eq!((screen.home().get_menu_more(), screen.home().get_menu_more_items().row_data(0).unwrap().kind), (branch, 1));
+    screen.photo("menu-pessoa-cargos", 1440, 900);
+    let given = screen.home().get_menu_more_items().row_data(0).unwrap().on;
+    for wanted in [!given, given] {
+        screen.home().invoke_pick_more(0);
+        assert!(screen.home().get_menu_open() && screen.home().get_menu_more_items().row_data(0).unwrap().on == wanted);
+        screen.until("trocar o cargo", |home| !home.get_busy());
+    }
     screen.home().invoke_close_menu();
+    // Nota e ignorar valem só para quem fez.
+    pick("person", 2, "Adicionar nota");
+    screen.turn();
+    screen.write("faz aniversário em maio");
+    screen.press(Key::Return);
+    screen.home().invoke_open_panel(Panel::Person, 2);
+    assert_eq!(screen.home().get_note(), "faz aniversário em maio");
+    screen.photo("pessoa-com-nota", 1100, 720);
+    screen.home().invoke_close_panel();
+    let hidden = |home: &Home| home.get_messages().iter().filter(|message| message.body.starts_with("Mensagem escondida")).count();
+    pick("person", 2, "Ignorar");
+    screen.until("esconder as mensagens dela", |home| hidden(home) > 0);
+    screen.photo("ignorada", 1100, 720);
+    pick("person", 2, "Parar de ignorar");
+    screen.until("mostrar de novo", |home| hidden(home) == 0);
     screen.home().invoke_menu("space".into(), 1, 60.0, 90.0);
     screen.photo("menu-servidor", 1100, 720);
     screen.home().invoke_close_menu();
@@ -1147,6 +1178,20 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.press(Key::Escape);
     assert_eq!(screen.home().get_panel(), Panel::None);
 
+    // O menu de quem está na chamada: volume, silenciar só para mim e a câmera.
+    screen.home().invoke_menu("person".into(), 2, 500.0, 60.0);
+    let place = |label: &str| screen.home().get_menu_items().iter().position(|item| item.label == label).unwrap_or_else(|| panic!("falta {label}")) as i32;
+    assert_eq!((screen.home().get_menu_items().row_data(place("Volume") as usize).unwrap().kind, screen.home().get_menu_volume()), (2, 100));
+    screen.home().invoke_change_menu_volume(140);
+    let silence = place("Silenciar");
+    screen.home().invoke_pick_menu(silence);
+    assert!(screen.home().get_menu_open() && screen.home().get_menu_items().row_data(silence as usize).unwrap().on);
+    screen.photo("menu-na-chamada", 1100, 800);
+    screen.home().invoke_pick_menu(silence);
+    screen.home().invoke_change_menu_volume(100);
+    screen.home().invoke_close_menu();
+    assert!(screen.home().get_call_time().contains(':'));
+
     // Volume, ajustes e sons.
     screen.home().invoke_open_panel(Panel::Volume, 2);
     screen.turn();
@@ -1252,6 +1297,12 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_show_stage(false);
     screen.until("voltar às mensagens", |home| !home.get_stage() && home.get_loaded());
     screen.photo("chamada-direta-mensagens", 1100, 720);
+    screen.home().invoke_leave_call();
+    // Ligar pelo menu abre a conversa a dois e já entra na chamada.
+    screen.home().invoke_menu("person".into(), 2, 500.0, 300.0);
+    let index = screen.home().get_menu_items().iter().position(|item| item.label == "Iniciar chamada").unwrap();
+    screen.home().invoke_pick_menu(index as i32);
+    screen.until("ligar pelo menu", |home| home.get_call() == private && home.get_stage() && home.get_call_status() == 1);
     screen.home().invoke_leave_call();
     drop(hers);
     screen.home().invoke_open_direct(group);

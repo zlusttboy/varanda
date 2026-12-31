@@ -213,9 +213,18 @@ component Seat inherits Rectangle {
     }
 
     touch := TouchArea {
-        enabled: root.seat.video && !Home.covered;
+        enabled: !Home.covered;
         mouse-cursor: root.seat.video ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { Home.watch(root.seat.person, root.seat.screen); }
+        clicked => {
+            if (root.seat.video) {
+                Home.watch(root.seat.person, root.seat.screen);
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                Home.menu("person", root.seat.person, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
+            }
+        }
     }
 
     Rectangle {
@@ -537,7 +546,7 @@ export component CallBar inherits VerticalLayout {
                 padding-left: 8px;
 
                 Text {
-                    text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…" : "Na chamada";
+                    text: Home.call-status == 0 ? "Conectando…" : Home.call-status == 2 ? "Reconectando…" : "Na chamada, " + Home.call-time;
                     color: Home.call-status == 1 ? Theme.voice : #f0b232;
                     font-size: 14px;
                     font-weight: 600;

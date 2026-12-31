@@ -1935,3 +1935,28 @@ async fn each_person_chooses_who_talks_and_who_asks_for_friendship() {
     server.must("PATCH", "/api/me", ana, json!({ "askFrom": "none" })).await;
     assert_eq!(circle.ask(bia, "ana").await, 403);
 }
+
+#[tokio::test]
+async fn who_moderates_moves_and_disconnects_people_in_calls() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let Home { server, owner, ana } = &home;
+    server.must("POST", "/api/spaces/1/channels", owner, json!({ "name": "Varanda", "kind": "voice" })).await;
+    let path = |who: i64| format!("/api/spaces/1/voice/{who}");
+    let to = json!({ "channelId": 3 });
+    assert_eq!(server.status("PUT", &path(2), owner, to.clone()).await, 404);
+    let address = home.listen().await;
+    let mut dona = Live::open(&address, owner, None).await.unwrap();
+    let mut live = Live::open(&address, ana, None).await.unwrap();
+    dona.enter(&json!(2)).await;
+    live.enter(&json!(2)).await;
+    // Ninguém mexe em quem está acima, nem manda para um canal de texto.
+    assert_eq!((server.status("PUT", &path(1), ana, to.clone()).await, server.status("PUT", &path(2), owner, json!({ "channelId": 1 })).await), (403, 400));
+    server.must("PUT", &path(2), owner, to).await;
+    live.until("call.move", |event| event["channelId"] == 3 && event["name"] == "Varanda" && event["spaceId"] == 1).await;
+    live.enter(&json!(3)).await;
+    server.must("PUT", &path(2), owner, json!({})).await;
+    live.until("call.lost", |_| true).await;
+    dona.until("voice", |event| event["userId"] == 2 && event["channelId"] == 3 && event["state"].is_null()).await;
+    assert!(!dona.events.iter().any(|event| event["type"] == "call.move"));
+}

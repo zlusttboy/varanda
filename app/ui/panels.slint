@@ -195,6 +195,7 @@ component Join inherits Frame {
 
     code := Field {
         label: "Código do convite";
+        text <=> Home.join-code;
         accepted => { Home.join(self.text); }
     }
 
@@ -1379,17 +1380,39 @@ component Person inherits Frame {
         wrap: word-wrap;
     }
 
+    if Home.note != "": Text {
+        text: "Sua nota: " + Home.note;
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+
     if !Home.target-bot: Actions {
         init => { main.focus(); }
 
         if !root.blocked: Button {
+            plain: true;
+            text: "Ligar";
+            enabled: !Home.busy;
+            clicked => { Home.with-person("call", Home.target); }
+        }
+
+        main := Button {
+            text: root.blocked ? "Desbloquear" : "Conversar";
+            enabled: !Home.busy;
+            clicked => { Home.with-person(root.blocked ? "unblock" : "talk", Home.target); }
+        }
+    }
+
+    if !Home.target-bot && !root.blocked: Actions {
+        Button {
             danger: true;
             text: "Bloquear";
             enabled: !Home.busy;
             clicked => { Home.ask("block", Home.target); }
         }
 
-        if !root.blocked: Button {
+        Button {
             plain: true;
             text: Home.target-tie == "friends" ? "Desfazer amizade" : Home.target-tie == "incoming" ? "Aceitar amizade"
                 : Home.target-tie == "outgoing" ? "Cancelar pedido" : "Pedir amizade";
@@ -1401,12 +1424,6 @@ component Person inherits Frame {
                     Home.with-person(Home.target-tie == "incoming" ? "accept" : Home.target-tie == "outgoing" ? "drop" : "befriend", Home.target);
                 }
             }
-        }
-
-        main := Button {
-            text: root.blocked ? "Desbloquear" : "Conversar";
-            enabled: !Home.busy;
-            clicked => { Home.with-person(root.blocked ? "unblock" : "talk", Home.target); }
         }
     }
 
@@ -1475,6 +1492,24 @@ component Person inherits Frame {
                 enabled: !Home.busy;
                 clicked => { Home.ask("ban", Home.target); }
             }
+        }
+    }
+}
+
+component Note inherits Frame {
+    title: "Nota sobre " + Home.target-name;
+    init => { note.focus(); }
+
+    note := Field {
+        label: "Só você vê, neste computador";
+        text: Home.note;
+        accepted => { Home.save-note(self.text); }
+    }
+
+    Actions {
+        Button {
+            text: "Salvar";
+            clicked => { Home.save-note(note.text); }
         }
     }
 }
@@ -2930,6 +2965,7 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.screens: Screens { }
     if Home.panel == Panel.sounds: Sounds { }
     if Home.panel == Panel.volume: Volume { }
+    if Home.panel == Panel.note: Note { }
     if Home.panel == Panel.watch: Watch { }
     if Home.panel == Panel.alerts: Alerts { }
     if Home.panel == Panel.programs: Programs { }

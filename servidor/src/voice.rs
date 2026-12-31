@@ -119,6 +119,22 @@ pub async fn evict(app: &App, channel: i64, user: i64) {
     }
 }
 
+/// Tira a pessoa da chamada e avisa quem vê o canal.
+async fn remove(app: &App, access: Option<&Access>, channel: i64, user: i64) {
+    app.hub.expel(channel, user);
+    if let Some(access) = access {
+        app.hub.publish(&access.viewers(channel), crate::realtime::left(user, channel));
+    }
+    evict(app, channel, user).await;
+}
+
+/// Alguém com esse poder desconectou a pessoa. Ela pode voltar.
+pub async fn hang_up(app: &App, channel: i64, user: i64) -> Result<()> {
+    let access = Access::around(&*app.db.lease().await?, channel).await?;
+    remove(app, access.as_ref(), channel, user).await;
+    Ok(())
+}
+
 /// Tira das chamadas quem perdeu o acesso ou deixou de poder falar.
 pub async fn recheck(app: Arc<App>) {
     for (channel, people) in app.hub.passes() {
@@ -130,11 +146,7 @@ pub async fn recheck(app: Arc<App>) {
         let speak = |user: i64| access.as_ref().filter(|access| access.can(user, channel, CONNECT)).map(|access| access.can(user, channel, SPEAK));
         let lost: Vec<i64> = people.into_iter().filter(|(user, had)| speak(*user) != Some(*had)).map(|(user, _)| user).collect();
         for user in lost {
-            app.hub.expel(channel, user);
-            if let Some(access) = &access {
-                app.hub.publish(&access.viewers(channel), crate::realtime::left(user, channel));
-            }
-            evict(&app, channel, user).await;
+            remove(&app, access.as_ref(), channel, user).await;
         }
     }
 }

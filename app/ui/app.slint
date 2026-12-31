@@ -1,19 +1,19 @@
-import { Palette } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Entrance } from "entrance.slint";
 import { Ringing } from "call.slint";
 import { Chat, Thread } from "chat.slint";
 import {
-    AttachItem, ChannelItem, CheckItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
+    AttachItem, ChannelItem, CheckItem, DeedItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
     ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem
 } from "home.slint";
 import { CrewItem, LineItem, Overlay, PlaceItem, Veil } from "overlay.slint";
 import { Panels } from "panels.slint";
 import { Members, Profile, Sidebar } from "sidebar.slint";
-import { IconButton, SpaceTile } from "widgets.slint";
+import { Glyph, IconButton, Slider, SpaceTile } from "widgets.slint";
 
 export {
-    AttachItem, ChannelItem, CheckItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
+    AttachItem, ChannelItem, CheckItem, DeedItem, DirectItem, FileItem, Home, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem,
     ReactionItem, ResultItem, RuleItem, SeatItem, SpaceItem, Theme,
     CrewItem, LineItem, Overlay, PlaceItem, Veil
 }
@@ -387,8 +387,118 @@ component Inside inherits Rectangle {
 }
 
 /// Menu de botão direito, no lugar do mouse. Clicar fora fecha.
+/// Uma linha de menu.
+component Deed inherits VerticalLayout {
+    in property <DeedItem> item;
+    in property <bool> chosen;
+    callback picked();
+    callback pointed(on: bool);
+
+    if root.item.gap: VerticalLayout {
+        padding: 6px;
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+    }
+
+    if root.item.kind == 2: VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+
+        Text {
+            height: 26px;
+            text: root.item.label + ", " + Home.menu-volume + "%";
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        Slider {
+            label: root.item.label;
+            value: Home.menu-volume;
+            moved(value) => { Home.change-menu-volume(value); }
+        }
+    }
+
+    if root.item.kind != 2: Rectangle {
+        height: root.item.note == "" ? 34px : 46px;
+        border-radius: 8px;
+        background: root.chosen ? (root.item.danger ? Theme.danger : Theme.chosen) : transparent;
+        accessible-role: list-item;
+        accessible-label: root.item.label;
+        accessible-checkable: root.item.kind == 1;
+        accessible-checked: root.item.on;
+        accessible-action-default => { root.picked(); }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.item.label;
+                    color: root.item.danger ? (root.chosen ? #ffffff : Theme.error) : Theme.text;
+                    font-size: 15px;
+                    font-weight: 500;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                if root.item.note != "": Text {
+                    text: root.item.note;
+                    color: Theme.soft;
+                    font-size: 12px;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+
+            if root.item.kind == 3: Glyph {
+                size: 16px;
+                source: @image-url("icones/seguir.svg");
+            }
+
+            if root.item.kind == 1: VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 5px;
+                    border-width: root.item.on ? 0px : 1px;
+                    border-color: Theme.soft;
+                    background: root.item.on ? Theme.brand : transparent;
+
+                    if root.item.on: Image {
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("icones/certo.svg");
+                        colorize: #ffffff;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            changed has-hover => { root.pointed(self.has-hover); }
+            clicked => { root.picked(); }
+        }
+    }
+}
+
 component PopMenu inherits FocusScope {
     property <int> chosen: -1;
+    property <length> beside;
 
     init => { self.focus(); }
     key-pressed(event) => {
@@ -412,7 +522,7 @@ component PopMenu inherits FocusScope {
         }
     }
 
-    Rectangle {
+    main := Rectangle {
         x: max(8px, min(Home.menu-x * 1px, root.width - self.width - 8px));
         y: max(8px, min(Home.menu-y * 1px, root.height - self.height - 8px));
         width: 232px;
@@ -458,40 +568,50 @@ component PopMenu inherits FocusScope {
                 }
             }
 
-            for item[index] in Home.menu-items: VerticalLayout {
-                if item.gap: VerticalLayout {
-                    padding: 6px;
-
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.line;
+            for item[index] in Home.menu-items: Deed {
+                item: item;
+                chosen: index == root.chosen || index == Home.menu-more;
+                picked => { Home.pick-menu(index); }
+                // A lista ao lado abre na altura da linha dela.
+                pointed(on) => {
+                    root.chosen = on ? index : -1;
+                    if (on && Home.menu-more != (item.kind == 3 ? index : -1)) {
+                        root.beside = self.y;
+                        Home.open-more(item.kind == 3 ? index : -1);
                     }
                 }
+            }
+        }
+    }
 
-                Rectangle {
-                    height: 34px;
-                    border-radius: 8px;
-                    background: index == root.chosen ? (item.danger ? Theme.danger : Theme.chosen) : transparent;
-                    accessible-role: list-item;
-                    accessible-label: item.label;
-                    accessible-action-default => { Home.pick-menu(index); }
+    if Home.menu-more >= 0: Rectangle {
+        x: main.x + main.width + self.width + 12px < root.width ? main.x + main.width + 4px : main.x - self.width - 4px;
+        y: max(8px, min(main.y + root.beside, root.height - self.height - 8px));
+        width: 232px;
+        height: min(root.height - 16px, extra.preferred-height);
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.card;
+        accessible-role: list;
+        clip: true;
 
-                    Text {
-                        x: 10px;
-                        width: parent.width - 20px;
-                        text: item.label;
-                        color: item.danger ? (index == root.chosen ? #ffffff : Theme.error) : Theme.text;
-                        font-size: 15px;
-                        font-weight: 500;
-                        overflow: elide;
-                        accessible-role: none;
-                    }
+        TouchArea { }
 
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        changed has-hover => { root.chosen = self.has-hover ? index : -1; }
-                        clicked => { Home.pick-menu(index); }
-                    }
+        ScrollView {
+            content-width: self.visible-width;
+            content-height: extra.preferred-height;
+
+            extra := VerticalLayout {
+                padding: 6px;
+
+                for item[index] in Home.menu-more-items: Deed {
+                    property <bool> over;
+
+                    item: item;
+                    chosen: self.over;
+                    picked => { Home.pick-more(index); }
+                    pointed(on) => { self.over = on; }
                 }
             }
         }

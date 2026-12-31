@@ -602,6 +602,18 @@ async fn mute(State(app): Shared, user: Anyone, Path((id, target)): Path<(i64, i
     changed(&app, &connection, id).await
 }
 
+/// Sem `channelId`, desconecta a pessoa da chamada.
+async fn move_in_call(State(app): Shared, user: User, Path((id, target)): Path<(i64, i64)>, Body(body): Body) -> Result<Json<Value>> {
+    let (from, to) = (app.hub.call_channel(target), body.get("channelId").and_then(Value::as_i64));
+    let name = moderation::move_in_call(&*app.db.lease().await?, user.id(), id, target, from, to).await?;
+    match (from, to) {
+        (_, Some(to)) => app.hub.nudge(target, &json!({ "type": "call.move", "spaceId": id, "channelId": to, "name": name })),
+        (Some(from), None) => voice::hang_up(&app, from, target).await?,
+        _ => {}
+    }
+    Ok(done())
+}
+
 async fn list_audit(State(app): Shared, user: User, Path(id): Path<i64>, Query(query): Query<HashMap<String, String>>) -> Result<Json<Value>> {
     let before = query.get("before").and_then(|before| before.parse().ok()).unwrap_or(i64::MAX);
     Ok(Json(moderation::list_audit(&*app.db.lease().await?, user.id(), id, before).await?))
@@ -830,6 +842,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/spaces/{id}/bans", get(list_bans))
         .route("/api/spaces/{id}/bans/{target}", put(ban).delete(unban))
         .route("/api/spaces/{id}/mutes/{target}", put(mute))
+        .route("/api/spaces/{id}/voice/{target}", put(move_in_call))
         .route("/api/spaces/{id}/audit", get(list_audit))
         .route("/api/spaces/{id}/bots", get(list_bots).post(create_bot))
         .route("/api/spaces/{id}/bots/{bot}", delete(delete_bot))

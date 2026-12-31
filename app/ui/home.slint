@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system, note }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -90,8 +90,8 @@ export struct MessageItem {
 /// `heading` só vem na primeira pessoa de cada grupo.
 export struct MemberItem { id: int, name: string, detail: string, presence: int, bio: string, color: color, colored: bool, online: bool, heading: string }
 
-/// Linha do menu de botão direito. `gap`: começa um grupo.
-export struct DeedItem { label: string, danger: bool, gap: bool }
+/// Linha do menu de botão direito. `gap`: começa um grupo. `kind`: 0 comum, 1 caixinha (`on`), 2 volume e 3 abre outra lista ao lado.
+export struct DeedItem { label: string, note: string, danger: bool, gap: bool, kind: int, on: bool }
 
 /// Sugestão de quem chamar, ou de emoji, do servidor (`own`) ou comum (`glyph`). `person` é 0 em cargo e em "todos".
 export struct HintItem { person: int, own: int, glyph: string, name: string, detail: string, color: color }
@@ -264,6 +264,8 @@ export global Home {
     in property <string> call-title;
     /// 0 conectando, 1 ligada, 2 voltando.
     in property <int> call-status;
+    /// Há quanto tempo ela está ligada.
+    in property <string> call-time;
     in property <bool> call-speak;
     in property <bool> muted;
     in property <bool> deafened;
@@ -319,6 +321,9 @@ export global Home {
     in property <string> target-name;
     in property <string> target-detail;
     in property <string> target-tie;
+    in property <string> note;
+    callback save-note(note: string);
+    in-out property <string> join-code;
     in property <string> target-status;
     in property <string> target-bio;
     in property <string> target-roles;
@@ -390,6 +395,13 @@ export global Home {
     /// `kind`: message, thread, person, channel, direct ou space.
     callback menu(kind: string, id: int, x: float, y: float);
     callback pick-menu(index: int);
+    /// Linha com a lista aberta ao lado, ou -1.
+    in property <int> menu-more: -1;
+    in property <[DeedItem]> menu-more-items;
+    callback open-more(index: int);
+    callback pick-more(index: int);
+    in property <int> menu-volume;
+    callback change-menu-volume(volume: int);
     callback close-menu();
 
     pure callback initial(name: string) -> string;

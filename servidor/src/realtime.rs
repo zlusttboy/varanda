@@ -161,6 +161,21 @@ impl Hub {
         board.forget_empty();
     }
 
+    /// Canal da chamada em que a pessoa está.
+    pub fn call_channel(&self, user: i64) -> Option<i64> {
+        self.board().calls.values().find(|(person, _)| *person == user).map(|(_, call)| call.channel)
+    }
+
+    /// Recado só para o computador com que a pessoa está na chamada.
+    pub fn nudge(&self, user: i64, event: &Json) {
+        let board = self.board();
+        for (id, _) in board.calls.iter().filter(|(_, (person, _))| *person == user) {
+            if let Some(client) = board.clients.get(id) {
+                client.send(event);
+            }
+        }
+    }
+
     pub fn relayed(&self, channel: i64) -> bool {
         self.board().relayed.contains(&channel)
     }

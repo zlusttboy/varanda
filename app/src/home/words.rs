@@ -102,6 +102,9 @@ impl Mesinha {
         } else if let Some(message) = link.strip_prefix("segredo:").and_then(|message| message.parse().ok()) {
             self.state.borrow_mut().revealed.insert(message);
             self.paint();
+        } else if let Some(code) = link.strip_prefix(self.invite_link("").as_str()) {
+            self.open_panel(Panel::Join, 0);
+            self.home(|home| home.set_join_code(code.into()));
         } else if link.starts_with("https://") || link.starts_with("http://") {
             if !crate::tray::browse(link) {
                 self.tell("Não foi possível abrir o navegador.");
