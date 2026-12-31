@@ -976,7 +976,7 @@ component Cues inherits Frame {
         spacing: 6px;
 
         Choice {
-            label: "Seu som ao entrar em uma chamada";
+            label: "Seu som de entrada";
             enabled: !Home.busy;
             options: Home.entrances;
             index: Home.entrance;
@@ -984,7 +984,7 @@ component Cues inherits Frame {
         }
 
         Text {
-            text: "Quem está na chamada também ouve.";
+            text: "Toca para todos quando você entra em uma chamada.";
             color: Theme.soft;
             font-size: 14px;
         }
@@ -1207,7 +1207,7 @@ component Emojis inherits Frame {
 
         name := Field {
             horizontal-stretch: 1;
-            label: root.kind == 0 ? "Nome do emoji novo" : "Nome da figurinha nova";
+            label: "Nome";
             accepted => { root.choose(); }
         }
 

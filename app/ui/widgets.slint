@@ -349,7 +349,7 @@ export component Moving inherits Image {
 /// Campo de busca de uma linha, com a lupa.
 component Seek inherits Rectangle {
     in property <string> label;
-    out property <string> text <=> input.text;
+    in-out property <string> text <=> input.text;
     callback edited();
     callback accepted();
 
@@ -481,130 +481,6 @@ export component Sheet inherits Rectangle {
     TouchArea { }
 
     @children
-}
-
-component Nothing inherits Text {
-    x: 24px;
-    y: 24px;
-    width: parent.width - 48px;
-    color: Theme.soft;
-    font-size: 14px;
-    horizontal-alignment: center;
-    wrap: word-wrap;
-}
-
-/// Emojis, figurinhas e GIFs guardados, ao lado do campo de escrever.
-export component Picker inherits Sheet {
-    in property <bool> side;
-    callback picked(emoji: string);
-    /// Uma figurinha ou um GIF já foi enviado.
-    callback sent();
-    property <int> tab;
-
-    Segment {
-        x: 8px;
-        y: 8px;
-        width: parent.width - 16px;
-        tall: 28px;
-        options: ["Emojis", "Figurinhas", "GIFs"];
-        index: root.tab;
-        picked(index) => { root.tab = index; }
-    }
-
-    if root.tab == 0: EmojiGrid {
-        y: 48px;
-        height: parent.height - 48px;
-        picked(emoji) => { root.picked(emoji); }
-    }
-
-    if root.tab == 1: Rectangle {
-        y: 52px;
-        height: parent.height - 56px;
-
-        if Home.stickers.length == 0: Nothing {
-            text: Home.direct ? "Figurinhas só funcionam nos canais do servidor delas."
-                : Home.may-channels ? "Nenhuma figurinha neste servidor. Crie em Ajustes do servidor, Emojis e figurinhas."
-                : "Nenhuma figurinha neste servidor.";
-        }
-
-        ScrollView {
-            x: 8px;
-            width: parent.width - 12px;
-            content-width: self.visible-width;
-            content-height: ceil(Home.stickers.length / 4) * 90px;
-
-            for sticker[index] in Home.stickers: Rectangle {
-                x: mod(index, 4) * 90px;
-                y: floor(index / 4) * 90px;
-                width: 86px;
-                height: 86px;
-                border-radius: 8px;
-                background: stamp.has-hover ? Theme.chosen : transparent;
-                accessible-role: button;
-                accessible-label: "Enviar " + sticker.name;
-                accessible-action-default => { stamp.clicked(); }
-
-                Sticker {
-                    width: 72px;
-                    height: 72px;
-                    emoji: sticker.id;
-                }
-
-                stamp := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        Home.send-sticker(root.side, sticker.name);
-                        root.sent();
-                    }
-                }
-            }
-        }
-    }
-
-    if root.tab == 2: Rectangle {
-        y: 52px;
-        height: parent.height - 56px;
-
-        if Home.gifs.length == 0: Nothing {
-            text: "Nenhum GIF guardado. Clique com o botão direito em um GIF da conversa e escolha Guardar GIF.";
-        }
-
-        ScrollView {
-            x: 8px;
-            width: parent.width - 12px;
-            content-width: self.visible-width;
-            content-height: ceil(Home.gifs.length / 2) * 118px;
-
-            for gif[index] in Home.gifs: Rectangle {
-                x: mod(index, 2) * 180px;
-                y: floor(index / 2) * 118px;
-                width: 174px;
-                height: 112px;
-                border-radius: 8px;
-                clip: true;
-                background: spot.has-hover ? Theme.chosen : Theme.raised;
-                accessible-role: button;
-                accessible-label: "Enviar " + gif.name;
-                accessible-action-default => { spot.clicked(); }
-
-                Image {
-                    width: parent.width - 8px;
-                    height: parent.height - 8px;
-                    source: gif.picture;
-                    image-fit: contain;
-                    accessible-role: none;
-                }
-
-                spot := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        Home.send-gif(root.side, gif.id);
-                        root.sent();
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Quadrado macio do servidor: o ícone escolhido ou, sem ele, a arte que sai do número dele, com a primeira letra.
@@ -1029,5 +905,129 @@ export component Check inherits FocusScope {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
+    }
+}
+
+component Nothing inherits Text {
+    x: 24px;
+    y: 24px;
+    width: parent.width - 48px;
+    color: Theme.soft;
+    font-size: 14px;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+/// Emojis, figurinhas e GIFs guardados, ao lado do campo de escrever.
+export component Picker inherits Sheet {
+    in property <bool> side;
+    callback picked(emoji: string);
+    /// Uma figurinha ou um GIF já foi enviado.
+    callback sent();
+    property <int> tab;
+
+    Segment {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        tall: 28px;
+        options: ["Emojis", "Figurinhas", "GIFs"];
+        index: root.tab;
+        picked(index) => { root.tab = index; }
+    }
+
+    if root.tab == 0: EmojiGrid {
+        y: 48px;
+        height: parent.height - 48px;
+        picked(emoji) => { root.picked(emoji); }
+    }
+
+    if root.tab == 1: Rectangle {
+        y: 52px;
+        height: parent.height - 56px;
+
+        if Home.stickers.length == 0: Nothing {
+            text: Home.direct ? "Figurinhas só funcionam nos canais do servidor delas."
+                : Home.may-channels ? "Nenhuma figurinha neste servidor. Crie em Ajustes do servidor, Emojis e figurinhas."
+                : "Nenhuma figurinha neste servidor.";
+        }
+
+        ScrollView {
+            x: 8px;
+            width: parent.width - 12px;
+            content-width: self.visible-width;
+            content-height: ceil(Home.stickers.length / 4) * 90px;
+
+            for sticker[index] in Home.stickers: Rectangle {
+                x: mod(index, 4) * 90px;
+                y: floor(index / 4) * 90px;
+                width: 86px;
+                height: 86px;
+                border-radius: 8px;
+                background: stamp.has-hover ? Theme.chosen : transparent;
+                accessible-role: button;
+                accessible-label: "Enviar " + sticker.name;
+                accessible-action-default => { stamp.clicked(); }
+
+                Sticker {
+                    width: 72px;
+                    height: 72px;
+                    emoji: sticker.id;
+                }
+
+                stamp := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Home.send-sticker(root.side, sticker.name);
+                        root.sent();
+                    }
+                }
+            }
+        }
+    }
+
+    if root.tab == 2: Rectangle {
+        y: 52px;
+        height: parent.height - 56px;
+
+        if Home.gifs.length == 0: Nothing {
+            text: "Nenhum GIF guardado. Clique com o botão direito em um GIF da conversa e escolha Guardar GIF.";
+        }
+
+        ScrollView {
+            x: 8px;
+            width: parent.width - 12px;
+            content-width: self.visible-width;
+            content-height: ceil(Home.gifs.length / 2) * 118px;
+
+            for gif[index] in Home.gifs: Rectangle {
+                x: mod(index, 2) * 180px;
+                y: floor(index / 2) * 118px;
+                width: 174px;
+                height: 112px;
+                border-radius: 8px;
+                clip: true;
+                background: spot.has-hover ? Theme.chosen : Theme.raised;
+                accessible-role: button;
+                accessible-label: "Enviar " + gif.name;
+                accessible-action-default => { spot.clicked(); }
+
+                Image {
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    source: gif.picture;
+                    image-fit: contain;
+                    accessible-role: none;
+                }
+
+                spot := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Home.send-gif(root.side, gif.id);
+                        root.sent();
+                    }
+                }
+            }
+        }
     }
 }
