@@ -72,7 +72,7 @@ impl Faces {
 }
 
 /// O que muda no perfil de alguém.
-const PROFILE: [&str; 6] = ["avatar", "display_name", "bio", "status_text", "mode", "entrance"];
+const PROFILE: [&str; 8] = ["avatar", "display_name", "bio", "status_text", "mode", "entrance", "talk_from", "ask_from"];
 
 /// Atualiza o perfil da pessoa em tudo o que já veio do servidor. `news` traz só o que mudou.
 pub(super) fn wear(value: &mut Value, person: i64, news: &Value) {

@@ -11,7 +11,6 @@ use windows::core::{GUID, HRESULT, Interface, PWSTR, Result};
 use crate::sound::Gadget;
 
 /// Tamanho pedido à câmera; vale o mais próximo que ela tiver.
-const PIXELS: i64 = 1280 * 720;
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const DENIED: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 
@@ -107,19 +106,19 @@ fn size(kind: &IMFMediaType, key: &GUID) -> (u32, u32) {
     ((packed >> 32) as u32, packed as u32)
 }
 
-/// O formato da câmera mais perto de 720p, fugindo dos que passam menos de 20 imagens por segundo.
-fn best(reader: &IMFSourceReader) -> Option<IMFMediaType> {
+/// O formato da câmera mais perto do tamanho pedido, fugindo dos que passam menos de 20 imagens por segundo.
+fn best(reader: &IMFSourceReader, pixels: i64) -> Option<IMFMediaType> {
     let formats = (0..).map_while(|index| unsafe { reader.GetNativeMediaType(VIDEO, index) }.ok());
     let known = [MFVideoFormat_NV12, MFVideoFormat_YUY2, MFVideoFormat_MJPG, MFVideoFormat_I420];
     formats.filter(|kind| unsafe { kind.GetGUID(&MF_MT_SUBTYPE) }.is_ok_and(|format| known.contains(&format))).min_by_key(|kind| {
         let (width, height) = size(kind, &MF_MT_FRAME_SIZE);
         let (frames, seconds) = size(kind, &MF_MT_FRAME_RATE);
         let slow = frames < 20 * seconds.max(1);
-        (slow, (i64::from(width) * i64::from(height) - PIXELS).abs())
+        (slow, (i64::from(width) * i64::from(height) - pixels).abs())
     })
 }
 
-fn film(wanted: &str, stop: &AtomicBool, mut shot: impl FnMut(Shot)) -> std::result::Result<(), String> {
+fn film(wanted: &str, pixels: i64, stop: &AtomicBool, mut shot: impl FnMut(Shot)) -> std::result::Result<(), String> {
     let refused = |error: windows::core::Error| {
         match error.code() {
             DENIED => "O Windows não liberou a câmera. Permita em Configurações, Privacidade e segurança, Câmera.",
@@ -142,7 +141,7 @@ fn film(wanted: &str, stop: &AtomicBool, mut shot: impl FnMut(Shot)) -> std::res
             let wanted = MFCreateMediaType()?;
             wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
-            if let Some(native) = best(&reader) {
+            if let Some(native) = best(&reader, pixels) {
                 reader.cast::<IMFSourceReaderEx>()?.SetNativeMediaType(VIDEO, &native)?;
                 wanted.SetUINT64(&MF_MT_FRAME_SIZE, native.GetUINT64(&MF_MT_FRAME_SIZE)?)?;
             }
@@ -177,11 +176,11 @@ fn film(wanted: &str, stop: &AtomicBool, mut shot: impl FnMut(Shot)) -> std::res
 }
 
 /// Filma em outra linha de execução até o `Switch` ser descartado. `over` conta por que parou sozinha.
-pub fn start(wanted: String, shot: impl FnMut(Shot) + Send + 'static, over: impl FnOnce(String) + Send + 'static) -> Switch {
+pub fn start(wanted: String, (width, height): (u32, u32), shot: impl FnMut(Shot) + Send + 'static, over: impl FnOnce(String) + Send + 'static) -> Switch {
     let stop = Arc::new(AtomicBool::new(false));
     let switch = Switch(stop.clone());
     thread::spawn(move || {
-        if let Err(problem) = film(&wanted, &stop, shot) {
+        if let Err(problem) = film(&wanted, i64::from(width) * i64::from(height), &stop, shot) {
             over(problem);
         }
     });

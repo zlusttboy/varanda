@@ -8,7 +8,7 @@ use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio::time::{Instant, interval_at, timeout};
 
 use crate::app::App;
-use crate::auth::{now, session_user};
+use crate::auth::{self, now, session_user};
 use crate::db::{all, args, int, one, string};
 use crate::errors::Result;
 use crate::permissions::{Access, VIEW};
@@ -120,6 +120,11 @@ impl Hub {
         let mut board = self.board();
         let changed = if hidden { board.hidden.insert(user) } else { board.hidden.remove(&user) };
         (board.clients.values().any(|client| client.user == user), changed)
+    }
+
+    /// Sessões da pessoa que estão em uso agora.
+    pub fn sessions(&self, user: i64) -> Vec<String> {
+        self.board().clients.values().filter(|client| client.user == user).map(|client| client.session.clone()).collect()
     }
 
     fn is_hidden(&self, user: i64) -> bool {
@@ -375,6 +380,13 @@ async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(timeout(SEND_LIMIT, socket.send(message)).await, Ok(Ok(())))
 }
 
+/// Anota quando a sessão foi usada, para a lista de aparelhos. Falhar não atrapalha ninguém.
+async fn seen(app: &App, session: &str) {
+    if let Ok(connection) = app.db.lease().await {
+        let _ = auth::touch_session(&connection, session).await;
+    }
+}
+
 /// Uma falha do banco não derruba quem está conectado.
 async fn ended(app: &App, session: &str) -> bool {
     matches!(session_user(&app.db, session).await, Ok(None))
@@ -386,6 +398,7 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
     {
         app.hub.hide(user, row.is_some_and(|row| string(&row, "mode") == "invisible"));
     }
+    seen(&app, &session).await;
     let (id, first, mut events) = app.hub.join(user, session.clone());
     if first && !app.hub.is_hidden(user) {
         announce(&app, user, true).await;
@@ -423,6 +436,7 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
     }
     let call = app.hub.call_of(id);
     let over = ended(&app, &session).await;
+    seen(&app, &session).await;
     if open && over {
         let reason = CloseFrame { code: SESSION_ENDED, reason: "Sessão encerrada".into() };
         send(&mut socket, Message::Close(Some(reason))).await;

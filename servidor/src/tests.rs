@@ -1872,3 +1872,66 @@ async fn the_entrance_sound_plays_once_for_who_is_in_the_call() {
     dona.until("voice", |event| event["userId"] == 2 && event["state"]["muted"] == true).await;
     assert_eq!(dona.events.iter().filter(|event| event["type"] == "sound").count(), 1);
 }
+
+#[tokio::test]
+async fn each_computer_shows_up_once_and_can_be_disconnected() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let enter = async |device: &str| {
+        let body = json!({ "username": "ana", "password": PASSWORD, "device": device });
+        server.call("POST", "/api/login", "", body).await.cookie().to_owned()
+    };
+    let list = async |who: &str| server.must("GET", "/api/me/sessions", who, json!({})).await["sessions"].as_array().unwrap().clone();
+    let names = |rows: &[Value]| rows.iter().map(|row| (row["device"].as_str().unwrap().to_owned(), row["current"] == 1)).collect::<Vec<_>>();
+    let old = enter("SALA").await;
+    let sala = enter("SALA").await;
+    assert_eq!(server.status("GET", "/api/me", &old, json!({})).await, 401);
+    let quarto = enter("QUARTO").await;
+    let rows = list(&quarto).await;
+    assert_eq!(names(&rows), [("QUARTO".to_owned(), true), ("SALA".into(), false), ("".into(), false)]);
+    assert!(rows.iter().all(|row| row.get("token_hash").is_none()));
+
+    // Conectada, a sessão não cai quando outro computador de mesmo nome entra; desconectada pela lista, cai na hora.
+    let address = home.listen().await;
+    let mut live = Live::open(&address, &sala, None).await.unwrap();
+    let twin = enter("SALA").await;
+    assert_eq!(server.status("GET", "/api/me", &sala, json!({})).await, 200);
+    let id = list(&sala).await[0]["id"].clone();
+    // Ninguém encerra a sessão de outra pessoa.
+    server.must("DELETE", &format!("/api/me/sessions/{id}"), owner, json!({})).await;
+    assert_eq!(server.status("GET", "/api/me", &sala, json!({})).await, 200);
+    server.must("DELETE", &format!("/api/me/sessions/{id}"), &quarto, json!({})).await;
+    loop {
+        match timeout(Duration::from_secs(5), live.socket.next()).await.unwrap() {
+            Some(Ok(Message::Close(frame))) => break assert_eq!(u16::from(frame.unwrap().code), 4001),
+            Some(Ok(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    server.must("DELETE", "/api/me/sessions", &quarto, json!({})).await;
+    let mut left = Vec::new();
+    for who in [&sala, &twin, ana, &quarto, owner] {
+        left.push(server.status("GET", "/api/me", who, json!({})).await);
+    }
+    assert_eq!(left, [401, 401, 401, 200, 200]);
+}
+
+#[tokio::test]
+async fn each_person_chooses_who_talks_and_who_asks_for_friendship() {
+    let circle = Circle::start().await;
+    let server = &circle.home.server;
+    let (owner, ana, bia) = (&circle.home.owner, &circle.home.ana, &circle.bia);
+    assert_eq!(server.status("PATCH", "/api/me", owner, json!({ "talkFrom": "qualquer" })).await, 400);
+    let me = server.must("PATCH", "/api/me", owner, json!({ "talkFrom": "friends", "askFrom": "shared" })).await["user"].clone();
+    assert_eq!((&me["talk_from"], &me["ask_from"]), (&json!("friends"), &json!("shared")));
+    // Os outros não veem essa escolha.
+    let space = circle.home.space(ana).await;
+    assert!(space["members"].as_array().unwrap().iter().all(|member| member.get("talk_from").is_none()));
+    assert_eq!(circle.open(ana, json!([1])).await.status, 403);
+    // Bia não divide servidor com a dona.
+    assert_eq!((circle.ask(bia, "dona").await, circle.ask(ana, "dona").await), (403, 200));
+    server.must("PUT", "/api/friends/2", owner, json!({})).await;
+    assert_eq!(circle.open(ana, json!([1])).await.status, 200);
+    server.must("PATCH", "/api/me", ana, json!({ "askFrom": "none" })).await;
+    assert_eq!(circle.ask(bia, "ana").await, 403);
+}

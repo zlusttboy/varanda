@@ -10,14 +10,17 @@ use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-use crate::db::{Db, Row, args, begin, number, one, run};
+use crate::db::{Db, Row, all, args, begin, number, one, run};
 use crate::errors::{Result, fail, internal, text};
 use crate::realtime::SOUNDS;
 
-const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode, u.entrance";
+const USER: &str = "u.id, u.username, u.display_name, u.avatar, u.bio, u.status_text, u.bot, u.admin, u.mode, u.entrance, u.talk_from, u.ask_from";
 pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)";
 /// O que os outros veem do perfil. Quem está invisível só parece estar fora.
 pub const PROFILE: &str = "u.avatar, u.bio, u.status_text, iif(u.mode = 'invisible', 'online', u.mode) AS mode";
+/// Quem pode começar uma conversa a dois com a pessoa, e quem pode pedir amizade a ela.
+const TALK_FROM: [&str; 2] = ["all", "friends"];
+const ASK_FROM: [&str; 3] = ["all", "shared", "none"];
 const MODES: [&str; 4] = ["online", "away", "dnd", "invisible"];
 const COOKIE: &str = "varanda_sid";
 const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -103,7 +106,7 @@ pub async fn user_by_id(connection: &Connection, id: i64) -> Result<Row> {
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Pessoa não encontrada."))
 }
 
-/// Muda só o que veio: nome, frase, sobre, situação e som de entrada. Devolve a conta como ficou.
+/// Muda só o que veio: nome, frase, sobre, situação, som de entrada e privacidade. Devolve a conta como ficou.
 pub async fn change_me(connection: &Connection, user: i64, body: &Row) -> Result<Row> {
     let name = match body.get("displayName") {
         None => None,
@@ -124,9 +127,16 @@ pub async fn change_me(connection: &Connection, user: i64, body: &Row) -> Result
         return Err(fail(StatusCode::BAD_REQUEST, "Escolha um som do painel."));
     }
     let entrance = entrance.flatten();
-    let sql = "UPDATE users SET display_name = COALESCE(?, display_name), status_text = COALESCE(?, status_text), bio = COALESCE(?, bio), mode = COALESCE(?, mode), entrance = COALESCE(?, entrance)
+    let choice = |field: &str, known: &[&str]| match body.get(field).map(|choice| choice.as_str().filter(|choice| known.contains(choice))) {
+        None => Ok(None),
+        Some(Some(choice)) => Ok(Some(choice.to_owned())),
+        Some(None) => Err(fail(StatusCode::BAD_REQUEST, "Escolha uma das opções.")),
+    };
+    let (talk_from, ask_from) = (choice("talkFrom", &TALK_FROM)?, choice("askFrom", &ASK_FROM)?);
+    let sql = "UPDATE users SET display_name = COALESCE(?, display_name), status_text = COALESCE(?, status_text), bio = COALESCE(?, bio), mode = COALESCE(?, mode), entrance = COALESCE(?, entrance),
+         talk_from = COALESCE(?, talk_from), ask_from = COALESCE(?, ask_from)
        WHERE id = ?";
-    run(connection, sql, args![name, status, bio, mode.flatten(), entrance, user]).await?;
+    run(connection, sql, args![name, status, bio, mode.flatten(), entrance, talk_from, ask_from, user]).await?;
     user_by_id(connection, user).await
 }
 
@@ -256,12 +266,16 @@ fn cookie(value: &str, seconds: i64, secure: bool) -> String {
     format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{secure}")
 }
 
-pub async fn start_session(db: &Db, user_id: i64, secure: bool) -> Result<String> {
+/// `device` é o nome do computador. Entrar de novo por ele encerra as sessões antigas dali, menos as de `connected`, que estão em uso.
+pub async fn start_session(db: &Db, user_id: i64, device: &str, connected: &[String], secure: bool) -> Result<String> {
     let token = new_token()?;
     let connection = db.lease().await?;
     run(&connection, "DELETE FROM sessions WHERE expires_at <= ?", args![now()]).await?;
-    let sql = "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)";
-    run(&connection, sql, args![hash_token(&token), user_id, now() + SESSION_MS]).await?;
+    let device: String = device.trim().chars().filter(|letter| !letter.is_control()).take(40).collect();
+    let sql = "DELETE FROM sessions WHERE user_id = ? AND device = ? AND device <> '' AND token_hash NOT IN (SELECT value FROM json_each(?))";
+    run(&connection, sql, args![user_id, device.as_str(), serde_json::json!(connected).to_string()]).await?;
+    let sql = "INSERT INTO sessions (token_hash, user_id, expires_at, device, seen_at) VALUES (?, ?, ?, ?, ?)";
+    run(&connection, sql, args![hash_token(&token), user_id, now() + SESSION_MS, device, now()]).await?;
     Ok(cookie(&token, SESSION_MS / 1000, secure))
 }
 
@@ -270,6 +284,24 @@ pub async fn end_session(db: &Db, headers: &HeaderMap, secure: bool) -> Result<S
         run(&*db.lease().await?, "DELETE FROM sessions WHERE token_hash = ?", args![key]).await?;
     }
     Ok(cookie("", 0, secure))
+}
+
+/// Onde a conta está aberta, do uso mais recente para o mais antigo. A chave da sessão nunca sai daqui.
+pub async fn list_sessions(connection: &Connection, user: i64, headers: &HeaderMap) -> Result<Vec<Row>> {
+    let sql = "SELECT rowid AS id, device, seen_at, token_hash = ? AS current FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY current DESC, seen_at DESC, rowid DESC";
+    Ok(all(connection, sql, args![session_key(headers), user, now()]).await?)
+}
+
+/// Sem `id`, encerra todas menos a de quem pediu.
+pub async fn drop_sessions(connection: &Connection, user: i64, headers: &HeaderMap, id: Option<i64>) -> Result<()> {
+    let sql = "DELETE FROM sessions WHERE user_id = ?1 AND iif(?2 IS NULL, token_hash IS NOT ?3, rowid = ?2)";
+    run(connection, sql, args![user, id, session_key(headers)]).await?;
+    Ok(())
+}
+
+pub async fn touch_session(connection: &Connection, key: &str) -> Result<()> {
+    run(connection, "UPDATE sessions SET seen_at = ? WHERE token_hash = ?", args![now(), key]).await?;
+    Ok(())
 }
 
 /// Pessoa que fez o pedido, ou 401.

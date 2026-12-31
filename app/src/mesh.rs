@@ -18,8 +18,7 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::call::LARGEST;
-use crate::screen;
+use crate::call::{LARGEST, Quality};
 use crate::sound::RATE;
 
 /// Contam a cada computador o endereço dele na internet. Não veem a chamada.
@@ -90,13 +89,14 @@ pub struct Mesh {
     watching: bool,
     peers: HashMap<i64, Peer>,
     count: u64,
+    pub quality: Quality,
     notes: UnboundedSender<Note>,
     letters: UnboundedSender<(i64, Value)>,
 }
 
 impl Mesh {
     /// `letters` são os recados para outra pessoa, que o servidor entrega.
-    pub fn new(me: i64, notes: UnboundedSender<Note>, letters: UnboundedSender<(i64, Value)>) -> Self {
+    pub fn new(me: i64, quality: Quality, notes: UnboundedSender<Note>, letters: UnboundedSender<(i64, Value)>) -> Self {
         let factory = PeerConnectionFactory::default();
         let voice = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
         let camera = NativeVideoSource::new(VideoResolution { width: 1280, height: 720 }, false);
@@ -109,7 +109,7 @@ impl Mesh {
             factory.create_video_track("tela", screen.clone()).into(),
             factory.create_audio_track("som", sound.clone()).into(),
         ];
-        Mesh { me, factory, voice, camera, screen, sound, tracks, on: [true, false, false, false], watching: true, peers: HashMap::new(), count: 0, notes, letters }
+        Mesh { me, factory, voice, camera, screen, sound, tracks, on: [true, false, false, false], watching: true, peers: HashMap::new(), count: 0, quality, notes, letters }
     }
 
     fn write(&self, person: i64, letter: Value) {
@@ -335,6 +335,7 @@ impl Mesh {
     /// Cada vídeo sai uma vez para cada pessoa: com mais gente, ele fica menor para caber na internet e no processador.
     fn tune(&self) {
         let crowd = self.peers.len();
+        let ((_, frames, shared), (_, filmed)) = (self.quality.shared(), self.quality.filmed());
         for peer in self.peers.values() {
             for (slot, sender) in peer.senders.iter().enumerate() {
                 let mut parameters = sender.parameters();
@@ -347,11 +348,11 @@ impl Mesh {
                 }
                 encoding.active = self.on[slot] && peer.watching;
                 let (most, frames, smaller) = match (slot, crowd) {
-                    (SCREEN, 0 | 1 | 2) => (2_500_000, screen::FRAMES, 1.0),
-                    (SCREEN, _) => (1_500_000, screen::FRAMES, 1.5),
-                    (_, 0 | 1) => (1_200_000, 24, 1.0),
-                    (_, 2 | 3) => (600_000, 24, 2.0),
-                    _ => (300_000, 15, 3.0),
+                    (SCREEN, 0 | 1 | 2) => (shared, frames, 1.0),
+                    (SCREEN, _) => (shared * 3 / 5, frames, 1.5),
+                    (_, 0 | 1) => (filmed, 24, 1.0),
+                    (_, 2 | 3) => (filmed / 2, 24, 2.0),
+                    _ => (filmed / 4, 15, 3.0),
                 };
                 encoding.max_bitrate = Some(most);
                 encoding.max_framerate = Some(frames as f64);

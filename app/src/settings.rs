@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::call::Gadgets;
+use crate::call::{Gadgets, Quality};
+use crate::home::SHORTCUTS;
 use crate::sound::Tuning;
 
 /// Quadro por cima do jogo: ligado, fixo durante o jogo, da direita, de baixo e a distância das bordas.
@@ -24,7 +25,7 @@ impl Default for Places {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub gadgets: Gadgets,
     /// Tecla de falar; 0 deixa o microfone sempre aberto.
@@ -34,6 +35,11 @@ pub struct Settings {
     pub tuning: Tuning,
     /// Tamanho das mensagens: 0 é o normal, -1 menor, 1 e 2 maiores.
     pub letter: i32,
+    /// Opções ligadas, pelo nome que a tela usa.
+    pub options: Vec<String>,
+    pub quality: Quality,
+    /// Uma combinação por ação; vazia, a ação fica sem atalho.
+    pub shortcuts: Vec<String>,
     /// Quantas vezes a pessoa usou cada emoji.
     pub emojis: HashMap<String, i32>,
     /// Em por cento, só de quem não está no normal.
@@ -48,6 +54,13 @@ pub struct Settings {
     /// Não mostrar a chamada por cima do jogo.
     pub no_overlay: bool,
     pub places: Places,
+}
+
+impl Default for Settings {
+    /// Os de fábrica são os de um arquivo vazio.
+    fn default() -> Self {
+        Settings::read("")
+    }
 }
 
 fn place() -> Option<PathBuf> {
@@ -78,6 +91,12 @@ impl Settings {
                 silent: serde_json::from_value(saved["som"]["calados"].clone()).unwrap_or_default(),
             },
             letter: saved["letra"].as_i64().unwrap_or(0).clamp(-1, 2) as i32,
+            options: serde_json::from_value(saved["opcoes"].clone()).unwrap_or_default(),
+            quality: Quality {
+                camera: saved["qualidadeCamera"].as_i64().unwrap_or(1).clamp(0, 1) as i32,
+                screen: saved["qualidadeTela"].as_i64().unwrap_or(1).clamp(0, 2) as i32,
+            },
+            shortcuts: SHORTCUTS.iter().enumerate().map(|(index, (_, usual))| saved["atalhos"][index].as_str().unwrap_or(usual).to_owned()).collect(),
             emojis: serde_json::from_value(saved["emojis"].clone()).unwrap_or_default(),
             volumes: volumes.collect(),
             closes: saved["fechar"] == true,
@@ -89,12 +108,17 @@ impl Settings {
         }
     }
 
+    pub fn has(&self, option: &str) -> bool {
+        self.options.iter().any(|on| on == option)
+    }
+
     pub fn text(&self) -> String {
         let volumes: HashMap<String, i32> = self.volumes.iter().map(|(person, volume)| (person.to_string(), *volume)).collect();
         let Gadgets { microphone, speaker, camera } = &self.gadgets;
         let tuning = &self.tuning;
         let saved = json!({
             "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter, "emojis": self.emojis,
+            "opcoes": self.options, "qualidadeCamera": self.quality.camera, "qualidadeTela": self.quality.screen, "atalhos": self.shortcuts,
             "som": {
                 "microfone": tuning.microphone, "saida": tuning.speaker, "painel": tuning.board, "corte": tuning.gate,
                 "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,

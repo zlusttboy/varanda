@@ -10,9 +10,6 @@ use livekit::webrtc::desktop_capturer::{CaptureError, CaptureSource, DesktopCapt
 
 use crate::camera::Switch;
 
-/// Imagens por segundo: basta para texto e jogo leve, e poupa o processador.
-pub const FRAMES: u32 = 15;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     pub window: bool,
@@ -46,7 +43,7 @@ pub fn sources() -> Vec<Source> {
 }
 
 /// Captura em outra linha de execução até o `Switch` ser descartado. `over` conta por que parou sozinha.
-pub fn start(wanted: Source, shot: impl FnMut(DesktopFrame) + Send + 'static, over: impl FnOnce(String) + Send + 'static) -> Switch {
+pub fn start(wanted: Source, frames: u32, shot: impl FnMut(DesktopFrame) + Send + 'static, over: impl FnOnce(String) + Send + 'static) -> Switch {
     let stop = Arc::new(AtomicBool::new(false));
     let switch = Switch(stop.clone());
     thread::spawn(move || {
@@ -63,7 +60,7 @@ pub fn start(wanted: Source, shot: impl FnMut(DesktopFrame) + Send + 'static, ov
             Err(CaptureError::Temporary) => {}
             Err(CaptureError::Permanent) => drop(lost.send(())),
         });
-        let step = Duration::from_secs(1) / FRAMES;
+        let step = Duration::from_secs(1) / frames.max(1);
         while !stop.load(Ordering::Relaxed) {
             let start = Instant::now();
             capturer.capture_frame();

@@ -53,7 +53,7 @@ impl Trail {
 }
 
 /// O Windows pediu menos movimento.
-fn still() -> bool {
+pub(super) fn still() -> bool {
     let mut moves = 1i32;
     let asked = unsafe {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut moves).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
@@ -65,7 +65,6 @@ impl Mesinha {
     pub(super) fn bind_looks(&self, app: &AppWindow) {
         let home = app.global::<Home>();
         home.set_scale(app.window().scale_factor());
-        home.set_still(still());
         home.set_version(env!("MESINHA_LABEL").into());
         home.set_scenes(ModelRc::new(art::SCENES.iter().map(|name| SharedString::from(*name)).collect::<VecModel<_>>()));
         self.bind_faces(&home);
@@ -75,6 +74,7 @@ impl Mesinha {
         home.on_spark(|width, height, strand, beat| art::spark(width, height, strand, beat).into());
         self.show_looks();
         self.show_tuning();
+        self.bind_options(&home);
 
         let this = self.clone();
         home.on_pick_look(move |look| this.change_looks(|settings| settings.look = look));

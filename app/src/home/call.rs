@@ -189,6 +189,7 @@ impl Mesinha {
                     volumes: settings.volumes.iter().map(|(person, volume)| (*person, *volume as f32 / 100.0)).collect(),
                     gadgets: settings.gadgets,
                     tuning: settings.tuning,
+                    quality: settings.quality,
                     allowed,
                 };
                 let (sender, news) = unbounded_channel();

@@ -73,11 +73,13 @@ component Attached inherits RowButton {
     /// Mensagem e lado, para o GIF que anda.
     in property <string> place;
     in property <bool> near;
+    /// A pessoa pode preferir ver só o nome.
+    property <bool> photo: root.file.photo && Home.photos;
     property <bool> ready: root.file.picture.width > 0;
 
     // A altura da foto não muda quando ela chega: a conversa não pula.
-    height: root.file.photo ? 220px : 52px;
-    width: min(root.room, !root.file.photo || !root.ready ? 293px : max(120px, 220px * (root.file.picture.width / root.file.picture.height)));
+    height: root.photo ? 220px : 52px;
+    width: min(root.room, !root.photo || !root.ready ? 293px : max(120px, 220px * (root.file.picture.width / root.file.picture.height)));
     enabled: !Home.covered && root.file.id != "";
     label: (root.file.photo ? "Abrir " : "Baixar ") + root.file.name;
     selected: true;
@@ -89,7 +91,7 @@ component Attached inherits RowButton {
         }
     }
 
-    if root.file.photo && root.ready: Moving {
+    if root.photo && root.ready: Moving {
         width: min(root.width - 4px, root.file.picture.width * 1px);
         height: min(root.height - 4px, root.file.picture.height * 1px);
         key: root.file.moves ? root.file.id + root.place : "";
@@ -97,7 +99,7 @@ component Attached inherits RowButton {
         near: root.near;
     }
 
-    if !(root.file.photo && root.ready): HorizontalLayout {
+    if !(root.photo && root.ready): HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         spacing: 10px;
@@ -341,7 +343,7 @@ component Message inherits Rectangle {
     property <bool> marked: root.message.id != 0 && root.message.id == Home.marked;
     property <bool> seen;
     property <length> top: root.message.day != "" ? 48px : 0px;
-    property <length> room: root.width - 88px;
+    property <length> room: root.width - (Home.compact ? 32px : 88px);
     /// Só a que acaba de chegar se move.
     property <bool> settled: !root.message.fresh || Home.still;
 
@@ -403,11 +405,11 @@ component Message inherits Rectangle {
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                padding-top: root.message.grouped ? 2px : 14px;
+                padding-top: root.message.grouped ? 2px : Home.compact ? 6px : 14px;
                 padding-bottom: 2px;
                 spacing: 16px;
 
-                VerticalLayout {
+                if !Home.compact: VerticalLayout {
                     width: 40px;
                     alignment: start;
                     padding-top: root.message.reply-id != 0 ? 26px : 2px;

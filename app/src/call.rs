@@ -74,6 +74,8 @@ pub enum Order {
     TalkKey(i32),
     /// Volumes, corte de eco e sons de aviso.
     Tune(Tuning),
+    /// Vale na próxima vez que a câmera ou a tela ligar.
+    Quality(Quality),
     /// Microfone, alto-falante ou câmera mudou.
     Gadgets(Gadgets),
     /// Se os vídeos estão na tela agora. Fora dela, nem são baixados.
@@ -119,6 +121,28 @@ pub struct Gadgets {
     pub camera: String,
 }
 
+/// Escolha da pessoa: 0 economiza internet, 1 é o normal e, na tela, 2 é mais fluida.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    pub camera: i32,
+    pub screen: i32,
+}
+
+impl Quality {
+    /// Tamanho, imagens por segundo e quanto usa da internet, em bits por segundo.
+    pub fn shared(self) -> ((u32, u32), u32, u64) {
+        match self.screen {
+            0 => ((1280, 720), 15, 1_500_000),
+            2 => (LARGEST, 30, 5_000_000),
+            _ => (LARGEST, 15, 2_500_000),
+        }
+    }
+
+    pub fn filmed(self) -> ((u32, u32), u64) {
+        if self.camera == 0 { ((640, 480), 500_000) } else { ((1280, 720), 1_200_000) }
+    }
+}
+
 pub struct Setup {
     pub me: i64,
     /// Endereço e passe do LiveKit. Sem eles, a chamada é direta.
@@ -130,6 +154,7 @@ pub struct Setup {
     pub volumes: HashMap<i64, f32>,
     pub gadgets: Gadgets,
     pub tuning: Tuning,
+    pub quality: Quality,
     pub allowed: Allowed,
 }
 
@@ -248,6 +273,7 @@ struct Call {
     me: i64,
     speak: bool,
     gadgets: Gadgets,
+    quality: Quality,
     news: UnboundedSender<News>,
     sight: Arc<Sight>,
     inside: UnboundedSender<Inside>,
@@ -363,9 +389,10 @@ impl Call {
         let options = TrackPublishOptions {
             source: if screen { TrackSource::Screenshare } else { TrackSource::Camera },
             video_encoding: Some(if screen {
-                VideoEncoding { max_bitrate: 2_500_000, max_framerate: screen::FRAMES as f64 }
+                let (_, frames, most) = self.quality.shared();
+                VideoEncoding { max_bitrate: most, max_framerate: f64::from(frames) }
             } else {
-                VideoEncoding { max_bitrate: 1_200_000, max_framerate: 24.0 }
+                VideoEncoding { max_bitrate: self.quality.filmed().1, max_framerate: 24.0 }
             }),
             // A câmera sai em mais de um tamanho, para quem a vê pequena baixar menos.
             simulcast: !screen,
@@ -462,7 +489,7 @@ impl Call {
                 let _ = news.send(News::Frame(key));
             }
         };
-        let switch = camera::start(self.gadgets.camera.clone(), shot, move |problem| drop(inside.send(Inside::CameraLost(problem))));
+        let switch = camera::start(self.gadgets.camera.clone(), self.quality.filmed().0, shot, move |problem| drop(inside.send(Inside::CameraLost(problem))));
         self.camera = self.publish_video(source, false, switch).await;
         self.report(false);
     }
@@ -472,6 +499,7 @@ impl Call {
         let source = self.video_source(true);
         let (target, inside) = (source.clone(), self.inside.clone());
         let shown = wanted.clone();
+        let (largest, frames, _) = self.quality.shared();
         let mut whole = I420Buffer::new(2, 2);
         let shot = move |shot: livekit::webrtc::desktop_capturer::DesktopFrame| {
             let (width, height) = (shot.width() as u32, shot.height() as u32);
@@ -484,11 +512,11 @@ impl Call {
             let (stride_y, stride_u, stride_v) = whole.strides();
             let (y, u, v) = whole.data_mut();
             argb_to_i420(shot.data(), shot.stride(), y, stride_y, u, stride_u, v, stride_v, width as i32, height as i32);
-            let (small_width, small_height) = shrink((width, height), LARGEST);
+            let (small_width, small_height) = shrink((width, height), largest);
             let image = whole.scale(small_width as i32, small_height as i32);
             target.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, image));
         };
-        let switch = screen::start(wanted, shot, move |problem| drop(inside.send(Inside::ScreenLost(problem))));
+        let switch = screen::start(wanted, frames, shot, move |problem| drop(inside.send(Inside::ScreenLost(problem))));
         self.screen = self.publish_video(source, true, switch).await;
         if self.screen.is_some() {
             self.start_sound(&shown).await;
@@ -724,6 +752,12 @@ impl Call {
                     self.start_camera().await;
                 }
             }
+            Order::Quality(quality) => {
+                self.quality = quality;
+                if let Link::Direct(mesh) = &mut self.link {
+                    mesh.quality = quality;
+                }
+            }
             Order::Watching(watching) => self.watch(watching),
             Order::Sound(name) => self.effect(&name),
             Order::People(people) => self.meet(people, false).await,
@@ -806,7 +840,7 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     let (letters, mut written) = unbounded_channel();
     let (notes, mut noted) = unbounded_channel();
     let (link, mut events) = match &setup.relay {
-        None => (Link::Direct(Mesh::new(setup.me, notes, letters)), None),
+        None => (Link::Direct(Mesh::new(setup.me, setup.quality, notes, letters)), None),
         Some((url, token)) => {
             let mut options = RoomOptions::default();
             options.dynacast = true;
@@ -834,6 +868,7 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
         me: setup.me,
         speak: setup.speak,
         gadgets: setup.gadgets,
+        quality: setup.quality,
         news,
         sight,
         inside,

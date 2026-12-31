@@ -147,7 +147,10 @@ impl Mesinha {
             _ => {}
         }
         if ledger(panel).is_some() {
-            view::sync(&self.lists.ledger, state.ledger.iter().map(|row| view::ledger(panel, row, &state.detail)).collect());
+            view::sync(&self.lists.ledger, state.ledger.iter().map(|row| {
+                let item = view::ledger(panel, row, &state.detail);
+                if panel == Panel::Invites && self.has("streamer") { LedgerItem { title: "Código escondido".into(), ..item } } else { item }
+            }).collect());
             home.set_ledger_loaded(state.ledger_loaded);
             home.set_ledger_more(state.ledger_more);
         }

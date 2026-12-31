@@ -89,7 +89,7 @@ impl Mesinha {
         let state = self.state.borrow();
         if person == state.me {
             menu.add("Trocar foto de perfil", |this| this.pick_image("avatar"));
-            menu.add("Ajustes", |this| this.open_panel(Panel::Looks, 0));
+            menu.add("Configurações", |this| this.open_panel(Panel::Looks, 0));
             return menu;
         }
         let Some(row) = state.person(person) else { return menu };

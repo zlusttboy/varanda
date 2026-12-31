@@ -32,7 +32,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::interval;
 
 use crate::api::{Api, Signal};
-use crate::call::{Gadgets, picture, shrink};
+use crate::call::{Gadgets, Quality, picture, shrink};
 use crate::home::Mesinha;
 use crate::mesh::{self, Mesh, Step};
 use crate::moving::tests::gif;
@@ -259,7 +259,7 @@ impl Friend<'_> {
         self.1.spawn(async move {
             let (letters, mut written) = unbounded_channel();
             let (notes, mut noted) = unbounded_channel();
-            let mut mesh = Mesh::new(2, notes, letters);
+            let mut mesh = Mesh::new(2, Quality { camera: 1, screen: 1 }, notes, letters);
             let (voice, camera, shared) = (mesh.voice.clone(), mesh.camera.clone(), mesh.screen.clone());
             tokio::spawn(async move {
                 let tones = sound::tones("corneta", 0.8);
@@ -980,6 +980,52 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.photo("letra-maior", 1100, 720);
     screen.home().invoke_pick_letter(1);
 
+    // As configurações: cada parte do menu, e o que elas mudam na conversa.
+    screen.home().invoke_open_panel(Panel::Account, 0);
+    screen.until("listar os aparelhos", |home| home.get_sessions().row_count() == 1 && !home.get_busy());
+    assert!(screen.home().get_sessions().row_data(0).unwrap().current);
+    screen.photo("config-conta", 1100, 720);
+    screen.home().set_old_password("errada demais".into());
+    screen.home().set_new_password("outra senha longa".into());
+    screen.home().invoke_change_password();
+    screen.until("recusar a senha errada", |home| home.get_error() != "" && !home.get_busy());
+    // Pelo menu ao lado.
+    screen.click(100.0, 158.0);
+    assert_eq!((screen.home().get_panel(), screen.home().get_error(), screen.home().get_old_password()), (Panel::Privacy, "".into(), "".into()));
+    screen.home().invoke_pick_talk_from(1);
+    screen.until("só amigos conversam", |home| home.get_talk_from() == 1 && !home.get_busy());
+    screen.photo("config-privacidade", 1100, 720);
+    screen.home().invoke_pick_talk_from(0);
+    screen.until("todos conversam", |home| home.get_talk_from() == 0 && !home.get_busy());
+    for (panel, name) in [(Panel::Reading, "conversa"), (Panel::Access, "acessibilidade"), (Panel::Streamer, "streamer"), (Panel::System, "windows"), (Panel::Keys, "atalhos")] {
+        screen.home().invoke_open_panel(panel, 0);
+        screen.photo(&format!("config-{name}"), 1100, 720);
+    }
+    screen.photo("config-atalhos-estreita", 800, 660);
+    screen.home().invoke_choose_shortcut(0);
+    assert!(mesinha.shortcut(KeyCode::KeyJ, (false, false, false)));
+    assert_eq!(screen.home().get_choosing_shortcut(), 0);
+    assert!(mesinha.shortcut(KeyCode::KeyJ, (true, false, false)));
+    assert_eq!((screen.home().get_choosing_shortcut(), screen.home().get_shortcuts().row_data(0).unwrap().note), (-1, "Ctrl + J".into()));
+    screen.home().invoke_close_panel();
+    assert!(!mesinha.shortcut(KeyCode::KeyK, (true, false, false)) && mesinha.shortcut(KeyCode::KeyJ, (true, false, false)));
+    assert_eq!(screen.home().get_panel(), Panel::Find);
+    screen.home().invoke_reset_shortcuts();
+    screen.home().invoke_close_panel();
+    for option in ["compact", "no-photos", "contrast"] {
+        screen.home().invoke_flip(option.into());
+    }
+    screen.photo("conversa-compacta", 1100, 720);
+    for option in ["compact", "no-photos", "contrast"] {
+        screen.home().invoke_flip(option.into());
+    }
+    screen.home().invoke_flip("streamer".into());
+    mesinha.set_awake(false);
+    ana.say(geral, "@dona isto não pode aparecer na live");
+    screen.until("receber na live", |home| last_message(home).contains("na live"));
+    mesinha.set_awake(true);
+    screen.home().invoke_flip("streamer".into());
+
     // Amigos: pedir pelo usuário, com erro perto do campo, e aceitar quem pediu.
     screen.home().invoke_open_direct(0);
     screen.until("abrir as conversas", |home| home.get_direct() && home.get_loaded() && !home.get_space_ready());
@@ -1486,7 +1532,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
@@ -1583,7 +1629,8 @@ fn the_screen_sound_arrives_directly_and_only_while_it_is_on() {
         let (letters_b, mut from_b) = unbounded_channel();
         let (notes_a, mut noted_a) = unbounded_channel();
         let (notes_b, mut noted_b) = unbounded_channel();
-        let (mut a, mut b) = (Mesh::new(1, notes_a, letters_a), Mesh::new(2, notes_b, letters_b));
+        let usual = Quality { camera: 1, screen: 1 };
+        let (mut a, mut b) = (Mesh::new(1, usual, notes_a, letters_a), Mesh::new(2, usual, notes_b, letters_b));
         let sound = a.sound.clone();
         tokio::spawn(async move {
             let tones = sound::tones("corneta", 0.8);

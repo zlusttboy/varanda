@@ -1,10 +1,9 @@
-//! Ajustes finos: som, sons de aviso, teste do microfone, atalhos, achar rápido e o próprio perfil.
+//! Ajustes finos: som, sons de aviso, teste do microfone, achar rápido e o próprio perfil.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use slint::Model;
-use slint::winit_030::winit::keyboard::KeyCode;
 
 use super::*;
 use crate::call::Order;
@@ -199,28 +198,8 @@ impl Mesinha {
         view::sync(&self.lists.cues, cues.collect());
     }
 
-    // Atalhos
-
-    /// Devolve se a combinação é um atalho daqui.
-    pub fn shortcut(&self, key: KeyCode, (control, shift, alt): (bool, bool, bool)) -> bool {
-        if self.state.borrow().me == 0 {
-            return false;
-        }
-        match (key, control, shift, alt) {
-            (KeyCode::KeyM, true, true, false) => self.toggle_microphone(),
-            (KeyCode::KeyD, true, true, false) => self.toggle_deaf(),
-            (KeyCode::KeyK, true, false, false) => {
-                self.open_panel(Panel::Find, 0);
-                self.find("");
-            }
-            (KeyCode::ArrowUp, false, false, true) => self.step_channel(-1),
-            (KeyCode::ArrowDown, false, false, true) => self.step_channel(1),
-            _ => return false,
-        }
-        true
-    }
-
-    fn step_channel(&self, step: isize) {
+    /// Anda entre os canais ou as conversas.
+    pub(super) fn step_channel(&self, step: isize) {
         let covered = {
             let mut covered = false;
             self.home(|home| covered = home.get_covered());
@@ -290,7 +269,7 @@ impl Mesinha {
 
     // O próprio perfil
 
-    fn change_me(&self, body: Value, close: bool) {
+    pub(super) fn change_me(&self, body: Value, close: bool) {
         self.act(Method::PATCH, "/api/me".into(), body, move |this, reply| {
             {
                 let mut state = this.state.borrow_mut();
@@ -332,6 +311,7 @@ impl Mesinha {
         home.set_my_status(text(&mine, "status_text").into());
         home.set_my_bio(text(&mine, "bio").into());
         home.set_entrance(sound::SOUNDS.iter().position(|(name, _)| *name == text(&mine, "entrance")).map_or(0, |at| at as i32 + 1));
+        self.show_privacy(&home, &mine);
         home.set_my_mode(MODES.iter().position(|mode| *mode == text(&mine, "mode")).unwrap_or(0) as i32);
     }
 }

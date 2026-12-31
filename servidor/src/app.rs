@@ -151,9 +151,14 @@ async fn health(State(app): Shared) -> Json<Value> {
     }
 }
 
+async fn start_session(app: &App, user: i64, body: &Row) -> Result<String> {
+    let device = body.get("device").and_then(Value::as_str).unwrap_or_default();
+    auth::start_session(&app.db, user, device, &app.hub.sessions(user), app.secure()).await
+}
+
 async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
     let user = auth::register(&app.db, &app.entering, app.first_invite.as_deref(), &body).await?;
-    let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
+    let cookie = start_session(&app, int(&user, "id"), &body).await?;
     let connection = app.db.lease().await?;
     for space in all(&connection, "SELECT space_id FROM members WHERE user_id = ?", args![int(&user, "id")]).await? {
         let _ = changed(&app, &connection, int(&space, "space_id")).await?;
@@ -163,7 +168,7 @@ async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
 
 async fn login(State(app): Shared, Body(body): Body) -> Result<Response> {
     let user = auth::login(&app.db, &app.entering, &app.attempts, &body).await?;
-    let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
+    let cookie = start_session(&app, int(&user, "id"), &body).await?;
     Ok(with_cookie(StatusCode::OK, cookie, json!({ "user": user })))
 }
 
@@ -233,6 +238,23 @@ async fn change_password(State(app): Shared, User(user): User, headers: HeaderMa
     Ok(done())
 }
 
+async fn list_sessions(State(app): Shared, user: User, headers: HeaderMap) -> Result<Json<Value>> {
+    let sessions = auth::list_sessions(&*app.db.lease().await?, user.id(), &headers).await?;
+    Ok(Json(json!({ "sessions": sessions })))
+}
+
+async fn drop_session(State(app): Shared, user: User, Path(id): Path<i64>, headers: HeaderMap) -> Result<Json<Value>> {
+    auth::drop_sessions(&*app.db.lease().await?, user.id(), &headers, Some(id)).await?;
+    realtime::drop_ended(&app).await?;
+    Ok(done())
+}
+
+async fn drop_other_sessions(State(app): Shared, user: User, headers: HeaderMap) -> Result<Json<Value>> {
+    auth::drop_sessions(&*app.db.lease().await?, user.id(), &headers, None).await?;
+    realtime::drop_ended(&app).await?;
+    Ok(done())
+}
+
 async fn create_reset(State(app): Shared, User(user): User, Path(id): Path<i64>) -> Result<Response> {
     let code = auth::create_reset(&app.db, &user, id).await?;
     Ok(created(json!({ "code": code })))
@@ -241,7 +263,7 @@ async fn create_reset(State(app): Shared, User(user): User, Path(id): Path<i64>)
 async fn reset(State(app): Shared, Body(body): Body) -> Result<Response> {
     let user_id = auth::reset_password(&app.db, &body).await?;
     realtime::drop_ended(&app).await?;
-    let cookie = auth::start_session(&app.db, user_id, app.secure()).await?;
+    let cookie = start_session(&app, user_id, &body).await?;
     Ok(with_cookie(StatusCode::OK, cookie, json!({ "ok": true })))
 }
 
@@ -780,6 +802,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/me", get(me).patch(change_me))
         .route("/api/me/avatar", put(set_avatar).delete(drop_avatar))
         .route("/api/images/{id}", get(send_image))
+        .route("/api/me/sessions", get(list_sessions).delete(drop_other_sessions))
+        .route("/api/me/sessions/{id}", delete(drop_session))
         .route("/api/me/password", post(change_password))
         .route("/api/users/{id}/reset", post(create_reset))
         .route("/api/reset", post(reset))

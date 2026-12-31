@@ -118,7 +118,7 @@ impl Mesinha {
 
     /// Mensagem nova, para quem está em outra janela.
     pub(super) fn heard_alert(&self, event: &Value) {
-        if self.awake.get() {
+        if self.awake.get() || self.has("streamer") {
             return;
         }
         self.state.borrow_mut().alerted =
@@ -138,7 +138,7 @@ impl Mesinha {
     }
 
     pub(super) fn alert_ringing(&self) {
-        if self.awake.get() {
+        if self.awake.get() || self.has("streamer") {
             return;
         }
         let name = {
@@ -191,6 +191,7 @@ impl Mesinha {
             settings.closes = !settings.closes;
             settings.save();
         }
+        self.show_options();
         self.paint();
     }
 

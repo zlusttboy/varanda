@@ -59,6 +59,11 @@ pub async fn request_friend(connection: &Connection, user: i64, body: &Row) -> R
         Some(tie) if int(&tie, "requested_by") == user => Ok((other, false)),
         Some(_) => accept_friend(connection, user, other).await.map(|()| (other, true)),
         None => {
+            let sql = "SELECT 1 FROM users u WHERE u.id = ?2 AND (u.ask_from = 'all' OR u.ask_from = 'shared' AND EXISTS
+               (SELECT 1 FROM members a JOIN members b ON b.space_id = a.space_id JOIN spaces s ON s.id = a.space_id WHERE a.user_id = ?1 AND b.user_id = ?2 AND s.direct = 0))";
+            if one(connection, sql, args![user, other]).await?.is_none() {
+                return Err(fail(StatusCode::FORBIDDEN, "Essa pessoa não aceita pedidos de amizade seus."));
+            }
             run(connection, "INSERT INTO friendships (low_id, high_id, requested_by) VALUES (?, ?, ?)", args![low, high, user]).await?;
             Ok((other, false))
         }
@@ -104,13 +109,13 @@ async fn all_friends(connection: &Connection, user: i64, others: &[i64]) -> Resu
     Ok(found == others.len() as i64)
 }
 
-/// Amigos e pessoas do mesmo servidor podem conversar a dois, se ninguém bloqueou ninguém.
+/// Amigos podem conversar a dois, e pessoas do mesmo servidor também, se a outra aceita. Um bloqueio impede.
 async fn may_talk(connection: &Connection, user: i64, other: i64) -> Result<bool> {
     if is_blocked(connection, user, other).await? {
         return Ok(false);
     }
     let sql = "SELECT 1 FROM members a JOIN members b ON b.space_id = a.space_id JOIN spaces s ON s.id = a.space_id JOIN users u ON u.id = b.user_id
-       WHERE a.user_id = ? AND b.user_id = ? AND s.direct = 0 AND u.bot = 0";
+       WHERE a.user_id = ? AND b.user_id = ? AND s.direct = 0 AND u.bot = 0 AND u.talk_from = 'all'";
     Ok(all_friends(connection, user, &[other]).await? || one(connection, sql, args![user, other]).await?.is_some())
 }
 
@@ -137,7 +142,7 @@ pub async fn open_direct(connection: &Connection, user: i64, body: &Row) -> Resu
         return Err(only_friends());
     }
     if !group && !may_talk(connection, user, others[0]).await? {
-        return Err(fail(StatusCode::FORBIDDEN, "Você só pode chamar amigos ou pessoas dos seus servidores."));
+        return Err(fail(StatusCode::FORBIDDEN, "Vocês ainda não podem conversar a dois. Peça amizade primeiro."));
     }
     let name = match body.get("name").and_then(Json::as_str) {
         Some(name) if group && !name.trim().is_empty() => text(body.get("name"), "nome do grupo", 60)?,

@@ -1,6 +1,8 @@
 export global Theme {
     /// Escuro, preto, uva, brasa ou mar.
     in-out property <int> look;
+    /// A pessoa pediu mais contraste.
+    in-out property <bool> contrast;
 
     /// Atrás de tudo: barra de título e fileira de servidores.
     out property <color> base: [#121214, #000000, #110c1d, #160d0a, #08131a][self.look];
@@ -12,12 +14,12 @@ export global Theme {
     out property <[color]> swatches: [#202024, #0b0b0c, #2c2244, #402b23, #1c313e];
 
     out property <color> well: #0c0c0e;
-    out property <color> line: #9797a030;
+    out property <color> line: self.contrast ? #c8c8d080 : #9797a030;
     out property <color> hover: #9797a01c;
     out property <color> chosen: #9797a038;
     out property <color> text: #efeff1;
-    out property <color> soft: #a0a1a9;
-    out property <color> channel: #92939c;
+    out property <color> soft: self.contrast ? #dcdce2 : #a0a1a9;
+    out property <color> channel: self.contrast ? #dcdce2 : #92939c;
     out property <color> action: #fafafa;
     out property <color> on-action: #0b0b0c;
     /// O roxo da marca: seleção e o que está escolhido.

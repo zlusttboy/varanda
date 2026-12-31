@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -96,6 +96,9 @@ export struct DeedItem { label: string, danger: bool, gap: bool }
 /// Sugestão de quem chamar, ou de emoji, do servidor (`own`) ou comum (`glyph`). `person` é 0 em cargo e em "todos".
 export struct HintItem { person: int, own: int, glyph: string, name: string, detail: string, color: color }
 
+/// Aparelho em que a conta está aberta.
+export struct SessionItem { id: int, label: string, note: string, current: bool }
+
 export struct CheckItem { id: int, label: string, on: bool }
 
 /// Conversa a dois ou grupo. `person` é a outra pessoa, ou 0 em grupo.
@@ -126,6 +129,36 @@ export global Home {
     /// Para onde encaminhar a mensagem `target`.
     callback seek-place(words: string);
     callback forward(index: int);
+    // Configurações
+    in property <string> username;
+    in-out property <string> old-password;
+    in-out property <string> new-password;
+    callback change-password();
+    in property <[SessionItem]> sessions;
+    callback end-session(index: int);
+    callback end-others();
+    /// 0 todos, 1 só amigos.
+    in property <int> talk-from;
+    callback pick-talk-from(index: int);
+    /// 0 qualquer pessoa, 1 quem divide servidor, 2 ninguém.
+    in property <int> ask-from;
+    callback pick-ask-from(index: int);
+    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast ou streamer.
+    callback flip(what: string);
+    in property <bool> compact;
+    in property <bool> photos: true;
+    in property <bool> gifs-move: true;
+    in property <bool> calm;
+    in property <bool> streamer;
+    in property <int> camera-quality: 1;
+    in property <int> screen-quality: 1;
+    callback pick-quality(screen: bool, index: int);
+    /// Ação e a combinação dela.
+    in property <[FindItem]> shortcuts;
+    /// Ação que espera a combinação nova, ou -1.
+    in-out property <int> choosing-shortcut: -1;
+    callback choose-shortcut(index: int);
+    callback reset-shortcuts();
     /// Som de entrada, na ordem do painel de sons; 0 é nenhum.
     in property <int> entrance;
     in property <[string]> entrances;

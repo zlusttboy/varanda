@@ -8,6 +8,7 @@ mod looks;
 mod menus;
 mod moderation;
 mod motion;
+mod options;
 mod overlay;
 mod picker;
 mod tune;
@@ -42,7 +43,7 @@ use crate::tray::Tray;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
@@ -51,6 +52,7 @@ use forward::Forwarding;
 use looks::Trail;
 use menus::Menu;
 use motion::Motion;
+pub use options::SHORTCUTS;
 use overlay::Over;
 use tune::{Goal, Tester};
 use words::Offer;
@@ -468,6 +470,8 @@ struct Lists {
     stickers: Rc<VecModel<EmojiItem>>,
     palette: Rc<VecModel<PickItem>>,
     gifs: Rc<VecModel<FileItem>>,
+    sessions: Rc<VecModel<SessionItem>>,
+    shortcuts: Rc<VecModel<FindItem>>,
     cues: Rc<VecModel<CheckItem>>,
     finds: Rc<VecModel<FindItem>>,
 }
@@ -902,7 +906,9 @@ impl Mesinha {
 
     // Entrada e saída
 
-    fn enter(&self, path: &'static str, body: Value) {
+    fn enter(&self, path: &'static str, mut body: Value) {
+        // Para a pessoa reconhecer este computador na lista de aparelhos.
+        body["device"] = std::env::var("COMPUTERNAME").unwrap_or_default().into();
         let this = self.clone();
         let Some(app) = self.window.upgrade() else { return };
         app.set_busy(true);
@@ -1855,6 +1861,9 @@ impl Mesinha {
 
     /// Busca as fotos reduzidas das mensagens que estão na tela.
     fn fetch_pictures(&self) {
+        if self.has("no-photos") {
+            return;
+        }
         let missing: Vec<String> = {
             let mut state = self.state.borrow_mut();
             let State { main, aside, pictures, gifs, .. } = &mut *state;
@@ -2010,6 +2019,7 @@ impl Mesinha {
             state.ledger_loaded = false;
             state.ledger_more = false;
         }
+        self.forget_passwords();
         self.lists.poll.set_vec(vec![SharedString::default(); 2]);
         self.lists.results.set_vec(Vec::new());
         self.home(|home| {
@@ -2017,6 +2027,7 @@ impl Mesinha {
             home.set_invite_code(Default::default());
             home.set_friend_name(Default::default());
             home.set_search_note(Default::default());
+            home.set_choosing_shortcut(-1);
             home.set_results_more(false);
             // As listas do painel precisam estar prontas antes de ele aparecer.
             self.paint_panel(home, panel);
@@ -2033,6 +2044,9 @@ impl Mesinha {
         }
         if panel == Panel::Forward {
             self.load_places();
+        }
+        if panel == Panel::Account {
+            self.load_sessions();
         }
         self.open_ledger(panel);
     }

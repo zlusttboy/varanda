@@ -77,7 +77,7 @@ impl Mesinha {
             }
             let Motion { wanted, playing, turn, .. } = &mut *motion;
             wanted.retain(|key| self.state.borrow().still_shown(key));
-            let on = self.awake.get() && !still;
+            let on = self.awake.get() && !still && !self.has("no-gifs");
             let before = playing.len();
             playing.retain(|key, _| on && wanted.contains(key));
             let stopped = playing.len() < before;
