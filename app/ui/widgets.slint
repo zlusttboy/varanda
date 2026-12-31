@@ -406,9 +406,18 @@ component Seek inherits Rectangle {
 export component EmojiGrid inherits Rectangle {
     callback picked(emoji: string);
 
-    init => {
-        Home.look-for-emoji("");
-        words.start();
+    property <bool> open;
+
+    init => { Home.look-for-emoji(""); }
+
+    // Quem abre o quadro perde o teclado só depois que ele nasce; antes disso, a busca não o receberia.
+    Timer {
+        interval: 10ms;
+        running: !root.open;
+        triggered() => {
+            root.open = true;
+            words.start();
+        }
     }
 
     words := Seek {
