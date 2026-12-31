@@ -121,21 +121,30 @@ pub struct Gadgets {
     pub camera: String,
 }
 
-/// Escolha da pessoa: 0 economiza internet, 1 é o normal e, na tela, 2 é mais fluida.
+/// Escolhas da pessoa, na ordem em que aparecem na tela.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quality {
+    /// 480p ou 720p.
     pub camera: i32,
+    /// 720p ou 1080p.
     pub screen: i32,
+    /// 15, 30 ou 60 imagens da tela por segundo.
+    pub pace: i32,
 }
 
 impl Quality {
     /// Tamanho, imagens por segundo e quanto usa da internet, em bits por segundo.
     pub fn shared(self) -> ((u32, u32), u32, u64) {
-        match self.screen {
-            0 => ((1280, 720), 15, 1_500_000),
-            2 => (LARGEST, 30, 5_000_000),
-            _ => (LARGEST, 15, 2_500_000),
-        }
+        let small = self.screen == 0;
+        let (frames, most) = match (self.pace, small) {
+            (0, true) => (15, 1_500_000),
+            (0, false) => (15, 2_500_000),
+            (1, true) => (30, 2_500_000),
+            (1, false) => (30, 5_000_000),
+            (_, true) => (60, 4_000_000),
+            (_, false) => (60, 8_000_000),
+        };
+        (if small { (1280, 720) } else { LARGEST }, frames, most)
     }
 
     pub fn filmed(self) -> ((u32, u32), u64) {

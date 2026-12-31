@@ -1854,9 +1854,45 @@ component ProgramList inherits VerticalLayout {
 }
 
 /// Escolha da tela ou da janela que os outros vão ver.
+/// Tamanho e quadros da tela que a pessoa mostra.
+component ScreenQuality inherits VerticalLayout {
+    spacing: 12px;
+
+    Heading {
+        text: "Resolução da sua tela";
+    }
+
+    Segment {
+        options: ["720p", "1080p"];
+        index: Home.screen-quality;
+        picked(index) => { Home.pick-quality(1, index); }
+    }
+
+    Heading {
+        text: "Quadros por segundo";
+    }
+
+    Segment {
+        options: ["15 fps", "30 fps", "60 fps"];
+        index: Home.screen-pace;
+        picked(index) => { Home.pick-quality(2, index); }
+    }
+
+    Text {
+        text: "Sua internet envia até " + Home.screen-cost + " Mbps para cada pessoa que assiste.";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+}
+
 component Screens inherits Frame {
     title: "Mostrar a tela";
     wide: 520px;
+
+    ScreenQuality { }
+
+    Line { }
 
     if Home.sources.length == 0 && Home.error == "": Text {
         text: "Procurando telas e janelas…";
@@ -2541,18 +2577,10 @@ component VoiceSettings inherits Page {
     Segment {
         options: ["Econômica, 480p", "Normal, 720p"];
         index: Home.camera-quality;
-        picked(index) => { Home.pick-quality(false, index); }
+        picked(index) => { Home.pick-quality(0, index); }
     }
 
-    Heading {
-        text: "Qualidade da sua tela";
-    }
-
-    Segment {
-        options: ["Econômica, 720p", "Normal, 1080p", "Fluida, 30 fps"];
-        index: Home.screen-quality;
-        picked(index) => { Home.pick-quality(true, index); }
-    }
+    ScreenQuality { }
 
     Text {
         text: "A qualidade nova vale quando você ligar a câmera ou a tela de novo.";

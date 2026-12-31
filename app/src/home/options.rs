@@ -67,7 +67,7 @@ impl Mesinha {
             };
         }
         on!(on_flip, |this, what| this.flip(&what));
-        on!(on_pick_quality, |this, screen, index| this.pick_quality(screen, index));
+        on!(on_pick_quality, |this, what, index| this.pick_quality(what, index));
         on!(on_choose_shortcut, |this, index| this.home(|home| home.set_choosing_shortcut(if home.get_choosing_shortcut() == index { -1 } else { index })));
         on!(on_reset_shortcuts, |this| {
             this.settings.borrow_mut().shortcuts = Settings::default().shortcuts;
@@ -101,11 +101,12 @@ impl Mesinha {
         self.settings.borrow().has(option)
     }
 
-    fn pick_quality(&self, screen: bool, index: i32) {
+    /// `what`: 0 a câmera, 1 o tamanho da tela e 2 os quadros dela.
+    fn pick_quality(&self, what: i32, index: i32) {
         let quality = {
             let mut settings = self.settings.borrow_mut();
-            let Quality { camera, screen: shared } = &mut settings.quality;
-            *(if screen { shared } else { camera }) = index;
+            let Quality { camera, screen, pace } = &mut settings.quality;
+            *[camera, screen, pace][what.clamp(0, 2) as usize] = index;
             settings.save();
             settings.quality
         };
@@ -129,6 +130,8 @@ impl Mesinha {
         app.global::<crate::Theme>().set_contrast(settings.has("contrast"));
         home.set_camera_quality(settings.quality.camera);
         home.set_screen_quality(settings.quality.screen);
+        home.set_screen_pace(settings.quality.pace);
+        home.set_screen_cost((settings.quality.shared().2 / 1_000_000) as i32);
         let rows = SHORTCUTS.iter().zip(&settings.shortcuts);
         view::sync(&self.lists.shortcuts, rows.map(|((label, _), keys)| FindItem { label: (*label).into(), note: shown(keys).into(), done: false }).collect());
     }

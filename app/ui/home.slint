@@ -152,7 +152,11 @@ export global Home {
     in property <bool> streamer;
     in property <int> camera-quality: 1;
     in property <int> screen-quality: 1;
-    callback pick-quality(screen: bool, index: int);
+    in property <int> screen-pace;
+    /// Quanto a tela usa da internet, em Mbps, para cada pessoa.
+    in property <int> screen-cost;
+    /// `what`: 0 a câmera, 1 o tamanho da tela e 2 os quadros dela.
+    callback pick-quality(what: int, index: int);
     /// Ação e a combinação dela.
     in property <[FindItem]> shortcuts;
     /// Ação que espera a combinação nova, ou -1.

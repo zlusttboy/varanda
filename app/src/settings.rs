@@ -94,7 +94,9 @@ impl Settings {
             options: serde_json::from_value(saved["opcoes"].clone()).unwrap_or_default(),
             quality: Quality {
                 camera: saved["qualidadeCamera"].as_i64().unwrap_or(1).clamp(0, 1) as i32,
-                screen: saved["qualidadeTela"].as_i64().unwrap_or(1).clamp(0, 2) as i32,
+                screen: saved["qualidadeTela"].as_i64().unwrap_or(1).clamp(0, 1) as i32,
+                // Na versão 80, a fluida era a terceira qualidade da tela.
+                pace: saved["quadrosTela"].as_i64().unwrap_or(i64::from(saved["qualidadeTela"] == 2)).clamp(0, 2) as i32,
             },
             shortcuts: SHORTCUTS.iter().enumerate().map(|(index, (_, usual))| saved["atalhos"][index].as_str().unwrap_or(usual).to_owned()).collect(),
             emojis: serde_json::from_value(saved["emojis"].clone()).unwrap_or_default(),
@@ -118,7 +120,7 @@ impl Settings {
         let tuning = &self.tuning;
         let saved = json!({
             "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter, "emojis": self.emojis,
-            "opcoes": self.options, "qualidadeCamera": self.quality.camera, "qualidadeTela": self.quality.screen, "atalhos": self.shortcuts,
+            "opcoes": self.options, "qualidadeCamera": self.quality.camera, "qualidadeTela": self.quality.screen, "quadrosTela": self.quality.pace, "atalhos": self.shortcuts,
             "som": {
                 "microfone": tuning.microphone, "saida": tuning.speaker, "painel": tuning.board, "corte": tuning.gate,
                 "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,

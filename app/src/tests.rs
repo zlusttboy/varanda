@@ -259,7 +259,7 @@ impl Friend<'_> {
         self.1.spawn(async move {
             let (letters, mut written) = unbounded_channel();
             let (notes, mut noted) = unbounded_channel();
-            let mut mesh = Mesh::new(2, Quality { camera: 1, screen: 1 }, notes, letters);
+            let mut mesh = Mesh::new(2, Quality { camera: 1, screen: 1, pace: 0 }, notes, letters);
             let (voice, camera, shared) = (mesh.voice.clone(), mesh.camera.clone(), mesh.screen.clone());
             tokio::spawn(async move {
                 let tones = sound::tones("corneta", 0.8);
@@ -1532,9 +1532,11 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
+    // Quem escolheu a tela fluida na versão 80 continua com ela.
+    assert_eq!(Settings::read(r#"{ "qualidadeTela": 2 }"#).quality, Quality { camera: 1, screen: 1, pace: 1 });
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
 }
 
@@ -1629,7 +1631,7 @@ fn the_screen_sound_arrives_directly_and_only_while_it_is_on() {
         let (letters_b, mut from_b) = unbounded_channel();
         let (notes_a, mut noted_a) = unbounded_channel();
         let (notes_b, mut noted_b) = unbounded_channel();
-        let usual = Quality { camera: 1, screen: 1 };
+        let usual = Quality { camera: 1, screen: 1, pace: 0 };
         let (mut a, mut b) = (Mesh::new(1, usual, notes_a, letters_a), Mesh::new(2, usual, notes_b, letters_b));
         let sound = a.sound.clone();
         tokio::spawn(async move {
@@ -1686,4 +1688,71 @@ fn the_screen_sound_arrives_directly_and_only_while_it_is_on() {
         (early, false)
     });
     assert_eq!(heard, (0, true));
+}
+
+/// Quantas imagens por segundo chegam ao outro computador, com os dois neste mesmo.
+async fn frames_that_arrive(quality: Quality) -> f32 {
+    let ((width, height), frames, _) = quality.shared();
+    let (letters_a, mut from_a) = unbounded_channel();
+    let (letters_b, mut from_b) = unbounded_channel();
+    let (notes_a, mut noted_a) = unbounded_channel();
+    let (notes_b, mut noted_b) = unbounded_channel();
+    let (mut a, mut b) = (Mesh::new(1, quality, notes_a, letters_a), Mesh::new(2, quality, notes_b, letters_b));
+    let screen = a.screen.clone();
+    a.people([2].into_iter()).await;
+    b.people([1].into_iter()).await;
+    a.turn(mesh::SCREEN, true);
+    let film = tokio::spawn(async move {
+        let reel: Vec<_> = (0..16).map(|step| stripes(width, height, step * 8)).collect();
+        let mut clock = interval(Duration::from_secs(1) / frames);
+        for step in 0usize.. {
+            clock.tick().await;
+            let (from, mut image) = (&reel[step % reel.len()], I420Buffer::new(width, height));
+            let ((y, u, v), (to_y, to_u, to_v)) = (from.data(), image.data_mut());
+            (to_y.copy_from_slice(y), to_u.copy_from_slice(u), to_v.copy_from_slice(v));
+            screen.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, image));
+        }
+    });
+    let count = Arc::new(Mutex::new(Vec::new()));
+    let end = tokio::time::sleep(Duration::from_secs(14));
+    tokio::pin!(end);
+    loop {
+        tokio::select! {
+            Some((_, letter)) = from_a.recv() => drop(b.read(1, &letter).await),
+            Some((_, letter)) = from_b.recv() => drop(a.read(2, &letter).await),
+            Some(note) = noted_a.recv() => drop(a.note(note).await),
+            Some(note) = noted_b.recv() => if let Some(Step::Track(1, mesh::SCREEN, MediaStreamTrack::Video(track))) = b.note(note).await {
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let mut video = NativeVideoStream::new(track);
+                    while video.next().await.is_some() {
+                        count.lock().unwrap().push(Instant::now());
+                    }
+                });
+            },
+            _ = &mut end => break,
+        }
+    }
+    film.abort();
+    // Os últimos cinco segundos: antes disso, a ligação ainda está descobrindo quanto a internet aguenta.
+    let recent = count.lock().unwrap().iter().filter(|at| at.elapsed() < Duration::from_secs(5)).count();
+    recent as f32 / 5.0
+}
+
+#[test]
+fn the_screen_arrives_at_the_chosen_pace() {
+    let tasks = Runtime::new().unwrap();
+    let mut lines = String::new();
+    // Um de cada vez: juntos, um roubaria o processador do outro.
+    for (screen, pace) in [(0, 1), (0, 2), (1, 2)] {
+        let quality = Quality { camera: 1, screen, pace };
+        let ((_, height), frames, _) = quality.shared();
+        let arrived = tasks.block_on(frames_that_arrive(quality));
+        lines += &format!("{height}p a {frames}: chegaram {arrived:.1} por segundo\n");
+        // O computador do GitHub não tem placa de vídeo; aqui só não pode ficar parado.
+        assert!(arrived > 5.0, "{lines}");
+    }
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");
+    create_dir_all(folder).unwrap();
+    std::fs::write(format!("{folder}/quadros.txt"), lines).unwrap();
 }
