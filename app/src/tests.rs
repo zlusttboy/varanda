@@ -1583,7 +1583,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     // Quem escolheu a tela fluida na versão 80 continua com ela.
