@@ -15,6 +15,7 @@ mod markup;
 #[path = "../../servidor/src/mentions.rs"]
 mod mentions;
 mod mesh;
+mod moving;
 mod programs;
 mod screen;
 mod settings;

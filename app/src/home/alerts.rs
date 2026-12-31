@@ -5,7 +5,7 @@ use slint::winit_030::winit::window::UserAttentionType;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
-use crate::tray::{Tap, Tray};
+use crate::tray::{self, Tap, Tray};
 
 /// Lugar que o último aviso abre.
 #[derive(Default)]
@@ -16,6 +16,12 @@ pub(super) struct Alerted {
 }
 
 impl State {
+    fn news(&self) -> usize {
+        let here = |space: &Value| !self.detail.is_null() && id(space) == self.space;
+        let mentions: i64 = self.spaces.iter().map(|space| if here(space) { self.mentions() } else { int(space, "mentions") }).sum();
+        mentions.max(0) as usize + self.directs.iter().filter(|direct| direct["unread"] == true).count()
+    }
+
     /// De que mensagens deste canal a pessoa quer saber: all, mentions ou none. O canal vale mais que o servidor.
     pub(super) fn level(&self, channel: i64) -> &str {
         if let Some(direct) = self.directs.iter().find(|direct| int(direct, "channel_id") == channel) {
@@ -33,6 +39,7 @@ impl Mesinha {
 
     /// Deixa o programa viver ao lado do relógio quando a janela fecha.
     pub fn stay_by_the_clock(&self, tray: Tray, mut taps: UnboundedReceiver<Tap>) {
+        self.tray.set(Some(tray));
         self.on_alert(move |title, body| tray.alert(title, body));
         self.home(|home| home.set_tray(true));
         let this = self.clone();
@@ -55,6 +62,9 @@ impl Mesinha {
         let _ = app.show();
         app.window().set_minimized(false);
         app.window().with_winit_window(|window| window.focus_window());
+        // O Windows esquece o número enquanto a janela está fechada.
+        self.counted.set(0);
+        self.count_news();
     }
 
     /// Fechar a janela só fecha o programa se não há ícone, se ninguém entrou ou se a pessoa escolheu assim.
@@ -79,6 +89,21 @@ impl Mesinha {
         self.awake.set(awake);
         if awake {
             self.read_if_at_end();
+        }
+        self.drive();
+    }
+
+    /// Menções e conversas diretas não lidas, no ícone da barra de tarefas e no do relógio.
+    pub(super) fn count_news(&self) {
+        let count = self.state.borrow().news();
+        if self.counted.replace(count) == count {
+            return;
+        }
+        if let Some(app) = self.window.upgrade() {
+            tray::mark(app.window(), count);
+        }
+        if let Some(tray) = self.tray.get() {
+            tray.count(count);
         }
     }
 

@@ -212,7 +212,7 @@ impl Mesinha {
         }
     }
 
-    /// `what`: avatar, icon, cover ou `emoji:` e o nome dele.
+    /// `what`: avatar, icon, cover, ou `emoji:` ou `sticker:` e o nome.
     pub(super) fn pick_image(&self, what: &str) {
         let Some(app) = self.window.upgrade() else { return };
         let dialog = app.window().with_winit_window(|window| rfd::AsyncFileDialog::new().set_parent(window));
@@ -228,8 +228,14 @@ impl Mesinha {
 
     pub fn use_image(&self, what: &str, path: &Path) {
         // O emoji leva o nome junto: `emoji:gato`.
-        let (method, address, kind) = match what.strip_prefix("emoji:") {
-            Some(name) => (Method::POST, self.space_path(&format!("/emojis?{}", query(&[("name", name.to_owned())]))), "emoji"),
+        let (method, address, kind) = match what.split_once(':') {
+            Some((kind, name)) => {
+                let mut pairs = vec![("name", name.to_owned())];
+                if kind == "sticker" {
+                    pairs.push((kind, "1".into()));
+                }
+                (Method::POST, self.space_path(&format!("/emojis?{}", query(&pairs))), kind)
+            }
             None => (Method::PUT, self.image_path(what), what),
         };
         let (api, kind) = (self.api.clone(), kind.to_owned());
@@ -237,8 +243,7 @@ impl Mesinha {
         let this = self.clone();
         let work = async move {
             let file = file?;
-            let ready = heavy(move || file.read().map(|data| files::emblem(&data, &kind))).await??;
-            let ready = ready.ok_or("Não foi possível abrir essa imagem. Escolha outra.")?;
+            let ready = heavy(move || file.read().and_then(|data| files::emblem(&data, &kind))).await??;
             api.upload(method, &address, ready).await
         };
         self.work(async move { this.run(work).await }, |this, reply| this.wore(&reply));

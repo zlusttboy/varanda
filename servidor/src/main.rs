@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Preencha FIRST_INVITE com o código que a primeira conta vai usar.".into());
     }
     let program = Program::open(setting("PROGRAM_DIR").unwrap_or_else(|| "/programa".into()).as_ref());
-    let app = App { db: Db::open(place).await?, origin, first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()?, program };
+    let app = App { db: Db::open(place).await?, origin, first_invite, entering: tokio::sync::Semaphore::new(auth::ENTERING), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()?, program };
     let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Mesinha aberta em {}", app.origin);

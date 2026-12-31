@@ -11,6 +11,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error, Message};
@@ -18,7 +19,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 
 use crate::app::{App, MAX_BODY, router};
-use crate::auth::Limit;
+use crate::auth::{ENTERING, Limit};
 use crate::db::{Db, Place, args, int, one, run};
 use crate::files::MAX_FILE;
 use crate::permissions::{ADMIN, ALL, Access, BAN, CONNECT, KICK, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, MUTE, SEND, SPEAK, VIEW};
@@ -63,7 +64,7 @@ impl Server {
 
     async fn offering(voice: Option<Voice>, first_invite: Option<String>, program: Option<Program>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, entering: Semaphore::new(ENTERING), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
     }
 
     async fn send(&self, req: Request) -> Reply {

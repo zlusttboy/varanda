@@ -382,8 +382,11 @@ fn people(detail: &Value, users: &[Value]) -> String {
     if first.is_empty() { last } else { format!("{first} e {last}") }
 }
 
+/// Tamanho até onde um GIF anda sozinho; um maior só ao abrir.
+const MOVES: i64 = 10 * 1024 * 1024;
+
 /// Uma linha só, para citar a mensagem.
-fn summary(message: &Value, named: &[Named]) -> String {
+pub fn summary(message: &Value, named: &[Named]) -> String {
     let body = markup::plain(text(message, "body"), named);
     let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if body.is_empty() { "Arquivo".into() } else { body }
@@ -396,6 +399,7 @@ fn file(row: &Value, sent: bool, pictures: &HashMap<String, Option<Image>>) -> F
         name: text(row, "name").into(),
         size: size_label(int(row, "size").unsigned_abs()).into(),
         photo: sent && row["preview"] == true,
+        moves: sent && text(row, "type") == "image/gif" && int(row, "size") <= MOVES,
         picture: pictures.get(id).cloned().flatten().unwrap_or_default(),
     }
 }
@@ -424,7 +428,7 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
     let Scene { detail, me, .. } = *scene;
     let mut items = Vec::new();
     let named = named(detail);
-    let emojis = list(detail, "emojis");
+    let (stickers, emojis): (Vec<Value>, Vec<Value>) = list(detail, "emojis").iter().cloned().partition(|emoji| int(emoji, "sticker") == 1);
     let mut last: Option<(i64, i64)> = None;
     for row in rows {
         let (author, at) = (int(row, "author_id"), int(row, "created_at"));
@@ -435,13 +439,14 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
         let (options, poll_note) = if row["poll"].is_object() { poll(&row["poll"], me) } else { Default::default() };
         let reactions = list(row, "reactions").iter().map(|reaction| ReactionItem {
             emoji: text(reaction, "emoji").into(),
-            own: own(text(reaction, "emoji"), emojis),
+            own: own(text(reaction, "emoji"), &emojis),
             count: list(reaction, "users").len() as i32,
             mine: holds(&reaction["users"], me),
             who: people(detail, list(reaction, "users")).into(),
         });
         let open = scene.revealed.contains(&id(row));
-        let pieces = pieces(text(row, "body"), &named, emojis, id(row), open);
+        let pieces = pieces(text(row, "body"), &named, &emojis, id(row), open);
+        let sticker = stickers.iter().find(|emoji| i64::from(own(text(row, "body").trim(), &stickers)) == id(emoji));
         items.push(MessageItem {
             id: id(row) as i32,
             nonce: text(row, "nonce").into(),
@@ -458,9 +463,12 @@ pub fn messages<'a>(rows: impl Iterator<Item = &'a Value>, scene: &Scene) -> Vec
             // Só emojis: ficam grandes.
             big: pieces.len() <= 10 && pieces.iter().all(|piece| piece.own != 0),
             pieces: model(pieces),
+            sticker: sticker.map_or(0, id) as i32,
+            sticker_moves: sent && sticker.is_some_and(|emoji| int(emoji, "moves") == 1),
+            forwarded: int(row, "forwarded") == 1,
             grouped: !new_day && row["reply"].is_null() && last.is_some_and(|(before, time)| before == author && at - time < GROUP_MS),
             edited: row["edited_at"].is_i64(),
-            can_edit: mine && scene.may_send && options.is_empty(),
+            can_edit: mine && scene.may_send && options.is_empty() && int(row, "forwarded") == 0,
             can_delete: mine || scene.perms & MANAGE_MESSAGES != 0,
             pinned: int(row, "pinned") == 1,
             can_pin: sent && (scene.perms & MANAGE_MESSAGES != 0 || detail["direct"] == true && scene.may_send),

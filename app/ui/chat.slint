@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { AttachItem, FileItem, HintItem, Home, MessageItem, OptionItem, Panel, PieceItem, ReactionItem } from "home.slint";
 import { Theme } from "theme.slint";
 import { Stage } from "call.slint";
-import { Avatar, Button, EmojiGrid, Glyph, Hint, IconButton, Notice, RowButton, Sticker } from "widgets.slint";
+import { Avatar, Button, EmojiGrid, Glyph, Hint, IconButton, Moving, Notice, Picker, RowButton, Sheet, Sticker } from "widgets.slint";
 
 component DayLine inherits HorizontalLayout {
     in property <string> day;
@@ -70,6 +70,9 @@ component Quote inherits RowButton {
 component Attached inherits RowButton {
     in property <FileItem> file;
     in property <length> room;
+    /// Mensagem e lado, para o GIF que anda.
+    in property <string> place;
+    in property <bool> near;
     property <bool> ready: root.file.picture.width > 0;
 
     // A altura da foto não muda quando ela chega: a conversa não pula.
@@ -86,12 +89,12 @@ component Attached inherits RowButton {
         }
     }
 
-    if root.file.photo && root.ready: Image {
+    if root.file.photo && root.ready: Moving {
         width: min(root.width - 4px, root.file.picture.width * 1px);
         height: min(root.height - 4px, root.file.picture.height * 1px);
-        source: root.file.picture;
-        image-fit: contain;
-        accessible-role: none;
+        key: root.file.moves ? root.file.id + root.place : "";
+        rest: root.file.picture;
+        near: root.near;
     }
 
     if !(root.file.photo && root.ready): HorizontalLayout {
@@ -329,6 +332,9 @@ component Tool inherits IconButton {
 component Message inherits Rectangle {
     in property <MessageItem> message;
     in property <bool> side;
+    /// Está à vista na conversa.
+    in property <bool> near;
+    property <string> place: "|" + root.message.id + (root.side ? "|1" : "|0");
     /// A mensagem procurada já tem lugar na tela.
     callback found();
     property <bool> hovered: !Home.covered && touch.has-hover;
@@ -466,6 +472,12 @@ component Message inherits Rectangle {
                         }
                     }
 
+                    if root.message.forwarded: Text {
+                        text: "Encaminhada";
+                        color: Theme.soft;
+                        font-size: 13px;
+                    }
+
                     // Pergunta da enquete.
                     if root.message.body != "" && root.message.options.length > 0: Text {
                         text: root.message.body;
@@ -475,7 +487,7 @@ component Message inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    if root.message.body != "" && root.message.options.length == 0 && root.message.pieces.length == 0: StyledText {
+                    if root.message.body != "" && root.message.options.length == 0 && root.message.pieces.length == 0 && root.message.sticker == 0: StyledText {
                         accessible-role: text;
                         accessible-label: root.message.body;
                         text: root.message.rich;
@@ -486,6 +498,20 @@ component Message inherits Rectangle {
                             if (!Home.covered) {
                                 Home.follow(link);
                             }
+                        }
+                    }
+
+                    if root.message.sticker != 0: HorizontalLayout {
+                        alignment: start;
+                        accessible-role: image;
+                        accessible-label: "Figurinha " + root.message.body;
+
+                        Moving {
+                            width: 160px;
+                            height: 160px;
+                            key: root.message.sticker-moves ? "figurinha:" + root.message.sticker + root.place : "";
+                            rest: Home.sticker(root.message.sticker, 160 * Home.scale, Home.faces);
+                            near: root.near;
                         }
                     }
 
@@ -524,6 +550,10 @@ component Message inherits Rectangle {
                         for file in root.message.files: Attached {
                             file: file;
                             room: root.room;
+                            place: root.place;
+                            menu: root.side ? "thread" : "message";
+                            menu-id: root.message.id;
+                            near: root.near;
                         }
                     }
 
@@ -684,13 +714,15 @@ component Message inherits Rectangle {
         x: root.width - 396px;
         y: root.top + 40px;
         width: 376px;
-        height: 260px;
+        height: 312px;
         close-policy: PopupClosePolicy.close-on-click-outside;
 
-        EmojiGrid {
-            picked(emoji) => {
-                Home.react(root.message.id, emoji);
-                picker.close();
+        Sheet {
+            EmojiGrid {
+                picked(emoji) => {
+                    Home.react(root.message.id, emoji);
+                    picker.close();
+                }
             }
         }
     }
@@ -834,7 +866,15 @@ component Hints inherits Rectangle {
                         emoji: hint.own;
                     }
 
-                    if hint.person == 0 && hint.own == 0: Text {
+                    if hint.glyph != "": Text {
+                        width: 24px;
+                        text: hint.glyph;
+                        font-size: 18px;
+                        horizontal-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    if hint.person == 0 && hint.own == 0 && hint.glyph == "": Text {
                         width: 24px;
                         text: "@";
                         color: hint.color;
@@ -847,7 +887,7 @@ component Hints inherits Rectangle {
 
                 Text {
                     text: hint.name;
-                    color: hint.person == 0 && hint.own == 0 ? hint.color : Theme.text;
+                    color: hint.person == 0 && hint.own == 0 && hint.glyph == "" ? hint.color : Theme.text;
                     font-size: 16px;
                     vertical-alignment: center;
                     overflow: elide;
@@ -1103,7 +1143,7 @@ component Composer inherits VerticalLayout {
             x: parent.width - self.width - 50px;
             y: parent.height - self.height - 10px;
             icon: @image-url("icones/reagir.svg");
-            label: "Emojis";
+            label: "Emojis, figurinhas e GIFs";
             clicked => { grid.show(); }
         }
 
@@ -1111,10 +1151,15 @@ component Composer inherits VerticalLayout {
             x: box.width - self.width;
             y: -self.height - 6px;
             width: 376px;
-            height: 300px;
+            height: 420px;
             close-policy: PopupClosePolicy.close-on-click-outside;
 
-            EmojiGrid {
+            Picker {
+                side: root.side;
+                sent => {
+                    grid.close();
+                    input.focus();
+                }
                 picked(emoji) => {
                     input.text = Home.insert(input.text, input.cursor-position-byte-offset, emoji);
                     input.set-selection-offsets(Home.hint-cursor, Home.hint-cursor);
@@ -1229,6 +1274,7 @@ component History inherits ScrollView {
         for item in root.messages: Message {
             message: item;
             side: root.side;
+            near: self.y + self.height > -root.content-y && self.y < root.visible-height - root.content-y;
             found => { root.bring(self.y, self.height); }
         }
 

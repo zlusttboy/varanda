@@ -14,10 +14,13 @@ pub const MAX_FILES: usize = 10;
 const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_PREVIEW: usize = 256 * 1024;
 const MAX_EMBLEM: usize = 512 * 1024;
+const UNREADABLE: &str = "Não foi possível abrir essa imagem. Escolha outra.";
 /// Foto de perfil e ícone, quadrados, e o espaço da capa.
 const FACE: u32 = 256;
 const COVER: (u32, u32) = (900, 500);
 const EMOJI: (u32, u32) = (96, 96);
+/// Sem compressão nenhuma, ela ainda cabe no limite.
+const STICKER: (u32, u32) = (240, 240);
 /// Espaço da foto na conversa e na tela inteira.
 pub const SMALL: (u32, u32) = (480, 360);
 pub const LARGE: (u32, u32) = (1600, 1200);
@@ -74,12 +77,17 @@ pub fn size_label(bytes: u64) -> String {
     }
 }
 
-/// Lê a foto sem deixar um arquivo feito de má-fé ocupar toda a memória.
-fn decode(data: &[u8]) -> Option<DynamicImage> {
+/// Um arquivo feito de má-fé não pode ocupar toda a memória.
+pub fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
     limits.max_alloc = Some(256 * 1024 * 1024);
+    limits
+}
+
+fn decode(data: &[u8]) -> Option<DynamicImage> {
+    let mut limits = limits();
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?;
     reader.limits(limits.clone());
     let mut decoder = reader.into_decoder().ok()?;
@@ -96,8 +104,17 @@ fn shrink(image: DynamicImage, (width, height): (u32, u32)) -> DynamicImage {
 }
 
 pub fn picture(data: &[u8], room: (u32, u32)) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    let image = shrink(decode(data)?, room).into_rgba8();
-    Some(SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height()))
+    Some(fit(decode(data)?, room))
+}
+
+/// Pontos para a tela, sem passar do espaço dado.
+pub fn fit(image: DynamicImage, room: (u32, u32)) -> SharedPixelBuffer<Rgba8Pixel> {
+    let image = shrink(image, room).into_rgba8();
+    SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height())
+}
+
+pub fn moves(data: &[u8]) -> bool {
+    data.starts_with(b"GIF8")
 }
 
 /// Foto reduzida que vai junto com a original. Nada se o arquivo não é foto.
@@ -105,15 +122,23 @@ pub fn preview(data: &[u8]) -> Option<Vec<u8>> {
     pack(&shrink(decode(data)?, SMALL), MAX_PREVIEW)
 }
 
-/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon, cover ou emoji.
-pub fn emblem(data: &[u8], what: &str) -> Option<Vec<u8>> {
-    let image = decode(data)?;
+/// Imagem escolhida para a pessoa ou o servidor, já reduzida. `what`: avatar, icon, cover, emoji ou sticker.
+pub fn emblem(data: &[u8], what: &str) -> Result<Vec<u8>, String> {
+    // A figurinha que se mexe vai como veio: reduzir pararia o GIF.
+    if what == "sticker" && moves(data) && data.len() > MAX_EMBLEM {
+        return Err(format!("O GIF tem {} e o limite de uma figurinha é 512 KB. Escolha um menor.", size_label(data.len() as u64)));
+    }
+    let image = decode(data).ok_or(UNREADABLE)?;
+    if what == "sticker" && moves(data) {
+        return Ok(data.to_vec());
+    }
     let image = match what {
         "cover" => shrink(image, COVER),
         "emoji" => shrink(image, EMOJI),
+        "sticker" => shrink(image, STICKER),
         _ => image.resize_to_fill(FACE, FACE, FilterType::Triangle),
     };
-    pack(&image, MAX_EMBLEM)
+    pack(&image, MAX_EMBLEM).ok_or_else(|| UNREADABLE.into())
 }
 
 pub fn pixels(data: &[u8]) -> Option<RgbaImage> {

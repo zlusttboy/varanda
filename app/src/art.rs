@@ -381,6 +381,27 @@ pub fn photo_cover(from: &RgbaImage, width: u32, height: u32, radius: f32) -> Im
     framed(from, width, height, |x, y| (hood(y, down), top(x, y, across, down, radius, false)))
 }
 
+/// Bola vermelha com o número de novidades, para o ícone. Passou de nove, "9+".
+pub fn badge(count: usize, side: u32) -> RgbaImage {
+    // Cinco linhas de três pontos para cada sinal.
+    const SIGNS: [[u8; 5]; 11] = [
+        [7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7], [0, 2, 7, 2, 0],
+    ];
+    let signs: &[usize] = if count > 9 { &[9, 10] } else { &[count] };
+    let dot = if signs.len() > 1 { side / 10 } else { side / 7 }.max(1);
+    let (wide, tall) = ((signs.len() as u32 * 4 - 1) * dot, 5 * dot);
+    let (left, top) = ((side - wide) / 2, (side - tall) / 2);
+    RgbaImage::from_fn(side, side, |x, y| {
+        let far = (x as f32 + 0.5 - side as f32 / 2.0).hypot(y as f32 + 0.5 - side as f32 / 2.0);
+        let cover = (side as f32 / 2.0 - far + 0.5).clamp(0.0, 1.0);
+        let (column, row) = (x.wrapping_sub(left) / dot, y.wrapping_sub(top) / dot);
+        let sign = signs.get(column as usize / 4).filter(|_| x >= left && y >= top && row < 5 && column % 4 < 3);
+        let lit = sign.is_some_and(|sign| SIGNS[*sign][row as usize] >> (2 - column % 4) & 1 == 1);
+        if lit { image::Rgba([255; 4]) } else { image::Rgba([0xd2, 0x2d, 0x39, (cover * 255.0) as u8]) }
+    })
+}
+
 /// Miniatura de um fundo, para escolher.
 pub fn thumb(scene: i32, width: f32, height: f32, radius: f32) -> Image {
     ready(4, scene, width, height, |width, height| {
@@ -482,6 +503,15 @@ mod tests {
         // O alto é mais escuro, e só o canto da esquerda é redondo.
         assert!(cover.as_slice()[0].a == 0 && cover.as_slice()[59].a == 255);
         assert!(cover.as_slice()[30].g < cover.as_slice()[60 * 39 + 30].g);
+    }
+
+    #[test]
+    fn the_badge_shows_the_number_inside_a_ball() {
+        let lit = |count: usize| badge(count, 32).pixels().filter(|pixel| pixel.0 == [255; 4]).count();
+        // Pontos acesos no 1 e no 9+, cada um com 4 ou 3 de lado.
+        assert_eq!((lit(1), lit(12), lit(12)), (8 * 16, (12 + 5) * 9, lit(400)));
+        let ball = badge(3, 20);
+        assert_eq!((ball.get_pixel(0, 0).0[3], ball.get_pixel(2, 10).0), (0, [0xd2, 0x2d, 0x39, 255]));
     }
 
     #[test]

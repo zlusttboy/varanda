@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -18,16 +18,19 @@ export struct SeatItem {
     deafened: bool,
 }
 
-/// `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
-export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image }
+/// `moves`: é um GIF que anda sozinho. `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
+export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image, moves: bool }
 
 export struct ReactionItem { emoji: string, own: int, count: int, mine: bool, who: string }
 
-/// Canal, conversa, servidor ou pessoa achada.
-export struct FindItem { label: string, note: string }
+/// Canal, conversa, servidor ou pessoa achada. `done`: a mensagem já foi para lá.
+export struct FindItem { label: string, note: string, done: bool }
 
-/// Emoji do próprio servidor.
-export struct EmojiItem { id: int, name: string }
+/// Emoji ou figurinha do próprio servidor.
+export struct EmojiItem { id: int, name: string, sticker: bool }
+
+/// Emoji no quadro de escolher, e onde ele fica. `own` é o número do emoji do servidor, ou 0.
+export struct PickItem { text: string, own: int, label: string, column: int, top: int }
 
 /// Pedaço de uma mensagem com emojis do servidor: palavra, emoji (`own`) ou quebra de linha.
 export struct PieceItem { text: styled-text, own: int, line: bool }
@@ -57,6 +60,10 @@ export struct MessageItem {
     /// Só vem quando há emoji do servidor no texto.
     pieces: [PieceItem],
     big: bool,
+    /// A mensagem inteira é esta figurinha, ou 0.
+    sticker: int,
+    sticker-moves: bool,
+    forwarded: bool,
     /// Chama a própria pessoa.
     called: bool,
     grouped: bool,
@@ -86,8 +93,8 @@ export struct MemberItem { id: int, name: string, detail: string, presence: int,
 /// Linha do menu de botão direito. `gap`: começa um grupo.
 export struct DeedItem { label: string, danger: bool, gap: bool }
 
-/// Sugestão de quem chamar, ou de emoji do servidor (`own`). `person` é 0 em cargo e em "todos".
-export struct HintItem { person: int, own: int, name: string, detail: string, color: color }
+/// Sugestão de quem chamar, ou de emoji, do servidor (`own`) ou comum (`glyph`). `person` é 0 em cargo e em "todos".
+export struct HintItem { person: int, own: int, glyph: string, name: string, detail: string, color: color }
 
 export struct CheckItem { id: int, label: string, on: bool }
 
@@ -116,6 +123,13 @@ export global Home {
     in property <[FindItem]> finds;
     callback find(words: string);
     callback pick-find(index: int);
+    /// Para onde encaminhar a mensagem `target`.
+    callback seek-place(words: string);
+    callback forward(index: int);
+    /// Som de entrada, na ordem do painel de sons; 0 é nenhum.
+    in property <int> entrance;
+    in property <[string]> entrances;
+    callback pick-entrance(index: int);
     /// Tamanho das mensagens: 0 é o normal.
     in property <int> letter;
     out property <length> letters: self.letter < 0 ? 14px : self.letter == 1 ? 18px : self.letter > 1 ? 21px : 16px;
@@ -191,8 +205,17 @@ export global Home {
     in property <bool> editing-side;
     /// O último campo usado foi o do tópico.
     in-out property <bool> side;
-    in property <[string]> emojis;
+    /// Emojis e figurinhas do servidor.
     in property <[EmojiItem]> own-emojis;
+    in property <[EmojiItem]> stickers;
+    /// O quadro de emojis, já com a busca.
+    in property <[PickItem]> palette;
+    in property <int> palette-height;
+    callback look-for-emoji(words: string);
+    callback send-sticker(side: bool, name: string);
+    /// GIFs guardados.
+    in property <[FileItem]> gifs;
+    callback send-gif(side: bool, id: string);
     /// Recado que some sozinho.
     in-out property <string> told;
     /// Há um arquivo sendo arrastado sobre a janela.
@@ -360,7 +383,12 @@ export global Home {
     pure callback sticker(emoji: int, size: float, faces: int) -> image;
     /// Se há imagem escolhida. `kind`: 0 pessoa, 1 ícone, 2 capa.
     pure callback pictured(kind: int, id: int, faces: int) -> bool;
-    /// `what`: avatar, icon, cover ou `emoji:` e o nome dele.
+    /// `tick` muda a cada quadro de um GIF. Sem quadro, a imagem vem vazia.
+    in property <int> tick;
+    pure callback frame(key: string, tick: int) -> image;
+    /// Um GIF entrou na vista ou saiu dela.
+    callback play(key: string, on: bool);
+    /// `what`: avatar, icon, cover, ou `emoji:` ou `sticker:` e o nome.
     callback pick-image(what: string);
     callback drop-image(what: string);
     pure callback thumb(scene: int, width: float, height: float, radius: float) -> image;

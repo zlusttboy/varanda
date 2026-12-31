@@ -54,7 +54,16 @@ impl Mesinha {
         if !side && (may_send || item.replies > 0) {
             menu.add(if item.replies > 0 { "Abrir tópico" } else { "Criar tópico" }, move |this| this.open_thread(message));
         }
+        // Uma figurinha só aparece no servidor dela, e os votos de uma enquete não vão junto.
+        if item.sticker == 0 && item.options.row_count() == 0 {
+            menu.add("Encaminhar", move |this| this.open_panel(Panel::Forward, message));
+        }
         menu.split();
+        if let Some(gif) = self.state.borrow().message(message).and_then(|row| list(row, "files").iter().find(|file| picker::is_gif(file))) {
+            let gif = text(gif, "id").to_owned();
+            let kept = self.state.borrow().gifs.iter().any(|file| text(file, "id") == gif);
+            menu.add(if kept { "Tirar dos GIFs guardados" } else { "Guardar GIF" }, move |this| this.keep_gif(&gif, !kept));
+        }
         if !item.body.is_empty() {
             let body = item.body.clone();
             menu.add("Copiar texto", move |this| this.copy(&body));

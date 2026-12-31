@@ -3,10 +3,13 @@
 mod alerts;
 mod call;
 mod faces;
+mod forward;
 mod looks;
 mod menus;
 mod moderation;
+mod motion;
 mod overlay;
+mod picker;
 mod tune;
 pub mod update;
 mod words;
@@ -35,16 +38,19 @@ use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
 use crate::markup;
 use crate::settings::Settings;
+use crate::tray::Tray;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, ResultItem, RuleItem, SeatItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
 use faces::Faces;
+use forward::Forwarding;
 use looks::Trail;
 use menus::Menu;
+use motion::Motion;
 use overlay::Over;
 use tune::{Goal, Tester};
 use words::Offer;
@@ -56,6 +62,7 @@ const MAX_OPTIONS: usize = 10;
 const TIES: [&str; 4] = ["friends", "incoming", "outgoing", "blocked"];
 const INTERRUPTED: &str = "O pedido foi interrompido. Tente de novo.";
 /// O mesmo arquivo do servidor, que só aceita estas reações.
+#[cfg(test)]
 const EMOJIS: &str = include_str!("../../emojis.txt");
 
 /// Conversa aberta: a do canal ou a do tópico ao lado.
@@ -172,6 +179,9 @@ struct State {
     outbox: HashMap<String, Vec<Attachment>>,
     /// Fotos reduzidas do canal aberto; vazias enquanto não chegam.
     pictures: HashMap<String, Option<Image>>,
+    /// GIFs que a pessoa guardou.
+    gifs: Vec<Value>,
+    forwarding: Forwarding,
     /// Foto aberta na tela inteira: arquivo e nome.
     shown: (String, String),
     read: i64,
@@ -455,6 +465,9 @@ struct Lists {
     hints: Rc<VecModel<HintItem>>,
     menu: Rc<VecModel<DeedItem>>,
     emojis: Rc<VecModel<EmojiItem>>,
+    stickers: Rc<VecModel<EmojiItem>>,
+    palette: Rc<VecModel<PickItem>>,
+    gifs: Rc<VecModel<FileItem>>,
     cues: Rc<VecModel<CheckItem>>,
     finds: Rc<VecModel<FindItem>>,
 }
@@ -480,6 +493,10 @@ pub struct Mesinha {
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
+    motion: Rc<RefCell<Motion>>,
+    /// Novidades que o ícone mostra agora.
+    counted: Rc<Cell<usize>>,
+    tray: Rc<Cell<Option<Tray>>>,
     /// O que cada linha do menu aberto faz.
     menu: Rc<RefCell<Menu>>,
     /// O teste do microfone, enquanto está aberto.
@@ -539,6 +556,9 @@ impl Mesinha {
             backdrop: Rc::default(),
             over: Rc::default(),
             faces: Rc::default(),
+            motion: Rc::default(),
+            counted: Rc::default(),
+            tray: Rc::default(),
             menu: Rc::default(),
             tester: Rc::default(),
             held: Rc::default(),
@@ -563,7 +583,6 @@ impl Mesinha {
         home.set_thread_files(self.lists.aside_files.clone().into());
         home.set_poll_options(self.lists.poll.clone().into());
         home.set_results(self.lists.results.clone().into());
-        home.set_emojis(ModelRc::new(EMOJIS.split_whitespace().map(SharedString::from).collect::<VecModel<_>>()));
         home.set_role_perms(self.lists.perms.clone().into());
         home.set_role_members(self.lists.holders.clone().into());
         home.set_rules(self.lists.rules.clone().into());
@@ -576,7 +595,10 @@ impl Mesinha {
         home.set_own_emojis(self.lists.emojis.clone().into());
         home.set_menu_items(self.lists.menu.clone().into());
         home.set_sounds(ModelRc::new(crate::sound::SOUNDS.iter().map(|(_, label)| SharedString::from(*label)).collect::<VecModel<_>>()));
+        home.set_entrances(names_after("Nenhum", crate::sound::SOUNDS.iter().map(|(_, label)| *label)));
         home.set_role_colors(ModelRc::new(view::ROLE_COLORS.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
+        self.bind_picker(&home);
+        self.bind_motion(&home);
         home.on_initial(|name| view::initial(&name).into());
 
         /// Liga um pedido da tela a um método daqui.
@@ -790,6 +812,9 @@ impl Mesinha {
         on!(home.on_pick_letter, |this, index| this.pick_letter(index));
         on!(home.on_toggle_autostart, |this| this.toggle_autostart());
         on!(home.on_find, |this, words| this.find(&words));
+        on!(home.on_seek_place, |this, words| this.seek_place(&words));
+        on!(home.on_forward, |this, index| this.forward(index as usize));
+        on!(home.on_pick_entrance, |this, index| this.pick_entrance(index as usize));
         on!(home.on_pick_find, |this, index| this.pick_find(index as usize));
         on!(home.on_save_me, |this, name, status, bio| this.save_me(&name, &status, &bio));
         on!(home.on_pick_mode, |this, index| this.pick_mode(index as usize));
@@ -962,6 +987,7 @@ impl Mesinha {
                 self.share_company();
                 self.look_for_update();
                 self.retry_faces();
+                self.load_gifs();
                 self.reload();
                 return;
             }
@@ -1001,7 +1027,7 @@ impl Mesinha {
             }
             "sound" => {
                 drop(state);
-                return self.heard_sound(text(&event, "sound"));
+                return self.heard_sound(&event);
             }
             "signal" => {
                 drop(state);
@@ -1247,7 +1273,9 @@ impl Mesinha {
             state.main = Talk::default();
             state.marked = 0;
             state.gone.clear();
-            state.pictures.clear();
+            // As fotos dos GIFs guardados servem em qualquer canal.
+            let State { pictures, gifs, .. } = &mut *state;
+            pictures.retain(|file, _| gifs.iter().any(|gif| text(gif, "id") == file));
             state.typing.clear();
             state.read = 0;
             state.typed = None;
@@ -1625,7 +1653,7 @@ impl Mesinha {
     fn edit_last(&self, side: bool) {
         let last = {
             let state = self.state.borrow();
-            let mine = |message: &&Value| int(message, "author_id") == state.me && message["poll"].is_null();
+            let mine = |message: &&Value| int(message, "author_id") == state.me && message["poll"].is_null() && int(message, "forwarded") == 0;
             state.talk(side).messages.iter().rev().find(mine).map_or(0, id)
         };
         if last != 0 {
@@ -1666,6 +1694,9 @@ impl Mesinha {
             let Some(row) = state.message(message) else { return };
             list(row, "reactions").iter().any(|reaction| text(reaction, "emoji") == emoji && holds(&reaction["users"], state.me))
         };
+        if !mine {
+            self.used(emoji);
+        }
         let method = if mine { Method::DELETE } else { Method::PUT };
         self.change(method, format!("/api/messages/{message}/reactions"), json!({ "emoji": emoji }));
     }
@@ -1785,7 +1816,8 @@ impl Mesinha {
             let path = format!("/api/files/{file}");
             let picture = this.run(async move {
                 let data = api.download(&path).await?;
-                heavy(move || files::picture(&data, files::LARGE)).await?.ok_or("Não foi possível abrir a foto.".into())
+                let open = move || files::picture(&data, files::LARGE).map(|picture| (picture, files::moves(&data).then_some(data)));
+                heavy(open).await?.ok_or("Não foi possível abrir a foto.".into())
             });
             let picture = picture.await;
             // A pessoa pode ter fechado ou aberto outra.
@@ -1793,7 +1825,12 @@ impl Mesinha {
                 return;
             }
             match picture {
-                Ok(picture) => this.home(|home| home.set_picture(Image::from_rgba8(picture))),
+                Ok((picture, moving)) => {
+                    this.home(|home| home.set_picture(Image::from_rgba8(picture)));
+                    if let Some(data) = moving {
+                        this.play_opened(&file, data);
+                    }
+                }
                 Err(message) => this.tell(&message),
             }
         });
@@ -1820,8 +1857,8 @@ impl Mesinha {
     fn fetch_pictures(&self) {
         let missing: Vec<String> = {
             let mut state = self.state.borrow_mut();
-            let State { main, aside, pictures, .. } = &mut *state;
-            let files = main.messages.iter().chain(&aside.messages).flat_map(|message| list(message, "files"));
+            let State { main, aside, pictures, gifs, .. } = &mut *state;
+            let files = main.messages.iter().chain(&aside.messages).flat_map(|message| list(message, "files")).chain(gifs.iter());
             let photos = files.filter(|file| file["preview"] == true).map(|file| text(file, "id"));
             let missing = photos.filter(|file| !pictures.contains_key(*file)).map(str::to_owned).collect::<HashSet<_>>();
             missing.iter().for_each(|file| drop(pictures.insert(file.clone(), None)));
@@ -1994,6 +2031,9 @@ impl Mesinha {
         if panel == Panel::Pins {
             self.load_pins();
         }
+        if panel == Panel::Forward {
+            self.load_places();
+        }
         self.open_ledger(panel);
     }
 
@@ -2006,6 +2046,7 @@ impl Mesinha {
         });
         self.stop_watching();
         self.state.borrow_mut().shown = Default::default();
+        self.drive();
     }
 
     /// Fecha o painel. A confirmação sobre uma pessoa volta para o painel de onde veio.
@@ -2296,8 +2337,7 @@ impl Mesinha {
             home.set_may_go_back(state.trail.has(-1));
             home.set_may_go_on(state.trail.has(1));
             view::sync(&self.lists.members, members);
-            let emojis = list(&state.detail, "emojis").iter().map(|emoji| EmojiItem { id: id(emoji) as i32, name: text(emoji, "name").into() });
-            view::sync(&self.lists.emojis, emojis.collect());
+            self.paint_picker(state);
             let scene = Scene {
                 detail: &state.detail,
                 me: state.me,
@@ -2362,6 +2402,8 @@ impl Mesinha {
         self.paint_overlay();
         self.fetch_pictures();
         self.fetch_faces();
+        self.drive();
+        self.count_news();
     }
 
     fn paint_panel(&self, home: &Home, panel: Panel) {
@@ -2417,6 +2459,7 @@ impl Mesinha {
                 view::sync(&self.lists.persons, view::group(group, state.me, &state.online));
             }
             Panel::Alerts => self.paint_alerts(home, &state),
+            Panel::Forward => self.paint_forward(home, &mut state),
             Panel::Bans | Panel::Invites | Panel::Audit | Panel::Bots => self.paint_moderation(home, panel, &state),
             _ => self.paint_call_panel(home, panel, &state),
         }

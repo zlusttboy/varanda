@@ -464,7 +464,12 @@ impl Mesinha {
         }
     }
 
-    pub(super) fn heard_sound(&self, name: &str) {
+    /// Quem desligou o aviso de "entrar" também não ouve o som de entrada dos outros.
+    pub(super) fn heard_sound(&self, event: &Value) {
+        let name = text(event, "sound");
+        if event["entrance"] == true && self.settings.borrow().tuning.silent.iter().any(|silent| silent == "entrar") {
+            return;
+        }
         if let Some(call) = &self.state.borrow().call {
             call.order(Order::Sound(name.to_owned()));
         }

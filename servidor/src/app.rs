@@ -11,6 +11,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use libsql::Connection;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::auth::{self, Limit};
 use crate::db::{Db, Row, all, args, int};
@@ -31,6 +32,8 @@ pub struct App {
     pub origin: String,
     /// Código que a primeira conta precisa informar. Sem ele, ela entra direto, o que só serve para experimentar.
     pub first_invite: Option<String>,
+    /// Lugares para quem espera a conferência da senha.
+    pub entering: Semaphore,
     pub attempts: Limit,
     pub hooks: Limit,
     pub hub: Hub,
@@ -149,7 +152,7 @@ async fn health(State(app): Shared) -> Json<Value> {
 }
 
 async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
-    let user = auth::register(&app.db, app.first_invite.as_deref(), &body).await?;
+    let user = auth::register(&app.db, &app.entering, app.first_invite.as_deref(), &body).await?;
     let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
     let connection = app.db.lease().await?;
     for space in all(&connection, "SELECT space_id FROM members WHERE user_id = ?", args![int(&user, "id")]).await? {
@@ -159,7 +162,7 @@ async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
 }
 
 async fn login(State(app): Shared, Body(body): Body) -> Result<Response> {
-    let user = auth::login(&app.db, &app.attempts, &body).await?;
+    let user = auth::login(&app.db, &app.entering, &app.attempts, &body).await?;
     let cookie = auth::start_session(&app.db, int(&user, "id"), app.secure()).await?;
     Ok(with_cookie(StatusCode::OK, cookie, json!({ "user": user })))
 }

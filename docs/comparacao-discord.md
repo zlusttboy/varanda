@@ -10,7 +10,11 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Botão direito em canal: marcar como lido, avisos, convidar, editar, apagar.
 - [x] Menu do servidor pelo nome dele: convidar, ajustes, criar canal, criar categoria, avisos, sair.
 - [x] Botão de emojis no campo de escrever.
-- [ ] Busca de emoji pelo nome e os mais usados.
+- [x] Busca de emoji pelo nome e os mais usados.
+- [x] Encaminhar mensagem para outro canal, servidor ou conversa.
+- [x] Figurinhas do próprio servidor, paradas ou animadas.
+- [x] GIFs que andam na conversa, e guardar os preferidos para mandar de novo.
+- [ ] Buscar GIFs na internet: precisa de conta e chave em um serviço de fora (o Tenor, que o Discord usava, fechou em 30/06/2026).
 - [x] Clique na própria foto: situação (disponível, ausente, não perturbe, invisível) e frase.
 - [x] Clique em uma pessoa: cartão com capa, sobre, cargos e campo para escrever.
 - [x] Mensagens fixadas do canal.
@@ -22,10 +26,9 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Voz: volume do microfone e do alto-falante, teste do microfone com medidor, sensibilidade, supressão de ruído e corte de eco ligáveis.
 - [x] Sons: ligar e desligar o de cada acontecimento (mensagem, entrar, sair, microfone, ligação).
 - [x] Volume do painel de sons.
-- [ ] Som de entrada próprio.
+- [x] Som de entrada próprio, entre os do painel de sons.
 - [x] Tamanho do texto e espaço entre mensagens.
 - [x] Abrir junto com o Windows.
 - [x] Tecla escolhida para o microfone.
 - [x] Aviso na barra de tarefas.
-- [ ] Contador no ícone.
-- [ ] Encaminhar mensagem, GIFs e figurinhas.
+- [x] Contador no ícone.

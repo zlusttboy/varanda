@@ -35,6 +35,7 @@ use crate::api::{Api, Signal};
 use crate::call::{Gadgets, picture, shrink};
 use crate::home::Mesinha;
 use crate::mesh::{self, Mesh, Step};
+use crate::moving::tests::gif;
 use crate::settings::{PLACES, Place, Places, Settings};
 use crate::programs::{Allowed, plan, programs};
 use crate::sound::{self, BLOCK, Gate, Mixer, Tuning};
@@ -818,7 +819,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_react(cats, ":gato:".into());
     screen.until("reagir com ele", |home| last(home).is_some_and(|message| message.reactions.row_data(0).is_some_and(|reaction| reaction.own != 0)));
     screen.write("um :ga");
-    assert_eq!(screen.home().get_hints().row_count(), 1);
+    assert_eq!(screen.home().get_hints().row_data(0).unwrap().name, ":gato:");
     screen.photo("emojis", 1100, 720);
     screen.press(Key::Tab);
     assert_eq!(screen.home().get_draft(), "um :gato: ");
@@ -860,6 +861,78 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_channel(geral);
     screen.until("voltar ao geral", |home| home.get_channel() == geral && home.get_loaded());
 
+    // O quadro: busca pelo nome, preferidos na frente, figurinhas e GIFs.
+    let folder = std::env::temp_dir().join(format!("mesinha-gifs-{}", std::process::id()));
+    create_dir_all(&folder).unwrap();
+    let dance = folder.join("danca.gif");
+    std::fs::write(&dance, gif(320, 200, &[[240, 120, 40], [60, 160, 230], [90, 210, 120]])).unwrap();
+    screen.home().set_still(false);
+    mesinha.use_image("sticker:danca", &dance);
+    screen.until("criar a figurinha", |home| home.get_stickers().row_count() == 1 && !home.get_busy());
+    screen.turn();
+    screen.photo("figurinhas-ajustes", 1100, 720);
+    screen.click(1024.0, 684.0);
+    screen.photo("quadro-emojis", 1100, 720);
+    screen.write("fogo");
+    assert_eq!(screen.home().get_palette().row_count(), 1);
+    screen.photo("quadro-busca", 1100, 720);
+    screen.press(Key::Return);
+    assert_eq!(screen.home().get_draft(), "🔥");
+    screen.home().set_draft("".into());
+    screen.home().invoke_look_for_emoji("".into());
+    // O emoji da reação e este já foram usados.
+    let first: Vec<_> = screen.home().get_palette().iter().take(10).map(|item| (item.text.to_string(), item.top)).collect();
+    assert!(first.iter().any(|(emoji, top)| emoji == "🔥" && *top == 0) && first.iter().any(|(emoji, top)| emoji == ":gato:" && *top == 0), "{first:?}");
+    screen.home().invoke_send_sticker(false, "danca".into());
+    screen.until("mandar a figurinha", |home| last(home).is_some_and(|message| message.sticker != 0 && message.sticker_moves));
+    let moves = |home: &Home, key: String| {
+        let color = |image: slint::Image| image.to_rgba8().map(|pixels| pixels.as_slice()[0]);
+        let first = color(home.invoke_frame(key.as_str().into(), 0));
+        first.is_some() && (0..200).any(|_| {
+            screen.turn();
+            sleep(Duration::from_millis(5));
+            color(home.invoke_frame(key.as_str().into(), 0)) != first
+        })
+    };
+    let stamp = last(&screen.home()).unwrap();
+    let key = format!("figurinha:{}|{}|0", stamp.sticker, stamp.id);
+    screen.photo("figurinha", 1100, 720);
+    screen.until("a figurinha andar", |home| moves(home, key.clone()));
+
+    // Um GIF anda na conversa, para com a janela atrás de outra e pode ser guardado.
+    mesinha.add_paths(false, &[&dance]);
+    screen.press(Key::Return);
+    screen.until("mandar o GIF", |home| last(home).and_then(|message| message.files.row_data(0)).is_some_and(|file| file.moves && file.picture.size().width > 0));
+    let sent = last(&screen.home()).unwrap();
+    let file = sent.files.row_data(0).unwrap().id;
+    let key = format!("{file}|{}|0", sent.id);
+    screen.photo("gif", 1100, 720);
+    screen.until("o GIF andar", |home| moves(home, key.clone()));
+    mesinha.set_awake(false);
+    assert_eq!(screen.home().invoke_frame(key.as_str().into(), 0).size().width, 0);
+    mesinha.set_awake(true);
+    screen.until("o GIF voltar a andar", |home| home.invoke_frame(key.as_str().into(), 0).size().width > 0);
+    pick("message", sent.id, "Guardar GIF");
+    screen.until("guardar o GIF", |home| home.get_gifs().row_data(0).is_some_and(|gif| gif.picture.size().width > 0));
+    screen.home().invoke_send_gif(false, file.clone());
+    screen.until("mandar o guardado", |home| last(home).is_some_and(|message| message.id > sent.id && message.files.row_count() == 1));
+
+    // Encaminhar para outro canal, sem poder editar depois.
+    pick("message", sent.id, "Encaminhar");
+    screen.until("listar os lugares", |home| home.get_panel() == Panel::Forward && home.get_finds().row_count() > 1 && !home.get_busy());
+    screen.write("cart");
+    assert_eq!(screen.home().get_finds().row_count(), 1);
+    screen.home().invoke_forward(0);
+    screen.until("encaminhar", |home| home.get_finds().row_data(0).is_some_and(|place| place.done));
+    screen.photo("encaminhar", 1100, 720);
+    screen.home().invoke_close_panel();
+    screen.home().invoke_open_channel(cartas);
+    screen.until("achar no outro canal", |home| last(home).is_some_and(|message| message.forwarded && !message.can_edit && message.files.row_count() == 1));
+    screen.photo("encaminhada", 1100, 720);
+    screen.home().invoke_open_channel(geral);
+    screen.until("voltar do outro canal", |home| home.get_channel() == geral && home.get_loaded());
+    std::fs::remove_dir_all(folder).unwrap();
+
     // O próprio perfil e o dela.
     screen.home().invoke_open_panel(Panel::Me, 0);
     screen.home().invoke_pick_mode(2);
@@ -897,6 +970,10 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_open_panel(Panel::Cues, 0);
     screen.home().invoke_toggle_cue(4);
     assert!(!screen.home().get_cues().row_data(4).unwrap().on);
+    screen.home().invoke_pick_entrance(6);
+    screen.until("escolher o som de entrada", |home| home.get_entrance() == 6 && !home.get_busy());
+    screen.home().invoke_pick_entrance(0);
+    screen.until("tirar o som de entrada", |home| home.get_entrance() == 0 && !home.get_busy());
     screen.photo("sons-de-aviso", 1100, 720);
     screen.home().invoke_close_panel();
     screen.home().invoke_pick_letter(3);
@@ -1409,7 +1486,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), closes: true, explained: true, look: 3, scene: 5, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     assert_eq!(Settings::read(r#"{ "tecla": 9999, "volumes": { "x": 1, "3": 900 } }"#).volumes, [(3, 200)].into());
@@ -1454,6 +1531,8 @@ fn the_icon_by_the_clock_hears_clicks_and_a_second_copy_wakes_the_first() {
         };
         assert_eq!(tap, wanted);
     }
+    // Sem barra de tarefas não há o que conferir; só não pode quebrar.
+    [3, 40, 0].into_iter().for_each(|count| icon.count(count));
     icon.remove();
 }
 

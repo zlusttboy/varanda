@@ -74,7 +74,7 @@ impl Game {
     }
 }
 
-fn handle(window: &Window) -> Option<HWND> {
+pub fn handle(window: &Window) -> Option<HWND> {
     window.with_winit_window(|window| match window.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,

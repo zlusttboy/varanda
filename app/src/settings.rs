@@ -34,6 +34,8 @@ pub struct Settings {
     pub tuning: Tuning,
     /// Tamanho das mensagens: 0 é o normal, -1 menor, 1 e 2 maiores.
     pub letter: i32,
+    /// Quantas vezes a pessoa usou cada emoji.
+    pub emojis: HashMap<String, i32>,
     /// Em por cento, só de quem não está no normal.
     pub volumes: HashMap<i64, i32>,
     /// Fechar a janela fecha o programa, em vez de ele ficar ao lado do relógio.
@@ -76,6 +78,7 @@ impl Settings {
                 silent: serde_json::from_value(saved["som"]["calados"].clone()).unwrap_or_default(),
             },
             letter: saved["letra"].as_i64().unwrap_or(0).clamp(-1, 2) as i32,
+            emojis: serde_json::from_value(saved["emojis"].clone()).unwrap_or_default(),
             volumes: volumes.collect(),
             closes: saved["fechar"] == true,
             explained: saved["explicado"] == true,
@@ -91,7 +94,7 @@ impl Settings {
         let Gadgets { microphone, speaker, camera } = &self.gadgets;
         let tuning = &self.tuning;
         let saved = json!({
-            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter,
+            "microfone": microphone, "saida": speaker, "camera": camera, "tecla": self.talk_key, "volumes": volumes, "teclaMudo": self.mute_key, "letra": self.letter, "emojis": self.emojis,
             "som": {
                 "microfone": tuning.microphone, "saida": tuning.speaker, "painel": tuning.board, "corte": tuning.gate,
                 "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,

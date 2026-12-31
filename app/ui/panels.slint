@@ -519,7 +519,7 @@ component EditSpace inherits Frame {
         }
 
         if Home.may-channels: Way {
-            label: "Emojis do servidor";
+            label: "Emojis e figurinhas";
             clicked => { Home.open-panel(Panel.emojis, 0); }
         }
 
@@ -973,6 +973,24 @@ component Cues inherits Frame {
     init => { self.rest(); }
 
     VerticalLayout {
+        spacing: 6px;
+
+        Choice {
+            label: "Seu som ao entrar em uma chamada";
+            enabled: !Home.busy;
+            options: Home.entrances;
+            index: Home.entrance;
+            picked(index) => { Home.pick-entrance(index); }
+        }
+
+        Text {
+            text: "Quem está na chamada também ouve.";
+            color: Theme.soft;
+            font-size: 14px;
+        }
+    }
+
+    VerticalLayout {
         for cue[index] in Home.cues: Check {
             text: cue.label;
             checked: cue.on;
@@ -1023,6 +1041,65 @@ component Find inherits Frame {
                     font-size: 14px;
                     vertical-alignment: center;
                     accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+/// Escolher para onde a mensagem vai. Dá para mandar a vários lugares sem fechar.
+component Forward inherits Frame {
+    title: "Encaminhar mensagem";
+    wide: 520px;
+    init => { words.focus(); }
+
+    Text {
+        text: Home.target-detail;
+        color: Theme.soft;
+        font-size: 16px;
+        overflow: elide;
+    }
+
+    words := Field {
+        label: "Canal, conversa ou servidor";
+        edited => { Home.seek-place(self.text); }
+    }
+
+    VerticalLayout {
+        for item[index] in Home.finds: HorizontalLayout {
+            height: 52px;
+            spacing: 12px;
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: item.label;
+                    color: Theme.text;
+                    font-size: 16px;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: item.note;
+                    color: Theme.soft;
+                    font-size: 14px;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+
+                Button {
+                    height: 36px;
+                    plain: true;
+                    text: item.done ? "Enviada" : "Enviar";
+                    label: (item.done ? "Enviada para " : "Enviar para ") + item.label;
+                    enabled: !Home.busy && !item.done;
+                    clicked => { Home.forward(index); }
                 }
             }
         }
@@ -1110,17 +1187,28 @@ component Pins inherits Frame {
 }
 
 component Emojis inherits Frame {
-    title: "Emojis do servidor";
+    title: "Emojis e figurinhas";
     wide: 520px;
     init => { name.focus(); }
+    property <int> kind;
+
+    function choose() {
+        Home.pick-image((root.kind == 0 ? "emoji:" : "sticker:") + name.text);
+    }
+
+    Segment {
+        options: ["Emoji", "Figurinha"];
+        index: root.kind;
+        picked(index) => { root.kind = index; }
+    }
 
     HorizontalLayout {
         spacing: 12px;
 
         name := Field {
             horizontal-stretch: 1;
-            label: "Nome do emoji novo";
-            accepted => { Home.pick-image("emoji:" + self.text); }
+            label: root.kind == 0 ? "Nome do emoji novo" : "Nome da figurinha nova";
+            accepted => { root.choose(); }
         }
 
         VerticalLayout {
@@ -1130,7 +1218,7 @@ component Emojis inherits Frame {
             Button {
                 text: "Escolher imagem";
                 enabled: !Home.busy && name.text != "";
-                clicked => { Home.pick-image("emoji:" + name.text); }
+                clicked => { root.choose(); }
             }
         }
     }
@@ -1150,12 +1238,19 @@ component Emojis inherits Frame {
         }
 
         Text {
-            text: ":" + emoji.name + ":";
+            text: emoji.sticker ? emoji.name : ":" + emoji.name + ":";
             color: Theme.text;
             font-size: 16px;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+        }
+
+        if emoji.sticker: Text {
+            text: "Figurinha";
+            color: Theme.soft;
+            font-size: 14px;
+            vertical-alignment: center;
         }
 
         VerticalLayout {
@@ -1164,7 +1259,7 @@ component Emojis inherits Frame {
             IconButton {
                 inside: true;
                 icon: @image-url("icones/apagar.svg");
-                label: "Apagar :" + emoji.name + ":";
+                label: "Apagar " + emoji.name;
                 clicked => { Home.drop-emoji(emoji.id); }
             }
         }
@@ -2447,6 +2542,7 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.cues: Cues { }
     if Home.panel == Panel.find: Find { }
     if Home.panel == Panel.me: Me { }
+    if Home.panel == Panel.forward: Forward { }
     if Home.panel == Panel.emojis: Emojis { }
     if Home.panel == Panel.bans: Ledger {
         title: "Pessoas banidas";

@@ -26,10 +26,10 @@ const RESET_MS: i64 = 24 * 60 * 60 * 1000;
 /// Cada cálculo de senha usa 16 MB; o servidor grátis tem 512 MB.
 static HASHING: Semaphore = Semaphore::const_new(2);
 /// Quem pode esperar por esse cálculo. Sem um teto, uma enxurrada de tentativas travaria o servidor para todos.
-static ENTERING: Semaphore = Semaphore::const_new(20);
+pub const ENTERING: usize = 20;
 
-fn enter() -> Result<SemaphorePermit<'static>> {
-    ENTERING.try_acquire().map_err(|_| fail(StatusCode::TOO_MANY_REQUESTS, "Muita gente entrando agora. Espere um pouco e tente de novo."))
+fn enter(places: &Semaphore) -> Result<SemaphorePermit<'_>> {
+    places.try_acquire().map_err(|_| fail(StatusCode::TOO_MANY_REQUESTS, "Muita gente entrando agora. Espere um pouco e tente de novo."))
 }
 
 pub fn now() -> i64 {
@@ -139,8 +139,8 @@ async fn may_register(connection: &Connection, invite: &str, first_invite: Optio
 }
 
 /// A primeira conta administra a instalação e usa o código definido por quem hospeda; as outras precisam de convite.
-pub async fn register(db: &Db, first_invite: Option<&str>, body: &Row) -> Result<Row> {
-    let _place = enter()?;
+pub async fn register(db: &Db, places: &Semaphore, first_invite: Option<&str>, body: &Row) -> Result<Row> {
+    let _place = enter(places)?;
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.';
     if username.len() < 3 || !username.chars().all(valid) {
@@ -225,8 +225,8 @@ impl Limit {
     }
 }
 
-pub async fn login(db: &Db, attempts: &Limit, body: &Row) -> Result<Row> {
-    let _place = enter()?;
+pub async fn login(db: &Db, places: &Semaphore, attempts: &Limit, body: &Row) -> Result<Row> {
+    let _place = enter(places)?;
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let password = password_from(body.get("password"))?;
     attempts.count(&username)?;

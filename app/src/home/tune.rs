@@ -252,7 +252,7 @@ impl Mesinha {
             let state = self.state.borrow();
             let mut add = |label: &str, note: &str, goal: Goal| {
                 if label.to_lowercase().contains(&words) && !found.iter().any(|(_, other)| *other == goal) {
-                    found.push((FindItem { label: label.into(), note: note.into() }, goal));
+                    found.push((FindItem { label: label.into(), note: note.into(), done: false }, goal));
                 }
             };
             if !state.direct {
@@ -314,6 +314,15 @@ impl Mesinha {
         }
     }
 
+    /// 0 é nenhum. Quem escolhe já ouve como fica.
+    pub(super) fn pick_entrance(&self, index: usize) {
+        let sound = index.checked_sub(1).and_then(|index| sound::SOUNDS.get(index)).map_or("", |(name, _)| *name);
+        if !sound.is_empty() {
+            sound::play(sound, self.settings.borrow().gadgets.speaker.clone());
+        }
+        self.change_me(json!({ "entrance": sound }), false);
+    }
+
     pub(super) fn show_me(&self) {
         let mine = self.state.borrow().mine.clone();
         let Some(app) = self.window.upgrade() else { return };
@@ -322,6 +331,7 @@ impl Mesinha {
         home.set_my_name(text(&mine, "display_name").into());
         home.set_my_status(text(&mine, "status_text").into());
         home.set_my_bio(text(&mine, "bio").into());
+        home.set_entrance(sound::SOUNDS.iter().position(|(name, _)| *name == text(&mine, "entrance")).map_or(0, |at| at as i32 + 1));
         home.set_my_mode(MODES.iter().position(|mode| *mode == text(&mine, "mode")).unwrap_or(0) as i32);
     }
 }

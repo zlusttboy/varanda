@@ -47,13 +47,20 @@ impl Mesinha {
                     name: who.shown.as_str().into(),
                     detail: if who.person != 0 { who.key.as_str() } else if who.key == EVERYONE { "Chama quem vê este canal" } else { "Cargo" }.into(),
                     color: view::color(&who.color),
-                    own: 0,
+                    ..Default::default()
                 }).collect();
                 state.offer = Offer { from, to: cursor, words: found.iter().map(|who| format!("@{} ", who.key)).collect() };
             } else if let Some((from, word)) = typed(body, cursor, ':').filter(|(_, word)| word.len() > 1) {
-                let found: Vec<Value> = list(&state.detail, "emojis").iter().filter(|emoji| text(emoji, "name").contains(&word.to_lowercase())).take(MOST).cloned().collect();
-                items = found.iter().map(|emoji| HintItem { own: id(emoji) as i32, name: format!(":{}:", text(emoji, "name")).into(), ..Default::default() }).collect();
-                state.offer = Offer { from, to: cursor, words: found.iter().map(|emoji| format!(":{}: ", text(emoji, "name"))).collect() };
+                let own = state.own(false).filter(|emoji| text(emoji, "name").contains(&word.to_lowercase()));
+                let own = own.map(|emoji| HintItem { own: id(emoji) as i32, name: format!(":{}:", text(emoji, "name")).into(), ..Default::default() });
+                let common = picker::common(word).map(|(emoji, names)| HintItem {
+                    glyph: emoji.into(),
+                    name: names.split(' ').next().unwrap_or_default().into(),
+                    ..Default::default()
+                });
+                items = own.chain(common).take(MOST).collect();
+                let words = items.iter().map(|item| format!("{} ", if item.own != 0 { &item.name } else { &item.glyph })).collect();
+                state.offer = Offer { from, to: cursor, words };
             }
         }
         view::sync(&self.lists.hints, items);
@@ -76,6 +83,7 @@ impl Mesinha {
 
     /// Põe um emoji onde está o cursor.
     pub(super) fn insert(&self, body: &str, cursor: usize, word: &str) -> String {
+        self.used(word);
         let (start, end) = body.split_at_checked(cursor).unwrap_or((body, ""));
         self.home(|home| home.set_hint_cursor((start.len() + word.len()) as i32));
         format!("{start}{word}{end}")

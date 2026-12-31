@@ -320,75 +320,288 @@ export component Sticker inherits Image {
     accessible-role: none;
 }
 
-/// Todos os emojis, os do servidor primeiro.
+/// GIF ou figurinha. Anda só enquanto está à vista; fora isso, mostra `rest`.
+export component Moving inherits Image {
+    /// Vazia, nunca anda.
+    in property <string> key;
+    in property <image> rest;
+    in property <bool> near;
+    property <bool> on: root.near && root.key != "";
+    property <image> now: Home.frame(root.key, Home.tick);
+
+    source: root.now.width > 0 ? root.now : root.rest;
+    image-fit: contain;
+    accessible-role: none;
+
+    init => {
+        if (root.on) {
+            Home.play(root.key, true);
+        }
+    }
+    changed on => { Home.play(root.key, root.on); }
+    changed key => {
+        if (root.on) {
+            Home.play(root.key, true);
+        }
+    }
+}
+
+/// Campo de busca de uma linha, com a lupa.
+component Seek inherits Rectangle {
+    in property <string> label;
+    out property <string> text <=> input.text;
+    callback edited();
+    callback accepted();
+
+    public function start() {
+        input.focus();
+    }
+
+    height: 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.action : Theme.line;
+    background: Theme.well;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Glyph {
+            size: 16px;
+            source: @image-url("icones/buscar.svg");
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            if input.text == "": Text {
+                x: 0px;
+                text: root.label;
+                color: Theme.soft;
+                font-size: 14px;
+                accessible-role: none;
+            }
+
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                single-line: true;
+                font-size: 14px;
+                color: Theme.text;
+                selection-background-color: Theme.brand;
+                selection-foreground-color: #ffffff;
+                accessible-label: root.label;
+                edited => { root.edited(); }
+                accepted => { root.accepted(); }
+            }
+        }
+    }
+}
+
+/// Todos os emojis: os mais usados, os do servidor e os outros. Com a busca, só os que combinam.
 export component EmojiGrid inherits Rectangle {
     callback picked(emoji: string);
-    property <length> own: ceil(Home.own-emojis.length / 10) * 36px + (Home.own-emojis.length > 0 ? 9px : 0px);
 
-    border-radius: 14px;
-    border-width: 1px;
-    border-color: Theme.line;
-    background: Theme.card;
+    init => {
+        Home.look-for-emoji("");
+        words.start();
+    }
+
+    words := Seek {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        label: "Buscar emoji";
+        edited => { Home.look-for-emoji(self.text); }
+        accepted => {
+            if (self.text != "" && Home.palette.length > 0) {
+                root.picked(Home.palette[0].text);
+            }
+        }
+    }
+
+    if Home.palette.length == 0: Text {
+        y: 72px;
+        text: "Nenhum emoji com esse nome.";
+        color: Theme.soft;
+        font-size: 14px;
+    }
 
     ScrollView {
         x: 4px;
-        y: 4px;
+        y: 52px;
         width: parent.width - 8px;
-        height: parent.height - 8px;
+        height: parent.height - 56px;
         content-width: self.visible-width;
-        content-height: root.own + ceil(Home.emojis.length / 10) * 36px;
+        content-height: Home.palette-height * 1px;
 
-        for emoji[index] in Home.own-emojis: Rectangle {
-            x: mod(index, 10) * 36px;
-            y: floor(index / 10) * 36px;
-            width: 36px;
-            height: 36px;
-            border-radius: 6px;
-            background: mine.has-hover ? Theme.chosen : transparent;
-            accessible-role: button;
-            accessible-label: emoji.name;
-            accessible-action-default => { mine.clicked(); }
-
-            Sticker {
-                width: 26px;
-                height: 26px;
-                emoji: emoji.id;
-            }
-
-            mine := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.picked(":" + emoji.name + ":"); }
-            }
-        }
-
-        if Home.own-emojis.length > 0: Rectangle {
-            x: 4px;
-            y: root.own - 5px;
-            width: 352px;
-            height: 1px;
-            background: Theme.line;
-        }
-
-        for emoji[index] in Home.emojis: Rectangle {
-            x: mod(index, 10) * 36px;
-            y: root.own + floor(index / 10) * 36px;
+        for emoji in Home.palette: Rectangle {
+            x: emoji.column * 36px;
+            y: emoji.top * 1px;
             width: 36px;
             height: 36px;
             border-radius: 6px;
             background: spot.has-hover ? Theme.chosen : transparent;
             accessible-role: button;
-            accessible-label: emoji;
+            accessible-label: emoji.own == 0 ? emoji.text : emoji.label;
             accessible-action-default => { spot.clicked(); }
 
-            Text {
-                text: emoji;
+            if emoji.own == 0: Text {
+                text: emoji.text;
                 font-size: 22px;
                 accessible-role: none;
             }
 
+            if emoji.own != 0: Sticker {
+                width: 26px;
+                height: 26px;
+                emoji: emoji.own;
+            }
+
             spot := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.picked(emoji); }
+                clicked => { root.picked(emoji.text); }
+            }
+        }
+    }
+}
+
+/// Fundo dos quadros que abrem sobre a conversa.
+export component Sheet inherits Rectangle {
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.card;
+
+    // O clique entre dois itens não passa para a conversa.
+    TouchArea { }
+
+    @children
+}
+
+component Nothing inherits Text {
+    x: 24px;
+    y: 24px;
+    width: parent.width - 48px;
+    color: Theme.soft;
+    font-size: 14px;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+/// Emojis, figurinhas e GIFs guardados, ao lado do campo de escrever.
+export component Picker inherits Sheet {
+    in property <bool> side;
+    callback picked(emoji: string);
+    /// Uma figurinha ou um GIF já foi enviado.
+    callback sent();
+    property <int> tab;
+
+    Segment {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        tall: 28px;
+        options: ["Emojis", "Figurinhas", "GIFs"];
+        index: root.tab;
+        picked(index) => { root.tab = index; }
+    }
+
+    if root.tab == 0: EmojiGrid {
+        y: 48px;
+        height: parent.height - 48px;
+        picked(emoji) => { root.picked(emoji); }
+    }
+
+    if root.tab == 1: Rectangle {
+        y: 52px;
+        height: parent.height - 56px;
+
+        if Home.stickers.length == 0: Nothing {
+            text: Home.direct ? "Figurinhas só funcionam nos canais do servidor delas."
+                : Home.may-channels ? "Nenhuma figurinha neste servidor. Crie em Ajustes do servidor, Emojis e figurinhas."
+                : "Nenhuma figurinha neste servidor.";
+        }
+
+        ScrollView {
+            x: 8px;
+            width: parent.width - 12px;
+            content-width: self.visible-width;
+            content-height: ceil(Home.stickers.length / 4) * 90px;
+
+            for sticker[index] in Home.stickers: Rectangle {
+                x: mod(index, 4) * 90px;
+                y: floor(index / 4) * 90px;
+                width: 86px;
+                height: 86px;
+                border-radius: 8px;
+                background: stamp.has-hover ? Theme.chosen : transparent;
+                accessible-role: button;
+                accessible-label: "Enviar " + sticker.name;
+                accessible-action-default => { stamp.clicked(); }
+
+                Sticker {
+                    width: 72px;
+                    height: 72px;
+                    emoji: sticker.id;
+                }
+
+                stamp := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Home.send-sticker(root.side, sticker.name);
+                        root.sent();
+                    }
+                }
+            }
+        }
+    }
+
+    if root.tab == 2: Rectangle {
+        y: 52px;
+        height: parent.height - 56px;
+
+        if Home.gifs.length == 0: Nothing {
+            text: "Nenhum GIF guardado. Clique com o botão direito em um GIF da conversa e escolha Guardar GIF.";
+        }
+
+        ScrollView {
+            x: 8px;
+            width: parent.width - 12px;
+            content-width: self.visible-width;
+            content-height: ceil(Home.gifs.length / 2) * 118px;
+
+            for gif[index] in Home.gifs: Rectangle {
+                x: mod(index, 2) * 180px;
+                y: floor(index / 2) * 118px;
+                width: 174px;
+                height: 112px;
+                border-radius: 8px;
+                clip: true;
+                background: spot.has-hover ? Theme.chosen : Theme.raised;
+                accessible-role: button;
+                accessible-label: "Enviar " + gif.name;
+                accessible-action-default => { spot.clicked(); }
+
+                Image {
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    source: gif.picture;
+                    image-fit: contain;
+                    accessible-role: none;
+                }
+
+                spot := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Home.send-gif(root.side, gif.id);
+                        root.sent();
+                    }
+                }
             }
         }
     }
