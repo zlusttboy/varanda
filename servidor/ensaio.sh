@@ -44,6 +44,14 @@ docker restart -t 2 varanda > /dev/null; espera
 curl -s -b pote "$base/api/files/$arquivo" | cmp - foto.bin || erro "o arquivo voltou diferente"
 curl -s -b pote "$base/api/images/$retrato" | cmp - retrato.png || erro "a foto de perfil voltou diferente"
 certo "conta, foto, mensagem, busca e arquivo continuam depois de reiniciar"
+# Parado, ele não pode ficar falando com o banco: o tráfego do Render grátis é de 5 GB por mês.
+saiu() { docker run --rm --network container:varanda busybox awk '/eth0/ { print $10 }' /proc/net/dev; }
+saiu > /dev/null; sleep 5; antes=$(saiu); sleep 45; depois=$(saiu)
+echo "parado por 45 s: $((depois - antes)) bytes"
+[ $((depois - antes)) -lt 3000 ] || erro "parado, o servidor continua falando com o banco"
+antes=$(saiu); for _ in $(seq 20); do pede GET /api/channels/1/messages > /dev/null; done; depois=$(saiu)
+echo "abrir a conversa: $(((depois - antes) / 20)) bytes por vez, contando a resposta"
+certo "parado, não gasta tráfego"
 pede DELETE /api/spaces/1 > /dev/null
 [ "$(curl -s -b pote -o /dev/null -w '%{http_code}' "$base/api/files/$arquivo")" = 404 ] || erro "apagar o servidor deixou o arquivo"
 certo "apagar o servidor leva junto o que era dele"

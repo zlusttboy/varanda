@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use axum::body::{Body as Payload, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade};
@@ -39,6 +40,8 @@ pub struct App {
     pub strangers: Limit,
     pub hooks: Limit,
     pub hub: Hub,
+    /// Quando há algo agendado ou a lembrar. 0 manda conferir já.
+    pub due: AtomicI64,
     /// Sem LiveKit configurado, não há chamadas.
     pub voice: Option<Voice>,
     /// Versão do app que os outros recebem.
@@ -820,6 +823,7 @@ async fn inbox(State(app): Shared, user: User) -> Result<Json<Value>> {
 
 async fn save_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     later::save(&*app.db.lease().await?, user.id(), id, &body).await?;
+    app.due.store(0, Ordering::SeqCst);
     Ok(done())
 }
 
@@ -830,6 +834,7 @@ async fn forget_message(State(app): Shared, user: User, Path(id): Path<i64>) -> 
 
 async fn schedule(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
     later::schedule(&*app.db.lease().await?, user.id(), id, &body).await?;
+    app.due.store(0, Ordering::SeqCst);
     Ok(done())
 }
 

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -20,7 +21,7 @@ use crate::spaces::unread_channels;
 const MAX_SAVED: i64 = 200;
 const MAX_SCHEDULED: i64 = 50;
 const YEAR: i64 = 366 * 24 * 60 * 60 * 1000;
-/// De quanto em quanto tempo se procura o que chegou a hora.
+/// De quanto em quanto tempo se olha o relógio. Só vai ao banco quando há o que fazer: cada ida gasta do tráfego grátis.
 // shortcut: com o servidor dormindo no plano grátis, a entrega espera alguém acordá-lo; rever se ele mudar de plano.
 const BEAT: Duration = Duration::from_secs(20);
 
@@ -135,9 +136,11 @@ pub async fn deliver(app: &App) -> Result<()> {
             Err(_) => drop(run(&connection, "UPDATE scheduled SET refused = 1 WHERE id = ?", args![id]).await?),
         }
     }
-    for row in all(&connection, "SELECT user_id, message_id FROM saved WHERE remind_at <= ? ORDER BY remind_at LIMIT 200", args![now()]).await? {
+    let reminders = all(&connection, "SELECT user_id, message_id FROM saved WHERE remind_at <= ? ORDER BY remind_at LIMIT 200", args![now()]).await?;
+    let full = reminders.len() == 200;
+    for row in reminders {
         let (user, id) = (int(&row, "user_id"), int(&row, "message_id"));
-        // Quem está fora recebe quando voltar.
+        // Quem está fora recebe quando voltar: a conexão dele manda conferir de novo.
         if app.hub.sessions(user).is_empty() {
             continue;
         }
@@ -151,6 +154,10 @@ pub async fn deliver(app: &App) -> Result<()> {
         }
         run(&connection, "UPDATE saved SET remind_at = NULL WHERE user_id = ? AND message_id = ?", args![user, id]).await?;
     }
+    let sql = "SELECT MIN(at) AS at FROM (SELECT MIN(send_at) AS at FROM scheduled WHERE refused = 0 UNION ALL SELECT MIN(remind_at) FROM saved WHERE remind_at > ?)";
+    let next = one(&connection, sql, args![now()]).await?.and_then(|row| row["at"].as_i64()).unwrap_or(i64::MAX);
+    // Ainda com a vez no banco: quem agendar depois disto manda conferir de novo.
+    app.due.store(if full { 0 } else { next }, Ordering::SeqCst);
     Ok(())
 }
 
@@ -159,6 +166,9 @@ pub async fn watch(app: Arc<App>) {
     beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         beat.tick().await;
+        if app.due.load(Ordering::SeqCst) > now() {
+            continue;
+        }
         // A falha já foi para o registro; a próxima volta tenta de novo.
         let _ = deliver(&app).await;
     }

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use crate::permissions::{Access, VIEW};
 use crate::voice::{self, Passes};
 
 const HEARTBEAT: Duration = Duration::from_secs(30);
+/// Batidas entre uma conferência da sessão no banco e outra: 1 hora. Quem sai ou é tirado cai na hora, por `drop_ended`; aqui só se pega o prazo que venceu.
+const RECHECK: u32 = 120;
 const SEND_LIMIT: Duration = Duration::from_secs(10);
 /// Eventos que esperam uma conexão lenta. Passou disso, ela cai, e o app busca o que faltou ao voltar.
 const WAITING: usize = 256;
@@ -433,12 +436,14 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
     if first && !app.hub.is_hidden(user) {
         announce(&app, user, true).await;
     }
+    // Pode haver um lembrete esperando por ela.
+    app.due.store(0, Ordering::SeqCst);
     let online = app.hub.online();
     let near: Vec<i64> = contacts(&app, user).await.unwrap_or_default().into_iter().filter(|id| *id == user || online.contains(id)).collect();
     let mut open = send(&mut socket, Message::Text(json!({ "type": "ready", "online": near, "voice": calls_for(&app, user).await }).to_string().into())).await;
 
     let mut beat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
-    let mut alive = true;
+    let (mut alive, mut beats) = (true, 0u32);
     while open {
         tokio::select! {
             event = events.recv() => match event {
@@ -456,7 +461,8 @@ pub async fn serve(app: Arc<App>, mut socket: WebSocket, user: i64, session: Str
                 }
             },
             _ = beat.tick() => {
-                if !alive || ended(&app, &session).await {
+                beats = beats.wrapping_add(1);
+                if !alive || beats % RECHECK == 0 && ended(&app, &session).await {
                     break;
                 }
                 alive = false;

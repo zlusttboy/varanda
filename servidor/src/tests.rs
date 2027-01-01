@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::body::{Body as Payload, to_bytes};
@@ -65,7 +66,7 @@ impl Server {
 
     async fn offering(voice: Option<Voice>, first_invite: Option<String>, program: Option<Program>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, entering: Semaphore::new(ENTERING), attempts: Limit::logins(), sieges: Limit::sieges(), strangers: Limit::strangers(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, entering: Semaphore::new(ENTERING), attempts: Limit::logins(), sieges: Limit::sieges(), strangers: Limit::strangers(), hooks: Limit::hooks(), hub: Hub::default(), due: Default::default(), voice, program }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -2031,8 +2032,11 @@ async fn a_scheduled_message_goes_out_once_at_its_time_or_stays_refused() {
     server.must("DELETE", &second, owner, json!({})).await;
     assert_eq!(waiting(ana).await.len(), 3);
     server.must("DELETE", &second, ana, json!({})).await;
+    assert_eq!(server.0.due.load(Ordering::SeqCst), 0);
     later::deliver(&server.0).await.unwrap();
     assert!(home.bodies(GERAL, owner).await.unwrap().is_empty());
+    // Até a hora dela, o servidor não precisa perguntar nada ao banco.
+    assert_eq!(server.0.due.load(Ordering::SeqCst), hour);
 
     server.sql("UPDATE scheduled SET send_at = 1 WHERE body = 'bom dia'").await;
     later::deliver(&server.0).await.unwrap();
@@ -2062,8 +2066,10 @@ async fn a_reminder_waits_for_the_person_and_favorites_follow_who_sees_the_chann
     server.sql("UPDATE saved SET remind_at = 1").await;
     later::deliver(&server.0).await.unwrap();
     assert_eq!(saved(ana).await[0]["remind_at"], 1);
+    assert_eq!(server.0.due.load(Ordering::SeqCst), i64::MAX);
     let address = home.listen().await;
     let mut live = Live::open(&address, ana, None).await.unwrap();
+    assert_eq!(server.0.due.load(Ordering::SeqCst), 0);
     later::deliver(&server.0).await.unwrap();
     live.until("reminder", |event| event["messageId"] == id && event["author"] == "dona" && event["body"] == "a chave fica no vaso").await;
     assert_eq!(saved(ana).await[0]["remind_at"], Value::Null);
