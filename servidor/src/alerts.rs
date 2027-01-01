@@ -61,7 +61,8 @@ pub async fn alert(connection: &Connection, seen: &Seen) -> Result<Vec<(Vec<i64>
         (false, space) => format!("{name} em {}, {space}", string(&place, "channel")),
     };
     let body: String = string(message, "body").chars().take(MAX_BODY).collect();
-    let body = if body.is_empty() { "Enviou um arquivo".into() } else { body };
+    let spoken = list(message, "files").first().is_some_and(|file| file["type"] == "audio/wav");
+    let body = if !body.is_empty() { body } else if spoken { "Enviou um áudio".into() } else { "Enviou um arquivo".into() };
     let event = |title: String| {
         json!({ "type": "alert", "spaceId": seen.access.id, "channelId": channel, "authorId": author, "direct": seen.access.direct, "title": title, "body": body })
     };

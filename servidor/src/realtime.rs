@@ -82,6 +82,9 @@ struct Board {
     entered: HashMap<i64, Instant>,
     /// Canais em que a ligação direta falhou e a chamada passa pelo LiveKit, até esvaziar.
     relayed: HashSet<i64>,
+    /// Do que trata a chamada de cada canal, até ela esvaziar.
+    // shortcut: some se o servidor reiniciar; guardar no banco se alguém sentir falta.
+    statuses: HashMap<i64, String>,
 }
 
 impl Board {
@@ -95,8 +98,10 @@ impl Board {
     }
 
     fn forget_empty(&mut self) {
-        let Board { calls, relayed, .. } = self;
-        relayed.retain(|channel| calls.values().any(|(_, call)| call.channel == *channel));
+        let Board { calls, relayed, statuses, .. } = self;
+        let busy = |channel: &i64| calls.values().any(|(_, call)| call.channel == *channel);
+        relayed.retain(busy);
+        statuses.retain(|channel, _| busy(channel));
     }
 }
 
@@ -174,6 +179,16 @@ impl Hub {
                 client.send(event);
             }
         }
+    }
+
+    /// Vazio tira o status.
+    pub fn set_status(&self, channel: i64, status: &str) {
+        let statuses = &mut self.board().statuses;
+        if status.is_empty() { statuses.remove(&channel) } else { statuses.insert(channel, status.to_owned()) };
+    }
+
+    pub fn statuses(&self) -> HashMap<i64, String> {
+        self.board().statuses.clone()
     }
 
     pub fn relayed(&self, channel: i64) -> bool {

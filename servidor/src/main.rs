@@ -5,6 +5,7 @@ mod db;
 mod errors;
 mod files;
 mod images;
+mod later;
 mod manage;
 mod mentions;
 mod messages;
@@ -81,6 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let program = Program::open(setting("PROGRAM_DIR").unwrap_or_else(|| "/programa".into()).as_ref());
     let app = App { db: Db::open(place).await?, origin, first_invite, entering: tokio::sync::Semaphore::new(auth::ENTERING), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice: voice()?, program };
     let app = Arc::new(app);
+    tokio::spawn(later::watch(app.clone()));
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     println!("Mesinha aberta em {}", app.origin);
     axum::serve(listener, app::router(app)).with_graceful_shutdown(stop()).await?;

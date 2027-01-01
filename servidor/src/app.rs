@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::auth::{self, Limit};
 use crate::db::{Db, Row, all, args, int};
-use crate::errors::{HttpError, Result, fail};
+use crate::errors::{HttpError, Result, fail, text};
 use crate::files;
 use crate::images::{self, Part};
 use crate::messages::{self, Seen};
@@ -23,7 +23,7 @@ use crate::realtime::{self, Hub};
 use crate::voice::{self, Voice};
 use crate::permissions::Access;
 use crate::program::{self, Program};
-use crate::{alerts, manage, moderation, people, spaces};
+use crate::{alerts, later, manage, moderation, people, spaces};
 
 pub const MAX_BODY: usize = 1024 * 1024;
 
@@ -302,6 +302,12 @@ async fn get_space(State(app): Shared, user: Anyone, Path(id): Path<i64>) -> Res
     let seen = |channel: i64| detail["channels"].as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == channel));
     let voice: Vec<Value> = app.hub.calls().into_iter().filter(|(channel, _)| seen(*channel)).flat_map(|(_, people)| people).collect();
     detail["voice"] = voice.into();
+    let statuses = app.hub.statuses();
+    for channel in detail["channels"].as_array_mut().into_iter().flatten() {
+        if let Some(status) = channel["id"].as_i64().and_then(|id| statuses.get(&id)) {
+            channel["status"] = status.as_str().into();
+        }
+    }
     Ok(Json(detail))
 }
 
@@ -562,7 +568,7 @@ async fn send_message(State(app): Shared, user: Anyone, Path(id): Path<i64>, Bod
 }
 
 /// Conta a quem vê o canal que a mensagem chegou, se ela é nova, e responde a quem enviou.
-async fn delivered(app: &App, connection: &Connection, (seen, new): (Seen, bool)) -> Result<Response> {
+pub async fn delivered(app: &App, connection: &Connection, (seen, new): (Seen, bool)) -> Result<Response> {
     if new {
         app.hub.publish(&seen.viewers(), json!({ "type": "message.created", "message": seen.message }));
         thread_changed(app, connection, &seen).await?;
@@ -791,10 +797,49 @@ async fn join_call(State(app): Shared, user: User, Path(id): Path<i64>) -> Resul
     Ok(Json(voice::join(&app, &user.0, id).await?))
 }
 
+/// Quem fala na chamada diz do que ela trata. Vazio tira o status.
+async fn set_status(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    let access = Access::of_channel(&*app.db.lease().await?, user.id(), id).await?;
+    if app.hub.call_channel(user.id()) != Some(id) || app.hub.allowed(id, user.id()) != Some(true) {
+        return Err(fail(StatusCode::FORBIDDEN, "Entre na chamada para mudar o status dela."));
+    }
+    let empty = body.get("text").and_then(Value::as_str).is_some_and(|status| status.trim().is_empty());
+    let status = if empty { String::new() } else { text(body.get("text"), "status", 120)? };
+    app.hub.set_status(id, &status);
+    app.hub.publish(&access.viewers(id), json!({ "type": "voice.status", "channelId": id, "text": status }));
+    Ok(done())
+}
+
+// Para depois
+
+async fn inbox(State(app): Shared, user: User) -> Result<Json<Value>> {
+    Ok(Json(later::inbox(&*app.db.lease().await?, user.id()).await?))
+}
+
+async fn save_message(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    later::save(&*app.db.lease().await?, user.id(), id, &body).await?;
+    Ok(done())
+}
+
+async fn forget_message(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    later::forget(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(done())
+}
+
+async fn schedule(State(app): Shared, user: User, Path(id): Path<i64>, Body(body): Body) -> Result<Json<Value>> {
+    later::schedule(&*app.db.lease().await?, user.id(), id, &body).await?;
+    Ok(done())
+}
+
+async fn unschedule(State(app): Shared, user: User, Path(id): Path<i64>) -> Result<Json<Value>> {
+    later::unschedule(&*app.db.lease().await?, user.id(), id).await?;
+    Ok(done())
+}
+
 /// Pedidos que não mudam quem pode o quê.
 fn only_talk(path: &str) -> bool {
-    ["/api/messages/", "/api/files/", "/api/webhooks/", "/api/alerts", "/api/gifs/"].iter().any(|start| path.starts_with(start))
-        || ["/messages", "/read", "/typing", "/files"].iter().any(|end| path.ends_with(end))
+    ["/api/messages/", "/api/files/", "/api/webhooks/", "/api/alerts", "/api/gifs/", "/api/saved/", "/api/scheduled/"].iter().any(|start| path.starts_with(start))
+        || ["/messages", "/read", "/typing", "/files", "/scheduled", "/status"].iter().any(|end| path.ends_with(end))
 }
 
 async fn live(State(app): Shared, user: Anyone, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
@@ -877,6 +922,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/channels/{id}/read", post(mark_read))
         .route("/api/channels/{id}/typing", post(typing))
         .route("/api/channels/{id}/call", post(join_call))
+        .route("/api/channels/{id}/status", put(set_status))
+        .route("/api/channels/{id}/scheduled", post(schedule))
+        .route("/api/scheduled/{id}", delete(unschedule))
+        .route("/api/saved/{id}", put(save_message).delete(forget_message))
+        .route("/api/inbox", get(inbox))
         .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/api/messages/{id}/reactions", put(react).delete(unreact))
         .route("/api/messages/{id}/vote", put(vote))

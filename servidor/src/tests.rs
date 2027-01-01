@@ -19,9 +19,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
 
 use crate::app::{App, MAX_BODY, router};
-use crate::auth::{ENTERING, Limit};
+use crate::auth::{ENTERING, Limit, now};
 use crate::db::{Db, Place, args, int, one, run};
 use crate::files::MAX_FILE;
+use crate::later;
 use crate::permissions::{ADMIN, ALL, Access, BAN, CONNECT, KICK, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, MUTE, SEND, SPEAK, VIEW};
 use crate::program::Program;
 use crate::realtime::Hub;
@@ -467,7 +468,7 @@ async fn members_do_not_spend_invites_and_banned_people_stay_out() {
 }
 
 #[tokio::test]
-async fn messages_have_1_to_4000_characters_and_never_go_to_voice_channels() {
+async fn messages_have_1_to_4000_characters_and_voice_channels_take_them_too() {
     let Home { server, ana, .. } = Home::start().await;
     let sent = server.must("POST", GERAL, &ana, json!({ "body": "  oi  " })).await;
     assert_eq!(sent["message"]["body"], "oi");
@@ -475,7 +476,7 @@ async fn messages_have_1_to_4000_characters_and_never_go_to_voice_channels() {
     for bad in [json!(""), json!("   \n"), json!("x".repeat(4001)), json!(5), json!(null)] {
         assert_eq!(server.status("POST", GERAL, &ana, json!({ "body": bad })).await, 400);
     }
-    assert_eq!(server.status("POST", "/api/channels/2/messages", &ana, json!({ "body": "oi" })).await, 400);
+    assert_eq!(server.status("POST", "/api/channels/2/messages", &ana, json!({ "body": "oi" })).await, 201);
 }
 
 #[tokio::test]
@@ -1985,4 +1986,111 @@ async fn each_person_dresses_their_own_card_and_the_others_see_it() {
     assert_eq!(home.count("images").await, 2);
     server.must("DELETE", "/api/me/banner", owner, json!({})).await;
     assert_eq!(home.count("images").await, 1);
+}
+
+#[tokio::test]
+async fn who_talks_in_the_call_says_what_it_is_about_until_it_empties() {
+    let (_, server) = Media::start().await;
+    let home = Home::on(server).await;
+    let Home { server, owner, ana } = &home;
+    let put = async |who: &str, text: Value| server.status("PUT", "/api/channels/2/status", who, json!({ "text": text })).await;
+    assert_eq!(put(ana, json!("truco")).await, 403);
+    let address = home.listen().await;
+    let mut dona = Live::open(&address, owner, None).await.unwrap();
+    let mut live = Live::open(&address, ana, None).await.unwrap();
+    live.enter(&json!(2)).await;
+    assert_eq!((put(ana, json!("  truco  ")).await, put(ana, json!("x".repeat(121))).await, put(ana, json!(7)).await, put(owner, json!("meu")).await), (200, 400, 400, 403));
+    dona.until("voice.status", |event| event["channelId"] == 2 && event["text"] == "truco").await;
+    let status = async || home.space(owner).await["channels"][1]["status"].clone();
+    assert_eq!(status().await, "truco");
+    live.say(json!({ "type": "voice", "state": null })).await;
+    dona.until("voice", |event| event["userId"] == 2 && event["state"].is_null()).await;
+    assert_eq!(status().await, Value::Null);
+    live.enter(&json!(2)).await;
+    assert_eq!((put(ana, json!("volta")).await, put(ana, json!(" ")).await), (200, 200));
+    assert_eq!(status().await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_scheduled_message_goes_out_once_at_its_time_or_stays_refused() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let hour = now() + 3_600_000;
+    let path = "/api/channels/1/scheduled";
+    for bad in [json!({ "body": "oi" }), json!({ "body": "oi", "at": 5 }), json!({ "body": "oi", "at": hour * 2 }), json!({ "body": " ", "at": hour })] {
+        assert_eq!(server.status("POST", path, ana, bad).await, 400);
+    }
+    for body in ["bom dia", "apagada", "tarde demais"] {
+        server.must("POST", path, ana, json!({ "body": body, "at": hour })).await;
+    }
+    let waiting = async |who: &str| server.must("GET", "/api/inbox", who, json!({})).await["scheduled"].as_array().unwrap().clone();
+    let rows = waiting(ana).await;
+    assert_eq!((rows.len(), &rows[0]["place"]["channel"], waiting(owner).await.len()), (3, &json!("geral"), 0));
+    // Ninguém apaga a de outra pessoa.
+    let second = format!("/api/scheduled/{}", rows[1]["id"]);
+    server.must("DELETE", &second, owner, json!({})).await;
+    assert_eq!(waiting(ana).await.len(), 3);
+    server.must("DELETE", &second, ana, json!({})).await;
+    later::deliver(&server.0).await.unwrap();
+    assert!(home.bodies(GERAL, owner).await.unwrap().is_empty());
+
+    server.sql("UPDATE scheduled SET send_at = 1 WHERE body = 'bom dia'").await;
+    later::deliver(&server.0).await.unwrap();
+    later::deliver(&server.0).await.unwrap();
+    assert_eq!(home.bodies(GERAL, owner).await.unwrap(), ["bom dia"]);
+    home.deny("role", 1, 0, SEND).await;
+    server.sql("UPDATE scheduled SET send_at = 1").await;
+    later::deliver(&server.0).await.unwrap();
+    assert_eq!(home.bodies(GERAL, owner).await.unwrap(), ["bom dia"]);
+    let rows = waiting(ana).await;
+    assert_eq!((rows.len(), &rows[0]["refused"]), (1, &json!(1)));
+}
+
+#[tokio::test]
+async fn a_reminder_waits_for_the_person_and_favorites_follow_who_sees_the_channel() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    let id = home.say(owner, "a chave fica no vaso").await;
+    let path = format!("/api/saved/{id}");
+    assert_eq!((server.status("PUT", "/api/saved/99", ana, json!({})).await, server.status("PUT", &path, ana, json!({ "remindAt": 5 })).await), (404, 400));
+    server.must("PUT", &path, ana, json!({ "remindAt": now() + 60_000 })).await;
+    // Favoritar de novo não desfaz o lembrete.
+    server.must("PUT", &path, ana, json!({})).await;
+    let saved = async |who: &str| server.must("GET", "/api/inbox", who, json!({})).await["saved"].as_array().unwrap().clone();
+    let rows = saved(ana).await;
+    assert!(rows.len() == 1 && rows[0]["remind_at"].is_i64() && saved(owner).await.is_empty());
+    server.sql("UPDATE saved SET remind_at = 1").await;
+    later::deliver(&server.0).await.unwrap();
+    assert_eq!(saved(ana).await[0]["remind_at"], 1);
+    let address = home.listen().await;
+    let mut live = Live::open(&address, ana, None).await.unwrap();
+    later::deliver(&server.0).await.unwrap();
+    live.until("reminder", |event| event["messageId"] == id && event["author"] == "dona" && event["body"] == "a chave fica no vaso").await;
+    assert_eq!(saved(ana).await[0]["remind_at"], Value::Null);
+
+    home.deny("role", 1, 0, VIEW).await;
+    assert!(saved(ana).await.is_empty());
+    home.deny("role", 1, 0, 0).await;
+    server.must("DELETE", &path, ana, json!({})).await;
+    assert!(saved(ana).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_inbox_shows_the_last_unread_of_each_channel_and_every_mention() {
+    let home = Home::start().await;
+    let Home { server, owner, ana } = &home;
+    for number in 1..=5 {
+        home.say(owner, &format!("recado {number}")).await;
+    }
+    server.must("POST", "/api/channels/2/messages", owner, json!({ "body": "@ana entra na sala" })).await;
+    home.say(ana, "a minha não conta").await;
+    let inbox = async || server.must("GET", "/api/inbox", ana, json!({})).await;
+    let bodies = |rows: &Value| rows.as_array().unwrap().iter().map(|row| row["body"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let found = inbox().await;
+    assert_eq!(bodies(&found["unread"]), ["@ana entra na sala", "recado 5", "recado 4", "recado 3"]);
+    assert_eq!(bodies(&found["mentions"]), ["@ana entra na sala"]);
+    assert_eq!(found["unread"][0]["place"], json!({ "spaceId": 1, "space": "Quintal", "channel": "Sala", "direct": false }));
+    server.must("POST", "/api/spaces/1/read", ana, json!({})).await;
+    let found = inbox().await;
+    assert_eq!((bodies(&found["unread"]).len(), bodies(&found["mentions"]).len()), (0, 1));
 }

@@ -52,7 +52,7 @@ impl Seen {
 }
 
 /// `rest` completa a consulta: filtro, ordem e limite.
-async fn select(connection: &Connection, rest: &str, args: Vec<Value>) -> Result<Vec<Row>> {
+pub async fn select(connection: &Connection, rest: &str, args: Vec<Value>) -> Result<Vec<Row>> {
     let mut rows = all(connection, &format!("{SELECT} {rest}"), args).await?;
     for row in &mut rows {
         for column in ["reply", "mentions", "reactions", "files", "poll", "thread"] {
@@ -110,9 +110,6 @@ fn require_voice(access: &Access, user: i64) -> Result<()> {
 pub async fn require_send(connection: &Connection, user: i64, id: i64) -> Result<Access> {
     let (access, channel) = require_channel(connection, user, id).await?;
     let kind = string(&channel, "kind");
-    if kind == "voice" {
-        return Err(fail(StatusCode::BAD_REQUEST, "Canais de voz não recebem mensagens de texto."));
-    }
     require_voice(&access, user)?;
     if !access.can(user, id, if kind == "news" { MANAGE_MESSAGES } else { SEND }) {
         let refusal = if access.direct { CLOSED } else { "Você não pode escrever neste canal." };
@@ -309,7 +306,7 @@ pub async fn thread_root(connection: &Connection, message: &Row) -> Result<Optio
 }
 
 /// Sem acesso ao canal, a resposta é igual à de mensagem inexistente.
-async fn require_message(connection: &Connection, user: i64, id: i64) -> Result<Seen> {
+pub async fn require_message(connection: &Connection, user: i64, id: i64) -> Result<Seen> {
     let message = by_id(connection, id).await?;
     let access = Access::of_channel(connection, user, int(&message, "channel_id")).await.map_err(|error| match error.status {
         StatusCode::NOT_FOUND => fail(StatusCode::NOT_FOUND, "Mensagem não encontrada."),
