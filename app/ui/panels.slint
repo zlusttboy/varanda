@@ -1125,14 +1125,14 @@ component Inbox inherits Frame {
         picked(index) => { Home.pick-tab(index); }
     }
 
-    if Home.letters.length == 0: Text {
-        text: !Home.inbox-ready ? "Carregando…" : ["Tudo lido.", "Ninguém chamou você ainda.", "Nada guardado. Clique com o botão direito em uma mensagem para favoritar.", "Nada agendado. Escreva em um canal e clique no relógio."][Home.inbox-tab];
+    if Home.mail.length == 0: Text {
+        text: !Home.inbox-ready ? "Carregando…" : ["Tudo lido.", "Ninguém chamou você ainda.", "Nenhuma favorita. Clique com o botão direito em uma mensagem para favoritar.", "Nada agendado. Escreva em um canal e clique no relógio."][Home.inbox-tab];
         color: Theme.soft;
         font-size: 16px;
         wrap: word-wrap;
     }
 
-    for letter[index] in Home.letters: VerticalLayout {
+    for letter[index] in Home.mail: VerticalLayout {
         spacing: 4px;
 
         Result {
@@ -1154,7 +1154,7 @@ component Inbox inherits Frame {
         }
     }
 
-    if Home.inbox-tab == 0 && Home.letters.length > 1: Actions {
+    if Home.inbox-tab == 0 && Home.mail.length > 1: Actions {
         Button {
             plain: true;
             text: "Marcar tudo como lido";

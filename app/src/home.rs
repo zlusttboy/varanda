@@ -617,7 +617,7 @@ impl Mesinha {
         home.set_hints(self.lists.hints.clone().into());
         home.set_cues(self.lists.cues.clone().into());
         home.set_finds(self.lists.finds.clone().into());
-        home.set_letters(self.lists.letters.clone().into());
+        home.set_mail(self.lists.letters.clone().into());
         home.set_levels(self.lists.levels.clone().into());
         home.set_own_emojis(self.lists.emojis.clone().into());
         home.set_menu_items(self.lists.menu.clone().into());

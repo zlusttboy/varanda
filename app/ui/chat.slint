@@ -1026,7 +1026,7 @@ component Take inherits Rectangle {
 
             IconButton {
                 icon: @image-url("icones/apagar.svg");
-                label: "Jogar fora a gravação";
+                label: "Descartar gravação";
                 clicked => { Home.stop-recording(false); }
             }
         }
@@ -1070,7 +1070,7 @@ component Take inherits Rectangle {
             SendButton {
                 ready: true;
                 icon: @image-url("icones/subir.svg");
-                label: "Mandar a gravação";
+                label: "Enviar gravação";
                 clicked => { Home.stop-recording(true); }
             }
         }
@@ -1321,7 +1321,7 @@ component Composer inherits VerticalLayout {
             x: parent.width - self.width - 88px;
             y: parent.height - self.height - 10px;
             icon: @image-url("icones/relogio.svg");
-            label: "Mandar mais tarde";
+            label: "Agendar mensagem";
             clicked => { Home.open-panel(Panel.later, 0); }
         }
 

@@ -176,7 +176,7 @@ impl Mesinha {
     pub(super) fn keep_message(&self, message: i64, keep: bool) {
         let method = if keep { Method::PUT } else { Method::DELETE };
         self.act(method, format!("/api/saved/{message}"), json!({}), move |this, _| {
-            this.tell(if keep { "Está nas favoritas, na caixa de entrada." } else { "Saiu das favoritas." });
+            this.tell(if keep { "Favoritada. Veja na caixa de entrada." } else { "Saiu das favoritas." });
             this.load_inbox();
         });
     }
@@ -215,7 +215,7 @@ impl Mesinha {
             if this.state.borrow().channel == channel {
                 this.show_text(false, "");
             }
-            this.tell(&format!("A mensagem sai em {}. Ela está na caixa de entrada.", said(at)));
+            this.tell(&format!("Mensagem agendada para {}.", said(at)));
             this.load_inbox();
         });
     }

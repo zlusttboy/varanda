@@ -44,9 +44,9 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Cartão de perfil: capa e foto em GIF, duas cores, letra, brilho, moldura e enfeite.
 - [x] Placa atrás do nome na lista de membros.
 - [x] Fundo do app, que só a própria pessoa vê.
-- [ ] Chat dentro do canal de voz.
-- [ ] Ping e qualidade da ligação.
-- [ ] Mensagem de voz e mensagem agendada.
-- [ ] Caixa de entrada com o que não foi lido.
-- [ ] Favoritar mensagem e criar lembrete.
-- [ ] Status do canal de voz.
+- [x] Chat dentro do canal de voz.
+- [x] Ping e qualidade da ligação.
+- [x] Mensagem de voz e mensagem agendada.
+- [x] Caixa de entrada com o que não foi lido.
+- [x] Favoritar mensagem e criar lembrete.
+- [x] Status do canal de voz.

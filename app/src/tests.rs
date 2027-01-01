@@ -895,7 +895,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert!(!channel(&screen.home(), "geral").unwrap().unread);
 
     // Caixa de entrada: favoritar, lembrar, agendar e o que não foi lido.
-    let letters = |home: &Home| home.get_letters().iter().map(|letter| (letter.result.author.to_string(), letter.result.time.to_string(), letter.result.body.to_string())).collect::<Vec<_>>();
+    let letters = |home: &Home| home.get_mail().iter().map(|letter| (letter.result.author.to_string(), letter.result.time.to_string(), letter.result.body.to_string())).collect::<Vec<_>>();
     let rows = |tab: i32| {
         screen.home().invoke_open_panel(Panel::Inbox, 0);
         screen.home().invoke_pick_tab(tab);
@@ -933,7 +933,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert_eq!(screen.home().get_later_hour(), "09:00");
     screen.photo("agendar", 1100, 720);
     screen.home().invoke_set_later(screen.home().get_later_day(), screen.home().get_later_hour());
-    screen.until("agendar", |home| home.get_panel() == Panel::None && home.get_draft() == "" && home.get_told().starts_with("A mensagem sai em"));
+    screen.until("agendar", |home| home.get_panel() == Panel::None && home.get_draft() == "" && home.get_told().starts_with("Mensagem agendada para"));
     rows(3);
     screen.until("listar a agendada", |home| letters(home).first().is_some_and(|letter| letter.0.starts_with("Sai em") && letter.2 == "Feliz ano novo, gente!"));
     screen.photo("caixa-agendadas", 1100, 720);
