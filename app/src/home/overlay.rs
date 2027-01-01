@@ -95,7 +95,7 @@ impl Mesinha {
         let clock = Timer::default();
         let this = self.clone();
         clock.start(TimerMode::Repeated, BEAT, move || this.beat());
-        let over = Over {
+        let mut over = Over {
             crew: Rc::default(),
             lines: Rc::default(),
             places: Rc::default(),
@@ -116,6 +116,8 @@ impl Mesinha {
             window.set_position(slint::PhysicalPosition::new(-32_000, -32_000));
         }
         let _ = (over.veil.show(), over.pane.show());
+        // Já, para elas não piscarem na barra de tarefas.
+        over.laid = over.lay();
         *self.over.borrow_mut() = Some(over);
         self.paint_overlay();
     }
@@ -142,7 +144,7 @@ impl Mesinha {
         let Ok(mut held) = self.over.try_borrow_mut() else { return };
         let Some(over) = held.as_mut() else { return };
         over.beats += 1;
-        if over.beats % LOOK == 1 && !over.open {
+        if (over.beats % LOOK == 1 || !over.laid) && !over.open {
             let game = game::in_front();
             // Com um jogo na frente, repete: a janela pode ter nascido depois, e o jogo pode ter passado por cima.
             if game != over.game || game.is_some() || !over.laid {

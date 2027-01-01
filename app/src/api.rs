@@ -57,6 +57,15 @@ impl Api {
         format!("{}{path}", self.base.as_str().trim_end_matches('/'))
     }
 
+    /// A sessão desta conta, para a versão seguinte do programa continuar nela.
+    pub fn session(&self) -> Option<String> {
+        self.cookies.cookies(&self.base)?.to_str().ok().map(str::to_owned)
+    }
+
+    pub fn resume(&self, session: &str) {
+        self.cookies.add_cookie_str(&format!("{session}; Path=/"), &self.base);
+    }
+
     /// O erro já vem pronto para mostrar.
     async fn send(request: RequestBuilder) -> Result<Response, String> {
         let response = request.send().await.map_err(offline)?;

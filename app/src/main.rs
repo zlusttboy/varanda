@@ -59,6 +59,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !asked("--trocar") {
         std::thread::spawn(|| update::tidy(&home::update::own_file()));
     }
+    // Metade dos núcleos, para o fundo liso não tomar o computador.
+    let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get() / 2).clamp(1, 8);
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(cores).build_global();
     let tasks = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = AppWindow::new()?;
     let mesinha = home::Mesinha::connect(&app, api::Api::new(SERVER)?, tasks.handle().clone());
@@ -68,6 +71,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesinha.stay_by_the_clock(tray, heard);
     }
     app.show()?;
+    if asked(update::RENEWED) {
+        mesinha.resume_session();
+    } else {
+        // Uma troca que parou no meio não deixa a sessão esquecida no disco.
+        drop(update::take_over());
+    }
     // Só para as provas do GitHub: uma chamada de mentira e uma troca sem servidor.
     // A janela só existe de verdade depois que o programa começa a rodar.
     if asked("--painel") {

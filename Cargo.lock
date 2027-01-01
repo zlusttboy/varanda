@@ -7246,6 +7246,7 @@ dependencies = [
  "livekit",
  "nnnoiseless",
  "png",
+ "rayon",
  "reqwest 0.13.5",
  "rfd",
  "serde_json",

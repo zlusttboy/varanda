@@ -16,6 +16,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::call;
 use crate::camera::Switch;
 
+/// Janelas da própria Mesinha.
+const OURS: [&str; 3] = ["Mesinha", "Mesinha, fundo", "Mesinha, por cima do jogo"];
 /// Espaço da miniatura de cada tela ou janela, e o descanso entre uma volta e outra.
 const SMALL: (u32, u32) = (480, 270);
 const REST: Duration = Duration::from_millis(1500);
@@ -46,7 +48,7 @@ pub fn sources() -> Vec<Source> {
             id: source.id(),
             name: if single { "Tela inteira".into() } else { format!("Tela {}", index + 1) },
         });
-        let windows = list(true).into_iter().filter(|source| !source.title().trim().is_empty() && source.title() != "Mesinha");
+        let windows = list(true).into_iter().filter(|source| !source.title().trim().is_empty() && !OURS.contains(&source.title().as_str()));
         screens.chain(windows.map(|source| Source { window: true, id: source.id(), name: source.title() })).collect()
     };
     thread::spawn(work).join().unwrap_or_default()

@@ -268,6 +268,11 @@ jobs:
             }
             Start-Sleep -Seconds 1
           }
+          # O painel não pode aparecer na barra de tarefas: 0x80 tira a janela de lá, e 0x40000 a põe de volta.
+          foreach ($line in Get-Content target/real/painel.txt) {
+            $style = [Convert]::ToInt64(($line -replace '.*estilo (\w+).*', '$1'), 16)
+            if (($style -band 0x40080) -ne 0x80) { throw "Uma janela do painel está na barra de tarefas: $line" }
+          }
           # Destravado, o teclado e o mouse são do painel; travado, do jogo.
           $fronts = (Get-Content target/real/painel.txt) -replace '.*na frente ', ''
           if (($fronts -join ' ') -ne 'powershell powershell mesinha mesinha') { throw "O teclado ficou com quem não devia: $fronts" }

@@ -88,14 +88,26 @@ impl Mesinha {
         });
     }
 
+    /// Depois de atualizar, continua na conta que estava aberta.
+    pub fn resume_session(&self) {
+        let Some(session) = update::take_over() else { return };
+        self.api.resume(&session);
+        self.arrive(Method::GET, "/api/me", Value::Null, true);
+    }
+
     /// Sai da chamada, abre a versão nova e fecha esta.
     pub fn restart(&self) {
+        let here = self.state.borrow().me != 0;
+        if let Some(session) = self.api.session().filter(|_| here) {
+            update::hand_over(&session);
+        }
         match update::relaunch(&own_file()) {
             Ok(()) => {
                 self.end_call("");
                 let _ = slint::quit_event_loop();
             }
             Err(message) => {
+                let _ = update::take_over();
                 self.home(|home| home.set_update(FOUND));
                 self.tell(&message);
             }

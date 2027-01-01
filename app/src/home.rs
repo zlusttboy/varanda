@@ -967,12 +967,17 @@ impl Mesinha {
     fn enter(&self, path: &'static str, mut body: Value) {
         // Para a pessoa reconhecer este computador na lista de aparelhos.
         body["device"] = std::env::var("COMPUTERNAME").unwrap_or_default().into();
+        self.arrive(Method::POST, path, body, false);
+    }
+
+    /// Pede a conta e abre o app nela. `quiet`: se não der, a tela de entrada fica sem aviso.
+    fn arrive(&self, method: Method, path: &'static str, body: Value, quiet: bool) {
         let this = self.clone();
         let Some(app) = self.window.upgrade() else { return };
         app.set_busy(true);
         app.set_error(Default::default());
         self.spawn(async move {
-            let reply = this.call(Method::POST, path.into(), body).await;
+            let reply = this.call(method, path.into(), body).await;
             let Some(app) = this.window.upgrade() else { return };
             app.set_busy(false);
             match reply {
@@ -986,6 +991,7 @@ impl Mesinha {
                     this.show_me();
                     this.start_live();
                 }
+                Err(_) if quiet => {}
                 Err(message) => app.set_error(message.into()),
             }
         });

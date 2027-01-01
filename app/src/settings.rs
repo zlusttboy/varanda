@@ -88,6 +88,11 @@ pub fn wallpaper() -> Option<PathBuf> {
     Some(folder()?.join("fundo.jpg"))
 }
 
+/// A sessão, entre uma versão do programa e a seguinte.
+pub fn handoff() -> Option<PathBuf> {
+    Some(folder()?.join("sessao"))
+}
+
 impl Settings {
     pub fn read(text: &str) -> Settings {
         let saved: Value = serde_json::from_str(text).unwrap_or_default();

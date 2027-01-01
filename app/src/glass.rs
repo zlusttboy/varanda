@@ -2,9 +2,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use rayon::prelude::*;
 use slint::{Color, Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::art::{Sketch, cut, drawn, mix, outside, stretch};
+use crate::art::{Sketch, cut, drawn, drawn_together, mix, outside, stretch};
 use crate::{DropShape, GlassShape};
 
 /// Lado maior da cópia pequena do que está atrás.
@@ -153,7 +154,7 @@ pub fn pane(shape: &GlassShape) -> Image {
             return frost.veil(shape);
         }
         let tint = [shape.tint.red(), shape.tint.green(), shape.tint.blue()].map(f32::from);
-        drawn(side(shape.width), side(shape.height), |_, x, y| {
+        drawn_together(side(shape.width), side(shape.height), |x, y| {
             let out = outside(x, y, shape.width, shape.height, shape.radius);
             if out > 1.0 { Rgba8Pixel::default() } else { cut(frost.seen(shape, x, y, out, tint), cover(out)) }
         })
@@ -165,7 +166,7 @@ pub fn card(shape: &GlassShape, mouse: (f32, f32), glow: [f32; 3]) -> Option<Ima
     const FILL: [f32; 3] = [16.0, 16.0, 19.0];
     FROST.with_borrow(|frost| {
         let frost = frost.as_ref().filter(|_| ON.get())?;
-        Some(drawn(side(shape.width), side(shape.height), |_, x, y| {
+        Some(drawn_together(side(shape.width), side(shape.height), |x, y| {
             let out = outside(x, y, shape.width, shape.height, shape.radius);
             if out > 1.0 {
                 return Rgba8Pixel::default();
@@ -226,15 +227,23 @@ pub struct Pool {
     /// Deslocamento e velocidade, em partes da largura.
     moved: Vec<[f32; 2]>,
     speed: Vec<[f32; 2]>,
+    /// Como estava no passo anterior: entre um passo e outro, a imagem anda de um para o outro.
+    before: Vec<[f32; 2]>,
+    /// Instante do último quadro, e o que falta para o próximo passo.
+    time: f32,
+    wait: f32,
     mouse: Option<(f32, f32)>,
 }
+
+/// O líquido anda neste passo, seja qual for a velocidade da tela.
+const STEP: f32 = 1.0 / 30.0;
 
 const WIDE: usize = 48;
 const TALL: usize = 30;
 
 impl Pool {
     pub fn new() -> Self {
-        Pool { moved: vec![[0.0; 2]; WIDE * TALL], speed: vec![[0.0; 2]; WIDE * TALL], mouse: None }
+        Pool { moved: vec![[0.0; 2]; WIDE * TALL], speed: vec![[0.0; 2]; WIDE * TALL], before: vec![[0.0; 2]; WIDE * TALL], time: 0.0, wait: 0.0, mouse: None }
     }
 
     /// O mouse passou por aqui, de 0 a 1 nos dois sentidos.
@@ -272,12 +281,19 @@ impl Pool {
     }
 
     fn calm(&self) -> bool {
-        self.moved.iter().all(|moved| moved[0].abs() + moved[1].abs() < 0.0005)
+        self.moved.iter().chain(&self.before).all(|moved| moved[0].abs() + moved[1].abs() < 0.0005)
     }
 
-    /// Leva a imagem por onde o líquido correu.
-    pub fn liquefy(&mut self, sketch: &mut Sketch) {
-        self.step();
+    /// Leva a imagem por onde o líquido correu até `time`, em segundos.
+    pub fn liquefy(&mut self, sketch: &mut Sketch, time: f32) {
+        // Depois de uma pausa, ele continua de onde estava.
+        self.wait += (time - self.time).clamp(0.0, 0.2);
+        self.time = time;
+        while self.wait >= STEP {
+            self.before.clone_from(&self.moved);
+            self.step();
+            self.wait -= STEP;
+        }
         if self.calm() {
             return;
         }
@@ -290,19 +306,28 @@ impl Pool {
             (first, spot - first as f32)
         };
         let columns: Vec<_> = (0..width).map(|x| ratio(x, width, WIDE)).collect();
-        for y in 0..height {
+        let share = self.wait / STEP;
+        let now: Vec<[f32; 2]> = self.before.iter().zip(&self.moved).map(|(a, b)| std::array::from_fn(|part| a[part] + (b[part] - a[part]) * share)).collect();
+        pixels.par_chunks_exact_mut(width).enumerate().with_min_len(8).for_each(|(y, line)| {
             let (row, down) = ratio(y, height, TALL);
-            for x in 0..width {
+            for (x, pixel) in line.iter_mut().enumerate() {
                 let (column, across) = columns[x];
                 let at = row * WIDE + column;
                 let moved: [f32; 2] = std::array::from_fn(|part| {
-                    let line = |at: usize| self.moved[at][part] + (self.moved[at + 1][part] - self.moved[at][part]) * across;
+                    let line = |at: usize| now[at][part] + (now[at + 1][part] - now[at][part]) * across;
                     line(at) + (line(at + WIDE) - line(at)) * down
                 });
-                let from = |at: usize, moved: f32, count: usize| ((at as f32 - moved * count as f32).round().max(0.0) as usize).min(count - 1);
-                pixels[y * width + x] = old[from(y, moved[1], height) * width + from(x, moved[0], width)];
+                // Entre os pontos, e não no mais perto: senão a imagem andaria aos saltos.
+                let from = |at: usize, moved: f32, count: usize| {
+                    let spot = (at as f32 - moved * count as f32).clamp(0.0, (count - 1) as f32);
+                    (spot as usize, (spot as usize + 1).min(count - 1), spot.fract())
+                };
+                let ((left, right, across), (top, bottom, down)) = (from(x, moved[0], width), from(y, moved[1], height));
+                let near = |x: usize, y: usize| old[y * width + x].map(f32::from);
+                let blend = mix(mix(near(left, top), near(right, top), across), mix(near(left, bottom), near(right, bottom), across), down);
+                *pixel = blend.map(|part| (part + 0.5) as u8);
             }
-        }
+        });
     }
 }
 
@@ -360,15 +385,17 @@ mod tests {
         let still = picture().pixels;
         let mut pool = Pool::new();
         let mut calm = picture();
-        pool.liquefy(&mut calm);
+        pool.liquefy(&mut calm, 0.1);
         assert!(calm.pixels == still);
         (0..10).for_each(|step| pool.stir(0.3 + step as f32 * 0.03, 0.5));
         let mut stirred = picture();
-        pool.liquefy(&mut stirred);
+        pool.liquefy(&mut stirred, 0.2);
         assert!(stirred.pixels != still);
-        for _ in 0..600 {
-            pool.liquefy(&mut picture());
-        }
+        // Muitos quadros em pouco tempo não fazem o líquido correr mais.
+        let moved = pool.moved.clone();
+        (0..50).for_each(|step| pool.liquefy(&mut picture(), 0.2 + step as f32 * 0.0002));
+        assert!(pool.moved == moved);
+        (1..200).for_each(|step| pool.liquefy(&mut picture(), 0.2 + step as f32 * 0.1));
         assert!(pool.calm());
     }
 }

@@ -7,7 +7,10 @@ use super::*;
 use crate::art;
 use crate::glass;
 
-const FRAME: Duration = Duration::from_millis(33);
+/// Sem saber a velocidade da tela, e a maior que se acompanha.
+const FRAMES: u32 = 240;
+/// Quadros entre uma pergunta e outra da velocidade da tela: a janela pode ir para outro monitor.
+const ASK: u32 = 256;
 /// Lugares lembrados pelas setas da barra de título.
 const STEPS: usize = 50;
 /// O primeiro servidor não sai com a mesma arte da primeira pessoa.
@@ -115,8 +118,19 @@ impl Mesinha {
         self.ready_overlay();
     }
 
-    /// Anima o fundo enquanto a entrada aparece. Um computador lento recebe menos quadros, nunca mais que um quarto do processador.
+    /// Anima o fundo enquanto a entrada aparece, na velocidade da tela.
     pub(super) fn paint_backdrop(&self) {
+        self.next_backdrop(Instant::now(), self.pace(), 1);
+    }
+
+    /// Tempo de um quadro no monitor em que a janela está.
+    fn pace(&self) -> Duration {
+        let rate = self.window.upgrade().and_then(|app| app.window().with_winit_window(|window| window.current_monitor()?.refresh_rate_millihertz()).flatten());
+        Duration::from_secs_f32(1000.0 / rate.unwrap_or(FRAMES * 1000).clamp(30_000, FRAMES * 1000) as f32)
+    }
+
+    /// `due` é a hora em que este quadro devia sair: o tempo gasto desenhando não atrasa os seguintes.
+    fn next_backdrop(&self, due: Instant, pace: Duration, count: u32) {
         let Some(app) = self.window.upgrade() else { return };
         if !app.get_person().is_empty() {
             // Dentro do app ela não aparece: devolve a memória.
@@ -125,14 +139,18 @@ impl Mesinha {
             return;
         }
         self.backdrop.set(true);
-        let start = Instant::now();
         let (drawn, size) = (app.get_backdrop().size(), app.window().size());
         let resized = (drawn.width, drawn.height) != (size.width, size.height);
-        if resized || (self.awake.get() && !app.global::<Home>().get_still()) {
+        let moving = self.awake.get() && !app.global::<Home>().get_still();
+        if resized || moving {
             self.draw_backdrop();
         }
-        let this = self.clone();
-        Timer::single_shot(FRAME.max(start.elapsed() * 4), move || this.paint_backdrop());
+        // Parado, basta perceber se a janela mudou de tamanho.
+        let pace = if count % ASK == 0 { self.pace() } else { pace };
+        let step = if moving { pace } else { Duration::from_millis(100) };
+        let (this, now) = (self.clone(), Instant::now());
+        let next = (due + step).max(now);
+        Timer::single_shot((next - now).max(Duration::from_millis(1)), move || this.next_backdrop(next, pace, count.wrapping_add(1)));
     }
 
     pub(super) fn show_backdrop(&self) {

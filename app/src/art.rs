@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 use image::RgbaImage;
 use image::imageops::{FilterType, crop_imm, resize};
+use rayon::prelude::*;
 use slint::{Color, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::GlassShape;
@@ -82,13 +83,14 @@ pub struct Sketch {
     pub pixels: Vec<[u8; 3]>,
 }
 
-fn each(width: usize, height: usize, mut paint: impl FnMut(f32, f32) -> [u8; 3]) -> Vec<[u8; 3]> {
-    let mut pixels = Vec::with_capacity(width * height);
-    for y in 0..height {
-        for x in 0..width {
-            pixels.push(paint(x as f32 / width as f32, y as f32 / height as f32));
-        }
-    }
+/// Linhas que um núcleo pega de uma vez: menos que isto, dividir custa mais que desenhar.
+const ROWS: usize = 8;
+
+fn each(width: usize, height: usize, paint: impl Fn(f32, f32) -> [u8; 3] + Sync) -> Vec<[u8; 3]> {
+    let mut pixels = vec![[0; 3]; width * height];
+    pixels.par_chunks_exact_mut(width).enumerate().with_min_len(ROWS).for_each(|(y, row)| {
+        row.iter_mut().enumerate().for_each(|(x, pixel)| *pixel = paint(x as f32 / width as f32, y as f32 / height as f32));
+    });
     pixels
 }
 
@@ -246,8 +248,9 @@ pub fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPi
         (first, (first + 1).min(count - 1), (spot.fract() * 256.0) as i32)
     };
     let columns: Vec<_> = (0..width).map(|x| place(x, width, from.width)).collect();
-    let mut noise = 0x2545_f491u32;
-    for (y, row) in buffer.make_mut_slice().chunks_exact_mut(width as usize).enumerate() {
+    buffer.make_mut_slice().par_chunks_exact_mut(width as usize).enumerate().with_min_len(ROWS).for_each(|(y, row)| {
+        // Cada linha tem o seu grão, igual em todos os quadros.
+        let mut noise = 0x2545_f491 ^ (y as u32).wrapping_mul(0x9e37_79b9);
         let (top, bottom, low) = place(y as u32, height, from.height);
         let (top, bottom) = (&from.pixels[top * from.width..][..from.width], &from.pixels[bottom * from.width..][..from.width]);
         for (pixel, &(left, right, share)) in row.iter_mut().zip(&columns) {
@@ -266,7 +269,7 @@ pub fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPi
             });
             *pixel = Rgb8Pixel { r, g, b };
         }
-    }
+    });
     buffer
 }
 
@@ -303,7 +306,7 @@ pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32) ->
     let small = if scene == DOTS { (width as f32 / (3.0 * scale)).ceil() as u32 } else { WIDTHS[scene] }.max(2);
     let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
     let mut from = sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene]));
-    POOL.with_borrow_mut(|pool| pool.liquefy(&mut from));
+    POOL.with_borrow_mut(|pool| pool.liquefy(&mut from, time));
     if scene == ETHER || scene == CHROME {
         shelter(&mut from);
     }
@@ -329,6 +332,15 @@ pub fn drawn(width: u32, height: u32, mut paint: impl FnMut(usize, f32, f32) -> 
     for (at, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
         *pixel = paint(at, (at % width as usize) as f32 + 0.5, (at / width as usize) as f32 + 0.5);
     }
+    Image::from_rgba8_premultiplied(buffer)
+}
+
+/// O mesmo que `drawn`, com as linhas divididas entre os núcleos: para o que é refeito a cada quadro.
+pub fn drawn_together(width: u32, height: u32, paint: impl Fn(f32, f32) -> Rgba8Pixel + Sync) -> Image {
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
+    buffer.make_mut_slice().par_chunks_exact_mut(width as usize).enumerate().with_min_len(ROWS).for_each(|(y, row)| {
+        row.iter_mut().enumerate().for_each(|(x, pixel)| *pixel = paint(x as f32 + 0.5, y as f32 + 0.5));
+    });
     Image::from_rgba8_premultiplied(buffer)
 }
 

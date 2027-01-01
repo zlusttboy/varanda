@@ -10,6 +10,11 @@ use std::time::Duration;
 use flate2::read::GzDecoder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+use windows::core::PCWSTR;
+
+use crate::settings;
 
 /// Número desta compilação, dado pelo GitHub. Sem ele, o programa nunca se troca.
 pub const BUILD: i64 = match option_env!("MESINHA_BUILD") {
@@ -63,6 +68,39 @@ impl News {
         }
         Ok(program)
     }
+}
+
+/// Embaralha ou abre com a chave que o Windows guarda para esta pessoa: copiado para outro computador ou lido por outra conta, não serve.
+fn locked(data: &[u8], open: bool) -> Option<Vec<u8>> {
+    let from = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let done = if open {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        } else {
+            CryptProtectData(&from, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        };
+        done.ok()?;
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(to.pbData as *mut _)));
+        Some(out)
+    }
+}
+
+/// Deixa a sessão para a versão nova. Se não der, a pessoa só entra com a senha de novo.
+pub fn hand_over(session: &str) {
+    if let (Some(place), Some(data)) = (settings::handoff(), locked(session.as_bytes(), false)) {
+        let _ = place.parent().map(fs::create_dir_all);
+        let _ = fs::write(place, data);
+    }
+}
+
+/// Pega a sessão que a versão anterior deixou. Ela serve uma vez só.
+pub fn take_over() -> Option<String> {
+    let place = settings::handoff()?;
+    let data = fs::read(&place).ok();
+    let _ = fs::remove_file(place);
+    String::from_utf8(locked(&data?, true)?).ok()
 }
 
 fn beside(own: &Path, kind: &str) -> PathBuf {
@@ -150,6 +188,14 @@ pub mod tests {
         let (info, packed) = published(8, b"nem programa e");
         assert!(News::read(&info, 7).unwrap().unpack(&packed).is_err());
         assert_eq!((number("120"), number("")), (120, i64::MAX));
+    }
+
+    #[test]
+    fn a_session_is_unreadable_on_disk_and_serves_once() {
+        let closed = locked(b"varanda_sid=segredo", false).unwrap();
+        assert!(!closed.windows(7).any(|part| part == b"segredo"));
+        assert_eq!(locked(&closed, true).unwrap(), b"varanda_sid=segredo");
+        assert!(locked(b"lixo", true).is_none());
     }
 
     #[test]

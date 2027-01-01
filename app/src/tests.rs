@@ -454,6 +454,28 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
 
     // Entrada, só com o teclado.
     screen.photo("entrar", 1100, 720);
+    // Quantos quadros por segundo o fundo faz, com o desenho da tela inteira. O número fica guardado para conferência.
+    let mut report = String::new();
+    for (scene, width, height) in [(0, 1200, 700), (6, 1200, 700), (7, 1200, 700), (5, 1200, 700), (0, 1920, 1080), (6, 1920, 1080)] {
+        screen.home().invoke_pick_scene(scene);
+        window.set_size(PhysicalSize::new(width, height));
+        let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
+        let mut frames = 0;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(1500) {
+            screen.turn();
+            frames += u32::from(window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, width as usize);
+            }));
+            sleep(Duration::from_micros(200));
+        }
+        let rate = frames as f32 / start.elapsed().as_secs_f32();
+        report += &format!("fundo {scene}, {width}x{height}: {rate:.0} fps\n");
+        assert!(rate > 15.0, "{report}");
+    }
+    let kept = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
+    create_dir_all(kept).unwrap();
+    std::fs::write(format!("{kept}/fundo.txt"), format!("{report}núcleos: {}\n", std::thread::available_parallelism().unwrap())).unwrap();
     // Os fundos líquidos, com o mouse empurrando.
     for (scene, name) in [(6, "eter"), (7, "cromo")] {
         screen.home().invoke_pick_scene(scene);
@@ -1697,6 +1719,14 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         screen.photo(&format!("fundo-{name}"), 1440, 900);
     }
     screen.home().invoke_pick_scene(0);
+
+    // Depois de atualizar, a versão nova abre já na conta. A sessão que ficou no disco serve uma vez.
+    update::hand_over(&other.0.session().unwrap());
+    mesinha.resume_session();
+    screen.until("continuar na conta", |home| app.get_person() == "dona" && home.get_loaded());
+    assert!(update::take_over().is_none());
+    screen.home().invoke_leave();
+    screen.until("sair da conta", |_| app.get_person() == "");
 
     // O servidor cai: o que foi escrito fica na tela, com como tentar de novo.
     app.invoke_enter("dona".into(), "outra senha".into());

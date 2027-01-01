@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONI
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, LWA_ALPHA,
-    LWA_COLORKEY, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    LWA_COLORKEY, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 use windows::core::PWSTR;
@@ -88,8 +88,13 @@ pub fn lay(window: &Window, area: Option<(i32, i32, i32, i32)>, strength: u8, se
     unsafe {
         let old = GetWindowLongPtrW(window, GWL_EXSTYLE);
         let through = if see_through { WS_EX_TRANSPARENT | WS_EX_NOACTIVATE } else { Default::default() };
-        let style = (old & !((WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0 as isize)) | (WS_EX_LAYERED | WS_EX_TOOLWINDOW | through).0 as isize;
+        // Toda janela nasce com `WS_EX_APPWINDOW`, que a põe na barra de tarefas e vale mais que `WS_EX_TOOLWINDOW`.
+        let style = (old & !((WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0 as isize)) | (WS_EX_LAYERED | WS_EX_TOOLWINDOW | through).0 as isize;
         if style != old {
+            if old & WS_EX_APPWINDOW.0 as isize != 0 {
+                // A barra de tarefas só tira o botão de quem some e volta.
+                let _ = ShowWindow(window, SW_HIDE);
+            }
             SetWindowLongPtrW(window, GWL_EXSTYLE, style);
         }
         let _ = SetLayeredWindowAttributes(window, KEY, strength, LWA_COLORKEY | LWA_ALPHA);
