@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::OnceLock;
 
 use image::RgbaImage;
 use image::imageops::{FilterType, crop_imm, resize};
@@ -36,6 +37,8 @@ const COLORS: [&[u32]; 8] = [
 ];
 /// Luz que cada fundo joga na moldura do cartão de entrada.
 const GLOWS: [u32; 8] = [0x8b5cf6, 0xf97316, 0x4ade80, 0xef6a62, 0xd4d4d8, 0xffffff, 0xd8a5ff, 0xe4e6eb];
+/// Quadros da entrada cuja memória roda: o que está na tela, o anterior e o próximo.
+const KEPT: usize = 3;
 /// Largura da imagem pequena.
 const WIDTHS: [u32; 8] = [300, 160, 170, 200, 0, 900, 200, 260];
 
@@ -94,12 +97,35 @@ fn each(width: usize, height: usize, paint: impl Fn(f32, f32) -> [u8; 3] + Sync)
     pixels
 }
 
+/// Seno por uma parábola corrigida: erra menos de um milésimo e custa uma fração do exato. Serve até 2 bilhões de voltas.
+#[inline(always)]
+fn sine(x: f32) -> f32 {
+    let turns = x * std::f32::consts::FRAC_1_PI * 0.5;
+    let part = turns - (turns + 0.5f32.copysign(turns)) as i32 as f32;
+    let wave = part * (8.0 - 16.0 * part.abs());
+    wave * (0.775 + 0.225 * wave.abs())
+}
+
+#[inline(always)]
+fn cosine(x: f32) -> f32 {
+    sine(x + std::f32::consts::FRAC_PI_2)
+}
+
+/// Luz ao longo de uma dobra da seda, pronta: cada ponto custaria duas potências.
+fn folds() -> &'static [f32] {
+    static FOLDS: OnceLock<Vec<f32>> = OnceLock::new();
+    FOLDS.get_or_init(|| {
+        let light = |fold: f32| if fold < 0.7 { (fold / 0.7).powf(1.7) } else { ((1.0 - fold) / 0.3).powf(1.35) };
+        (0..=4096).map(|step| light(step as f32 / 4096.0)).collect()
+    })
+}
+
 /// Torce o plano sobre ele mesmo, volta após volta, como tinta girando na água.
 fn swirl(mut x: f32, mut y: f32, t: f32, turns: u32) -> (f32, f32) {
     for turn in 1..=turns {
         let turn = turn as f32;
-        x += 0.62 / turn * (turn * 1.7 * y + t + turn * 1.3).cos();
-        y += 0.62 / turn * (turn * 1.5 * x + t * 0.8 + turn * 0.7).cos();
+        x += 0.62 / turn * cosine(turn * 1.7 * y + t + turn * 1.3);
+        y += 0.62 / turn * cosine(turn * 1.5 * x + t * 0.8 + turn * 0.7);
     }
     (x, y)
 }
@@ -108,28 +134,31 @@ fn sketch(scene: usize, width: usize, height: usize, time: f32, seed: f32, ramp:
     let wide = width as f32 / height as f32;
     let t = time;
     let pixels = match scene {
-        SILK => each(width, height, |u, v| {
+        SILK => {
+            let folds = folds();
+            each(width, height, |u, v| {
             let u = u * wide + seed;
             let (x, y) = (u * 0.87 - v * 0.5, u * 0.5 + v * 0.87 - u * 1.02);
-            let place = y * 1.95 + 0.30 * (x * 1.6 + t * 0.22).sin() + 0.12 * (x * 3.1 - t * 0.17 + y * 2.0).sin() + t * 0.03;
+            let place = y * 1.95 + 0.30 * sine(x * 1.6 + t * 0.22) + 0.12 * sine(x * 3.1 - t * 0.17 + y * 2.0) + t * 0.03;
             let fold = place - place.floor();
             // Cada dobra sobe devagar e desce depressa, como tecido.
-            let light = if fold < 0.7 { (fold / 0.7).powf(1.7) } else { ((1.0 - fold) / 0.3).powf(1.35) };
-            shade(ramp, light * (0.72 + 0.28 * (x * 1.7 + place * 1.3 - t * 0.15).sin()) * 1.02)
-        }),
+            let light = folds[(fold * (folds.len() - 1) as f32) as usize];
+            shade(ramp, light * (0.72 + 0.28 * sine(x * 1.7 + place * 1.3 - t * 0.15)) * 1.02)
+            })
+        }
         EMBER => each(width, height, |u, v| {
             let x = u * wide + seed;
-            let bend = 0.17 * (x * 2.1 + t * 0.21 + 2.2 * v).sin() + 0.10 * (v * 4.3 - t * 0.16 + x * 1.4).sin();
+            let bend = 0.17 * sine(x * 2.1 + t * 0.21 + 2.2 * v) + 0.10 * sine(v * 4.3 - t * 0.16 + x * 1.4);
             let light = u * 0.72 + (1.0 - v) * 0.42 + bend - 0.08;
-            shade(ramp, light + 0.06 * ((light + bend) * 11.0 + t * 0.1).sin())
+            shade(ramp, light + 0.06 * sine((light + bend) * 11.0 + t * 0.1))
         }),
         AURORA => {
             let mut pixels = vec![[11, 11, 13]; width * height];
             for x in 0..width {
                 let u = x as f32 / width as f32 + seed;
-                let edge = 0.44 + 0.13 * (u * 4.2 + t * 0.28).sin() + 0.07 * (u * 9.1 - t * 0.35).sin() + 0.03 * (u * 23.0 + t * 0.5).sin();
-                let ray = 0.86 + 0.14 * (u * 47.0 + (u * 13.0 + t * 0.3).sin() * 2.0).sin();
-                let color = shade(ramp, (u * 0.92 + 0.06 * (t * 0.12 + u * 3.0).sin()).rem_euclid(1.0));
+                let edge = 0.44 + 0.13 * sine(u * 4.2 + t * 0.28) + 0.07 * sine(u * 9.1 - t * 0.35) + 0.03 * sine(u * 23.0 + t * 0.5);
+                let ray = 0.86 + 0.14 * sine(u * 47.0 + sine(u * 13.0 + t * 0.3) * 2.0);
+                let color = shade(ramp, (u * 0.92 + 0.06 * sine(t * 0.12 + u * 3.0)).rem_euclid(1.0));
                 for y in 0..height {
                     let v = y as f32 / height as f32;
                     let light = (1.0 - (v - edge + 0.34) / 0.42).clamp(0.0, 1.0);
@@ -148,22 +177,22 @@ fn sketch(scene: usize, width: usize, height: usize, time: f32, seed: f32, ramp:
             let mut gloss = 0.0;
             for turn in 1..4 {
                 let turn = turn as f32;
-                x += 0.62 * (y * 1.25 + turn * 1.7 + t * 0.22).sin();
-                y += 0.62 * (x * 1.12 - turn * 1.3 + t * 0.18).cos();
-                gloss += (x + y).sin();
+                x += 0.62 * sine(y * 1.25 + turn * 1.7 + t * 0.22);
+                y += 0.62 * cosine(x * 1.12 - turn * 1.3 + t * 0.18);
+                gloss += sine(x + y);
             }
-            let light = 0.5 + 0.5 * (x * 0.85 + y * 0.5 + far * 0.7).sin();
+            let light = 0.5 + 0.5 * sine(x * 0.85 + y * 0.5 + far * 0.7);
             shade(ramp, 0.02 + 0.98 * (light * 0.62 + (far * 0.55).min(1.0) * 0.38) + 0.10 * gloss / 3.0)
         }),
         ETHER => each(width, height, |u, v| {
             let (x, y) = swirl((u * wide + seed) * 2.1, v * 2.1, t * 0.35, 4);
             // Fitas claras com a beirada rosa, sobre um poço azul.
-            let light = 0.5 + 0.5 * (x * 1.15 + y * 0.9).sin();
+            let light = 0.5 + 0.5 * sine(x * 1.15 + y * 0.9);
             shade(ramp, light * light * (1.45 - 0.45 * light))
         }),
         CHROME => each(width, height, |u, v| {
             let (x, y) = swirl((u * wide + seed) * 1.7, v * 1.7, t * 0.22, 5);
-            shade(ramp, 0.5 + 0.5 * (x + y * 0.7).sin())
+            shade(ramp, 0.5 + 0.5 * sine(x + y * 0.7))
         }),
         DOTS => dots(width, height, t, seed, ramp),
         _ => threads(width, height, t, seed, ramp),
@@ -191,25 +220,25 @@ fn dots(width: usize, height: usize, t: f32, seed: f32, ramp: &Ramp) -> Vec<[u8;
     for y in 0..down {
         for x in 0..across {
             let (u, v) = ((x * STEP) as f32 / width as f32 * wide + seed, (y * STEP) as f32 / height as f32);
-            let p = (u * 2.6 + t * 0.2 + 1.4 * (v * 3.1 - t * 0.13).sin()).sin();
-            let q = (v * 4.4 - t * 0.17 + 1.7 * (u * 1.9 + t * 0.1).sin()).sin();
-            let z = ((u + v) * 5.2 + p * 1.6 + t * 0.09).sin();
+            let p = sine(u * 2.6 + t * 0.2 + 1.4 * sine(v * 3.1 - t * 0.13));
+            let q = sine(v * 4.4 - t * 0.17 + 1.7 * sine(u * 1.9 + t * 0.1));
+            let z = sine((u + v) * 5.2 + p * 1.6 + t * 0.09);
             field.push(0.36 + 0.30 * p * q + 0.26 * z * (0.6 + 0.4 * p));
         }
     }
     let order: [f32; 64] = std::array::from_fn(|at| bayer(at & 7, at >> 3));
-    let mut pixels = Vec::with_capacity(width * height);
-    for y in 0..height {
+    let mut pixels = vec![[0; 3]; width * height];
+    pixels.par_chunks_exact_mut(width).enumerate().with_min_len(ROWS).for_each(|(y, line)| {
         let (row, low) = (y / STEP * across, (y % STEP) as f32 / STEP as f32);
-        for x in 0..width {
+        for (x, pixel) in line.iter_mut().enumerate() {
             let (at, right) = (row + x / STEP, (x % STEP) as f32 / STEP as f32);
             let top = field[at] + (field[at + 1] - field[at]) * right;
             let bottom = field[at + across] + (field[at + across + 1] - field[at + across]) * right;
             let light = (top + (bottom - top) * low).clamp(0.0, 1.0);
             let step = (light * 3.2 + order[(y & 7) * 8 + (x & 7)] * 0.98).min(3.0) as usize;
-            pixels.push(ramp[step * 85]);
+            *pixel = ramp[step * 85];
         }
-    }
+    });
     pixels
 }
 
@@ -219,11 +248,11 @@ fn threads(width: usize, height: usize, t: f32, seed: f32, ramp: &Ramp) -> Vec<[
     for x in 0..width {
         let u = x as f32 / width as f32;
         let loose = (u - 0.05).max(0.0).powf(1.35);
-        let base = 0.86 - 0.72 * u + 0.10 * (u * 4.6 + t * 0.3 + seed).sin();
-        let bend = 0.17 * (u * 6.1 - t * 0.24 + seed * 2.0).sin();
+        let base = 0.86 - 0.72 * u + 0.10 * sine(u * 4.6 + t * 0.3 + seed);
+        let bend = 0.17 * sine(u * 6.1 - t * 0.24 + seed * 2.0);
         for thread in 0..COUNT {
             let far = thread as f32 / COUNT as f32;
-            let y = (base + loose * far * 1.05 + bend * far + 0.02 * (u * 9.0 + far * 5.0 + t * 0.4).sin() * far) * height as f32;
+            let y = (base + loose * far * 1.05 + bend * far + 0.02 * sine(u * 9.0 + far * 5.0 + t * 0.4) * far) * height as f32;
             if y < 1.0 || y >= height as f32 - 2.0 {
                 continue;
             }
@@ -233,44 +262,67 @@ fn threads(width: usize, height: usize, t: f32, seed: f32, ramp: &Ramp) -> Vec<[
             light[(row + 1) * width + x] += glow * share;
         }
     }
-    light.into_iter().map(|light| shade(ramp, light)).collect()
+    let mut pixels = vec![[0; 3]; width * height];
+    pixels.par_iter_mut().zip(&light).with_min_len(8192).for_each(|(pixel, light)| *pixel = shade(ramp, *light));
+    pixels
 }
 
 /// Amplia a imagem pequena. `smooth` mistura os pontos vizinhos e põe um grão fino por cima.
 pub fn stretch(from: &Sketch, width: u32, height: u32, smooth: bool) -> SharedPixelBuffer<Rgb8Pixel> {
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
-    let place = |at: u32, size: u32, count: usize| {
+    spread(from, &mut buffer, smooth);
+    buffer
+}
+
+/// Grão pronto, em trincas iguais. Cada linha começa em um lugar diferente dele, e não muda de um quadro para outro.
+fn grain() -> &'static [i16] {
+    static GRAIN: OnceLock<Vec<i16>> = OnceLock::new();
+    GRAIN.get_or_init(|| {
+        let mut noise = 0x2545_f491u32;
+        (0..16_384).flat_map(|_| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            [(noise >> 24) as i16 - 128; 3]
+        }).collect()
+    })
+}
+
+/// Primeiro cada linha pequena ganha a largura toda, uma vez; depois cada linha da tela mistura duas delas.
+/// A segunda parte é a que pesa, e usa só contas de 16 bits, que o processador faz de oito em oito.
+fn spread(from: &Sketch, buffer: &mut SharedPixelBuffer<Rgb8Pixel>, smooth: bool) {
+    let (wide, tall) = (buffer.width() as usize, buffer.height() as usize);
+    let place = |at: usize, size: usize, count: usize| {
         if !smooth {
-            return ((at as usize * count / size as usize).min(count - 1), 0, 0);
+            return ((at * count / size).min(count - 1), 0, 0);
         }
         let spot = ((at as f32 + 0.5) * count as f32 / size as f32 - 0.5).clamp(0.0, (count - 1) as f32);
         let first = spot as usize;
-        (first, (first + 1).min(count - 1), (spot.fract() * 256.0) as i32)
+        (first, (first + 1).min(count - 1), (spot.fract() * 256.0) as u16)
     };
-    let columns: Vec<_> = (0..width).map(|x| place(x, width, from.width)).collect();
-    buffer.make_mut_slice().par_chunks_exact_mut(width as usize).enumerate().with_min_len(ROWS).for_each(|(y, row)| {
-        // Cada linha tem o seu grão, igual em todos os quadros.
-        let mut noise = 0x2545_f491 ^ (y as u32).wrapping_mul(0x9e37_79b9);
-        let (top, bottom, low) = place(y as u32, height, from.height);
-        let (top, bottom) = (&from.pixels[top * from.width..][..from.width], &from.pixels[bottom * from.width..][..from.width]);
-        for (pixel, &(left, right, share)) in row.iter_mut().zip(&columns) {
-            if !smooth {
-                let [r, g, b] = top[left];
-                *pixel = Rgb8Pixel { r, g, b };
-                continue;
-            }
-            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let grain = (noise >> 24) as i32 - 128;
-            let [r, g, b] = std::array::from_fn(|part| {
-                let above = i32::from(top[left][part]) * (256 - share) + i32::from(top[right][part]) * share;
-                let below = i32::from(bottom[left][part]) * (256 - share) + i32::from(bottom[right][part]) * share;
-                let value = (above * (256 - low) + below * low) >> 16;
-                (value + ((grain * value.min(255 - value)) >> 10)).clamp(0, 255) as u8
-            });
-            *pixel = Rgb8Pixel { r, g, b };
+    let columns: Vec<_> = (0..wide).map(|x| place(x, wide, from.width)).collect();
+    // A memória dos quadros anteriores serve de novo: pedir outra ao Windows a cada quadro custa caro.
+    let mut lines = LINES.take();
+    lines.resize(wide * from.height, [0; 3]);
+    lines.par_chunks_exact_mut(wide).zip(from.pixels.par_chunks_exact(from.width)).with_min_len(ROWS).for_each(|(line, small)| {
+        for (pixel, &(left, right, share)) in line.iter_mut().zip(&columns) {
+            let (a, b) = (small[left], small[right]);
+            *pixel = std::array::from_fn(|part| ((u16::from(a[part]) * (256 - share) + u16::from(b[part]) * share) >> 8) as u8);
         }
     });
-    buffer
+    let grain = grain();
+    buffer.make_mut_bytes().par_chunks_exact_mut(wide * 3).enumerate().with_min_len(ROWS).for_each(|(y, row)| {
+        let (top, bottom, low) = place(y, tall, from.height);
+        let line = |at: usize| lines[at * wide..][..wide].as_flattened();
+        if !smooth {
+            return row.copy_from_slice(line(top));
+        }
+        let start = ((y as u32).wrapping_mul(0x9e37_79b9) >> 20) as usize * 3;
+        let high = 256 - low;
+        for (((out, above), below), grain) in row.iter_mut().zip(line(top)).zip(line(bottom)).zip(&grain[start..]) {
+            let value = ((u16::from(*above) * high + u16::from(*below) * low + 128) >> 8) as i16;
+            *out = (value + ((grain * value.min(255 - value)) >> 10)).clamp(0, 255) as u8;
+        }
+    });
+    LINES.set(lines);
 }
 
 /// O mouse passou pelo fundo da entrada, de 0 a 1 nos dois sentidos.
@@ -281,14 +333,19 @@ pub fn stir(x: f32, y: f32) {
 /// Escurece atrás da marca e da barra de título, que são brancas e sumiriam nas partes claras.
 fn shelter(sketch: &mut Sketch) {
     let (width, height) = (sketch.width, sketch.height);
-    for (at, pixel) in sketch.pixels.iter_mut().enumerate() {
-        let (u, v) = ((at % width) as f32 / width as f32, (at / width) as f32 / height as f32);
-        let (across, down) = ((u - 0.5) / 0.30, (v - 0.24) / 0.15);
-        let near = (-(across * across + down * down)).exp();
-        let above = (1.0 - v / 0.09).clamp(0.0, 1.0);
-        let keep = 1.0 - (0.74 * near).max(0.45 * above);
-        *pixel = pixel.map(|part| (f32::from(part) * keep) as u8);
-    }
+    SHADE.with_borrow_mut(|(wide, tall, shade)| {
+        if (*wide, *tall) != (width, height) {
+            (*wide, *tall) = (width, height);
+            *shade = (0..width * height).map(|at| {
+                let (u, v) = ((at % width) as f32 / width as f32, (at / width) as f32 / height as f32);
+                let (across, down) = ((u - 0.5) / 0.30, (v - 0.24) / 0.15);
+                let near = (-(across * across + down * down)).exp();
+                let above = (1.0 - v / 0.09).clamp(0.0, 1.0);
+                1.0 - (0.74 * near).max(0.45 * above)
+            }).collect();
+        }
+        sketch.pixels.iter_mut().zip(shade.iter()).for_each(|(pixel, keep)| *pixel = pixel.map(|part| (f32::from(part) * keep) as u8));
+    });
 }
 
 /// Fundo parado e escuro da sala da chamada, diferente em cada canal.
@@ -313,7 +370,21 @@ pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32, fr
     if frost {
         glass::freeze(Frost::under(&from, width));
     }
-    Image::from_rgb8(stretch(&from, width, height, scene != DOTS))
+    FRAMES.with_borrow_mut(|frames| {
+        // O mais antigo já saiu da tela.
+        let kept = if frames.len() >= KEPT { Some(frames.remove(0)) } else { None };
+        let kept = kept.filter(|frame| (frame.width(), frame.height()) == (width, height));
+        let mut frame = kept.unwrap_or_else(|| SharedPixelBuffer::new(width, height));
+        spread(&from, &mut frame, scene != DOTS);
+        frames.push(frame.clone());
+        Image::from_rgb8(frame)
+    })
+}
+
+/// A entrada fechou: devolve a memória dos quadros.
+pub fn rest() {
+    FRAMES.take();
+    LINES.take();
 }
 
 /// Quanto do ponto fica dentro de um retângulo de cantos redondos; negativo é dentro.
@@ -347,6 +418,11 @@ pub fn drawn_together(width: u32, height: u32, paint: impl Fn(f32, f32) -> Rgba8
 }
 
 thread_local! {
+    /// Linhas já na largura da tela, e os últimos quadros da entrada: a memória deles serve para os próximos.
+    static LINES: RefCell<Vec<[u8; 3]>> = const { RefCell::new(Vec::new()) };
+    static FRAMES: RefCell<Vec<SharedPixelBuffer<Rgb8Pixel>>> = const { RefCell::new(Vec::new()) };
+    /// Quanto cada ponto escurece em `shelter`, para uma largura e uma altura.
+    static SHADE: RefCell<(usize, usize, Vec<f32>)> = const { RefCell::new((0, 0, Vec::new())) };
     static POOL: RefCell<Pool> = RefCell::new(Pool::new());
     /// Desenhos prontos: tipo, número, largura e altura.
     static READY: RefCell<HashMap<(u8, i32, u32, u32), Image>> = RefCell::default();
@@ -588,6 +664,14 @@ pub fn spark(width: f32, height: f32, strand: i32, beat: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fast_sine_stays_close_to_the_real_one() {
+        for step in -4000..4000 {
+            let x = step as f32 * 0.013;
+            assert!((sine(x) - x.sin()).abs() < 0.002 && (cosine(x) - x.cos()).abs() < 0.002, "{x}");
+        }
+    }
 
     #[test]
     fn every_backdrop_moves_and_fills_the_window_quickly() {

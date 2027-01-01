@@ -59,8 +59,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !asked("--trocar") {
         std::thread::spawn(|| update::tidy(&home::update::own_file()));
     }
-    // Metade dos núcleos, para o fundo liso não tomar o computador.
-    let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get() / 2).clamp(1, 8);
+    // Sobra um núcleo para a janela e as chamadas.
+    let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get() - 1).clamp(1, 8);
     let _ = rayon::ThreadPoolBuilder::new().num_threads(cores).build_global();
     let tasks = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = AppWindow::new()?;
@@ -81,6 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A janela só existe de verdade depois que o programa começa a rodar.
     if asked("--painel") {
         slint::Timer::single_shot(Duration::from_secs(1), move || mesinha.pretend_call());
+    } else if asked("--fps") {
+        mesinha.measure();
     } else if asked("--trocar") {
         slint::Timer::single_shot(Duration::from_secs(1), move || mesinha.restart());
     }

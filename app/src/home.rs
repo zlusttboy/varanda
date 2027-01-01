@@ -517,6 +517,10 @@ pub struct Mesinha {
     backdrop: Rc<Cell<bool>>,
     /// Quando o vidro da entrada foi refeito.
     frosted: Rc<Cell<Option<Instant>>>,
+    /// Quadros que a janela já pôs na tela.
+    drawn: Rc<Cell<u32>>,
+    /// `mesinha --fps`: 1 segue a tela e 2 vai o mais rápido que dá.
+    rush: Rc<Cell<u32>>,
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
@@ -586,6 +590,8 @@ impl Mesinha {
             opened: Instant::now(),
             backdrop: Rc::default(),
             frosted: Rc::default(),
+            drawn: Rc::default(),
+            rush: Rc::default(),
             over: Rc::default(),
             faces: Rc::default(),
             motion: Rc::default(),
@@ -899,6 +905,7 @@ impl Mesinha {
                 WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
                 WindowEvent::DroppedFile(path) => this.dropped(path),
                 WindowEvent::Focused(on) => this.set_awake(*on),
+                WindowEvent::RedrawRequested => this.drawn.set(this.drawn.get().wrapping_add(1)),
                 WindowEvent::ModifiersChanged(keys) => {
                     let keys = keys.state();
                     this.held.set((keys.control_key(), keys.shift_key(), keys.alt_key()));

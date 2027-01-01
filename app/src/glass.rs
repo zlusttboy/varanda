@@ -31,10 +31,22 @@ fn blur(sketch: &mut Sketch, reach: usize) {
         for row in 0..count {
             let start = row * jump;
             line.iter_mut().enumerate().for_each(|(at, pixel)| *pixel = sketch.pixels[start + at * step]);
+            // A soma anda junto: entra um ponto na frente e sai um atrás.
+            let (mut sum, mut count) = ([0u32; 3], 0u32);
+            for pixel in &line[..reach.min(length)] {
+                sum = std::array::from_fn(|part| sum[part] + u32::from(pixel[part]));
+                count += 1;
+            }
             for at in 0..length {
-                let near = &line[at.saturating_sub(reach)..(at + reach + 1).min(length)];
-                let sum = near.iter().fold([0u32; 3], |sum, pixel| std::array::from_fn(|part| sum[part] + u32::from(pixel[part])));
-                sketch.pixels[start + at * step] = sum.map(|part| (part / near.len() as u32) as u8);
+                if let Some(next) = line.get(at + reach) {
+                    sum = std::array::from_fn(|part| sum[part] + u32::from(next[part]));
+                    count += 1;
+                }
+                if at > reach {
+                    sum = std::array::from_fn(|part| sum[part] - u32::from(line[at - reach - 1][part]));
+                    count -= 1;
+                }
+                sketch.pixels[start + at * step] = sum.map(|part| (part / count) as u8);
             }
         }
     }

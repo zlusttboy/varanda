@@ -239,6 +239,10 @@ jobs:
           if ($app.HasExited) { throw 'A primeira cópia fechou junto com a segunda.' }
           $null = $app.CloseMainWindow()
           if (-not $app.WaitForExit(10000)) { throw 'O programa continuou aberto depois de fechar a janela.' }
+          # Os quadros que a janela de verdade põe na tela, só para conferência: a máquina daqui é fraca.
+          $app = Start-Process $file -ArgumentList '--fps' -PassThru
+          if (-not $app.WaitForExit(60000)) { throw 'A medida dos quadros não terminou.' }
+          Copy-Item "$env:TEMP/mesinha-fps.txt" target/real/fps.txt
           # O painel por cima de uma tela cheia que imita um jogo: travado e, com o atalho, destravado.
           $app = Start-Process $file -ArgumentList '--painel' -PassThru
           Start-Sleep -Seconds 5

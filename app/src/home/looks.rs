@@ -8,7 +8,7 @@ use crate::art;
 use crate::glass;
 
 /// Sem saber a velocidade da tela, e a maior que se acompanha.
-const FRAMES: u32 = 240;
+const FRAMES: u32 = 500;
 /// O que se vê pelo vidro é borrado: 60 vezes por segundo bastam, mesmo em uma tela mais rápida.
 const FROST: Duration = Duration::from_millis(16);
 /// Quadros entre uma pergunta e outra da velocidade da tela: a janela pode ir para outro monitor.
@@ -128,7 +128,7 @@ impl Mesinha {
     /// Tempo de um quadro no monitor em que a janela está.
     fn pace(&self) -> Duration {
         let rate = self.window.upgrade().and_then(|app| app.window().with_winit_window(|window| window.current_monitor()?.refresh_rate_millihertz()).flatten());
-        Duration::from_secs_f32(1000.0 / rate.unwrap_or(FRAMES * 1000).clamp(30_000, FRAMES * 1000) as f32)
+        Duration::from_secs_f32(1000.0 / rate.filter(|_| self.rush.get() != 2).unwrap_or(FRAMES * 1000).clamp(30_000, FRAMES * 1000) as f32)
     }
 
     /// `due` é a hora em que este quadro devia sair: o tempo gasto desenhando não atrasa os seguintes.
@@ -137,22 +137,52 @@ impl Mesinha {
         if !app.get_person().is_empty() {
             // Dentro do app ela não aparece: devolve a memória.
             app.set_backdrop(Image::default());
+            art::rest();
             self.backdrop.set(false);
             return;
         }
         self.backdrop.set(true);
         let (drawn, size) = (app.get_backdrop().size(), app.window().size());
         let resized = (drawn.width, drawn.height) != (size.width, size.height);
-        let moving = self.awake.get() && !app.global::<Home>().get_still();
+        let moving = self.rush.get() != 0 || self.awake.get() && !app.global::<Home>().get_still();
         if resized || moving {
             self.draw_backdrop();
+            // Direto: a biblioteca só redesenha em passos de milésimos inteiros, que se desencontram da tela e perdem quadros.
+            app.window().with_winit_window(|window| window.request_redraw());
         }
         // Parado, basta perceber se a janela mudou de tamanho.
-        let pace = if count % ASK == 0 { self.pace() } else { pace };
+        let pace = if count % ASK == 0 || self.rush.get() != 0 { self.pace() } else { pace };
         let step = if moving { pace } else { Duration::from_millis(100) };
         let (this, now) = (self.clone(), Instant::now());
         let next = (due + step).max(now);
-        Timer::single_shot((next - now).max(Duration::from_millis(1)), move || this.next_backdrop(next, pace, count.wrapping_add(1)));
+        Timer::single_shot(next - now, move || this.next_backdrop(next, pace, count.wrapping_add(1)));
+    }
+
+    /// Conta os quadros que a janela de verdade põe na tela e fecha: `mesinha --fps`. O resultado fica na pasta temporária.
+    pub fn measure(&self) {
+        const ROUNDS: [(u32, i32, u32, u32); 6] = [(2, 0, 1200, 700), (2, 6, 1200, 700), (2, 5, 1200, 700), (2, 0, 1920, 1080), (2, 6, 1920, 1080), (1, 6, 1200, 700)];
+        let this = self.clone();
+        self.spawn(async move {
+            let wait = async |time: Duration| drop(this.run(async move { Ok(tokio::time::sleep(time).await) }).await);
+            let mut report = String::new();
+            for (rush, scene, width, height) in ROUNDS {
+                this.rush.set(rush);
+                // Só na memória: a escolha da pessoa não muda.
+                this.settings.borrow_mut().scene = scene;
+                if let Some(app) = this.window.upgrade() {
+                    app.window().set_size(slint::PhysicalSize::new(width, height));
+                }
+                wait(Duration::from_secs(2)).await;
+                let (start, before) = (Instant::now(), this.drawn.get());
+                wait(Duration::from_secs(3)).await;
+                let rate = this.drawn.get().wrapping_sub(before) as f32 / start.elapsed().as_secs_f32();
+                let size = this.window.upgrade().map(|app| app.window().size()).unwrap_or_default();
+                let way = if rush == 1 { format!("no ritmo da tela, {:.0} Hz", 1.0 / this.pace().as_secs_f32()) } else { "sem limite".into() };
+                report += &format!("{}, {}x{}, {way}: {rate:.0} fps\n", art::SCENES[scene as usize], size.width, size.height);
+            }
+            let _ = std::fs::write(std::env::temp_dir().join("mesinha-fps.txt"), report);
+            let _ = slint::quit_event_loop();
+        });
     }
 
     pub(super) fn show_backdrop(&self) {
