@@ -1218,14 +1218,26 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         let beat = || { let home = screen.home(); home.set_beat(home.get_beat().wrapping_add(1)); };
         let whole = least(&mut || { screen.app.window().request_redraw(); screen.time(RepaintBufferType::NewBuffer) });
         let moved = least(&mut || { beat(); screen.time(RepaintBufferType::NewBuffer) });
-        screen.time(RepaintBufferType::ReusedBuffer);
-        let part = least(&mut || { beat(); screen.time(RepaintBufferType::ReusedBuffer) });
-        report += &format!("{name}: {whole:.1} ms a tela parada, {moved:.1} ms com os enfeites mudando, {part:.1} ms só o que mudou\n");
+        report += &format!("{name}: {whole:.1} ms a tela parada, {moved:.1} ms com os enfeites mudando\n");
     }
-    std::fs::write(format!("{reports}/enfeites.txt"), report).unwrap();
+    // Andando de verdade, e refazendo só o que mudou, como na janela. Sem dormir: no Windows, um milésimo vira quinze.
     screen.home().set_still(false);
     screen.home().invoke_open_panel(Panel::Outfit, 0);
-    screen.turn();
+    screen.photo("enfeites-andando", 1440, 900);
+    screen.time(RepaintBufferType::ReusedBuffer);
+    let (start, first, mut draws, mut spent) = (Instant::now(), screen.home().get_beat(), 0, 0.0);
+    while start.elapsed() < Duration::from_secs(3) {
+        screen.turn();
+        let time = screen.time(RepaintBufferType::ReusedBuffer);
+        if time > 0.1 {
+            draws += 1;
+            spent += time;
+        }
+        std::thread::yield_now();
+    }
+    let beats = (screen.home().get_beat() - first) as f32 / start.elapsed().as_secs_f32();
+    report += &format!("vitrine andando: {beats:.0} quadros dos enfeites por segundo, {:.1} ms para mostrar cada desenho\n", spent / draws.max(1) as f32);
+    std::fs::write(format!("{reports}/enfeites.txt"), report).unwrap();
     let ring = screen.home().invoke_ring(1, 0);
     assert_eq!(ring.code, set);
     screen.home().invoke_wear_set(0);
