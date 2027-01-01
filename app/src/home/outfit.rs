@@ -146,8 +146,12 @@ impl Mesinha {
         let (this, time) = (self.clone(), self.opened.elapsed().as_secs_f32());
         self.spawn(async move {
             let large = looks.iter().any(|look| look.size.0 >= 250 && matches!(look.kind, Kind::Effect | Kind::Frame));
-            let drawn = heavy(move || looks.into_par_iter().map(|look| (look, look.draw(time))).collect::<Vec<_>>());
-            let drawn = this.run(async move { drawn.await }).await.unwrap_or_default();
+            let drawn = heavy(move || {
+                let begin = Instant::now();
+                let drawn: Vec<_> = looks.into_par_iter().map(|look| (look, look.draw(time))).collect();
+                (drawn, begin.elapsed())
+            });
+            let (drawn, spent) = this.run(async move { drawn.await }).await.unwrap_or_default();
             {
                 let mut outfit = this.outfit.borrow_mut();
                 for (look, frame) in drawn {
@@ -159,8 +163,8 @@ impl Mesinha {
             }
             let beat = this.outfit.borrow().beat;
             this.home(|home| home.set_beat(beat));
-            // Em um computador ocupado, os enfeites esperam mais do que trabalham.
-            let pace = if large { LARGE } else { SMALL }.max(start.elapsed() * 2);
+            // Em um computador fraco, sobra sempre um terço do tempo para o resto. Só o desenho conta: a espera pela janela não é trabalho.
+            let pace = if large { LARGE } else { SMALL }.max(spent * 3 / 2);
             let next = this.clone();
             Timer::single_shot(pace.saturating_sub(start.elapsed()), move || next.animate());
         });
