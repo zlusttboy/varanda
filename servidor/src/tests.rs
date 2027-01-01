@@ -65,7 +65,7 @@ impl Server {
 
     async fn offering(voice: Option<Voice>, first_invite: Option<String>, program: Option<Program>) -> Self {
         let db = Db::open(Place::Memory).await.unwrap();
-        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, entering: Semaphore::new(ENTERING), attempts: Limit::logins(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
+        Server(Arc::new(App { db, origin: ORIGIN.into(), first_invite, entering: Semaphore::new(ENTERING), attempts: Limit::logins(), sieges: Limit::sieges(), strangers: Limit::strangers(), hooks: Limit::hooks(), hub: Hub::default(), voice, program }))
     }
 
     async fn send(&self, req: Request) -> Reply {
@@ -2093,4 +2093,53 @@ async fn the_inbox_shows_the_last_unread_of_each_channel_and_every_mention() {
     server.must("POST", "/api/spaces/1/read", ana, json!({})).await;
     let found = inbox().await;
     assert_eq!((bodies(&found["unread"]).len(), bodies(&found["mentions"]).len()), (0, 1));
+}
+
+impl Server {
+    /// Um pedido como chega pela Cloudflare, que conta de que internet ele veio.
+    async fn from(&self, address: &str, method: &str, path: &str, body: Value) -> Reply {
+        let req = Call::builder().method(method).uri(path).header("cf-connecting-ip", address);
+        self.send(req.body(Payload::from(body.to_string())).unwrap()).await
+    }
+}
+
+#[tokio::test]
+async fn wrong_passwords_from_one_place_do_not_lock_the_person_out_elsewhere() {
+    let server = Server::start().await;
+    server.owner().await;
+    let enter = async |address: &str, password: &str| server.from(address, "POST", "/api/login", json!({ "username": "dona", "password": password })).await.status;
+    for _ in 0..10 {
+        assert_eq!(enter("203.0.113.5", "errada").await, 401);
+    }
+    assert_eq!((enter("203.0.113.5", PASSWORD).await, enter("198.51.100.7", PASSWORD).await), (429, 200));
+}
+
+#[tokio::test]
+async fn who_insists_from_outside_is_stopped_and_the_others_are_not() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    let guess = json!({ "code": "chute", "password": "senha-qualquer" });
+    for number in 0..40 {
+        // Cada pedido de um endereço diferente da mesma casa.
+        assert_eq!(server.from(&format!("2001:db8:1:2::{number:x}"), "POST", "/api/reset", guess.clone()).await.status, 404);
+    }
+    assert_eq!(server.from("2001:db8:1:2:ffff::1", "POST", "/api/reset", guess.clone()).await.status, 429);
+    assert_eq!(server.from("2001:db8:1:3::1", "POST", "/api/reset", guess).await.status, 404);
+    for number in 0..40 {
+        let (method, path, status) = if number % 2 == 0 { ("GET", "/api/me", 401) } else { ("POST", "/api/webhooks/chute", 404) };
+        assert_eq!(server.from("203.0.113.9", method, path, json!({ "body": "oi" })).await.status, status);
+    }
+    assert_eq!(server.from("203.0.113.9", "GET", "/api/health", json!({})).await.status, 429);
+    assert_eq!(server.status("GET", "/api/me", owner.cookie(), json!({})).await, 200);
+}
+
+#[tokio::test]
+async fn an_open_session_cannot_be_used_to_guess_the_password() {
+    let server = Server::start().await;
+    let owner = server.owner().await;
+    let change = json!({ "current": "errada", "password": "outra-senha" });
+    for _ in 0..10 {
+        assert_eq!(server.status("POST", "/api/me/password", owner.cookie(), change.clone()).await, 403);
+    }
+    assert_eq!(server.status("POST", "/api/me/password", owner.cookie(), change).await, 429);
 }

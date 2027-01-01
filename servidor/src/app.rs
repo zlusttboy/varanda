@@ -35,6 +35,8 @@ pub struct App {
     /// Lugares para quem espera a conferência da senha.
     pub entering: Semaphore,
     pub attempts: Limit,
+    pub sieges: Limit,
+    pub strangers: Limit,
     pub hooks: Limit,
     pub hub: Hub,
     /// Sem LiveKit configurado, não há chamadas.
@@ -166,8 +168,8 @@ async fn register(State(app): Shared, Body(body): Body) -> Result<Response> {
     Ok(with_cookie(StatusCode::CREATED, cookie, json!({ "user": user })))
 }
 
-async fn login(State(app): Shared, Body(body): Body) -> Result<Response> {
-    let user = auth::login(&app.db, &app.entering, &app.attempts, &body).await?;
+async fn login(State(app): Shared, headers: HeaderMap, Body(body): Body) -> Result<Response> {
+    let user = auth::login(&app.db, &app.entering, &app.attempts, &app.sieges, &auth::caller(&headers).unwrap_or_default(), &body).await?;
     let cookie = start_session(&app, int(&user, "id"), &body).await?;
     Ok(with_cookie(StatusCode::OK, cookie, json!({ "user": user })))
 }
@@ -250,7 +252,7 @@ async fn send_image(State(app): Shared, _user: Anyone, Path(id): Path<String>) -
 }
 
 async fn change_password(State(app): Shared, User(user): User, headers: HeaderMap, Body(body): Body) -> Result<Json<Value>> {
-    auth::change_password(&app.db, &user, &headers, &body).await?;
+    auth::change_password(&app.db, &app.attempts, &user, &headers, &body).await?;
     realtime::drop_ended(&app).await?;
     Ok(done())
 }
@@ -848,6 +850,22 @@ async fn live(State(app): Shared, user: Anyone, headers: HeaderMap, upgrade: Web
     upgrade.max_message_size(64 * 1024).on_upgrade(move |socket| realtime::serve(app, socket, user.id(), session))
 }
 
+/// Barra quem insiste de fora: cada tentativa custa uma senha calculada ou uma ida ao banco, que é um só para todos.
+async fn gate(State(app): Shared, req: Request, next: Next) -> Response {
+    let Some(caller) = auth::caller(req.headers()) else { return next.run(req).await };
+    let path = req.uri().path();
+    let entering = ["/api/login", "/api/register", "/api/reset"].contains(&path);
+    let hook = path.starts_with("/api/webhooks/");
+    if let Err(refusal) = if entering { app.strangers.count(&caller) } else { app.strangers.check(&caller) } {
+        return refusal.into_response();
+    }
+    let response = next.run(req).await;
+    if response.status() == StatusCode::UNAUTHORIZED && !entering || response.status() == StatusCode::NOT_FOUND && hook {
+        let _ = app.strangers.count(&caller);
+    }
+    response
+}
+
 /// O app não manda `Origin`. Um site que tente usar a sessão de alguém manda, e é recusado.
 async fn guard(State(app): Shared, req: Request, next: Next) -> Response {
     // A conexão ao vivo começa com GET, mas também usa a sessão da pessoa.
@@ -947,6 +965,7 @@ pub fn router(app: Arc<App>) -> Router {
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn_with_state(app.clone(), gate))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

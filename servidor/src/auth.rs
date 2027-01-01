@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -239,9 +240,29 @@ impl Limit {
         Limit { most: 10, window: Duration::from_secs(10 * 60), refusal, used: Mutex::default() }
     }
 
+    /// Por usuário, somando todas as internets: quem tenta de muitos lugares também para.
+    pub fn sieges() -> Self {
+        Limit { most: 100, ..Limit::logins() }
+    }
+
+    /// Por internet: tentativas de entrar, criar conta ou trocar senha, e pedidos sem conta válida.
+    pub fn strangers() -> Self {
+        let refusal = "Muitas tentativas desta internet. Espere 10 minutos e tente de novo.";
+        Limit { most: 40, refusal, ..Limit::logins() }
+    }
+
     pub fn hooks() -> Self {
         let refusal = "Um webhook publica até 30 mensagens por minuto.";
         Limit { most: 30, window: Duration::from_secs(60), refusal, used: Mutex::default() }
+    }
+
+    /// Recusa quem já passou do limite, sem contar.
+    pub fn check(&self, who: &str) -> Result<()> {
+        let used = self.used.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match used.get(who) {
+            Some((count, start)) if *count >= self.most && start.elapsed() < self.window => Err(fail(StatusCode::TOO_MANY_REQUESTS, self.refusal)),
+            _ => Ok(()),
+        }
     }
 
     /// Conta antes de fazer, para pedidos simultâneos não passarem do limite.
@@ -261,11 +282,23 @@ impl Limit {
     }
 }
 
-pub async fn login(db: &Db, places: &Semaphore, attempts: &Limit, body: &Row) -> Result<Row> {
+/// Internet de quem pede. A Cloudflare, que fica na frente do Render, escreve este cabeçalho por cima do que vier de fora.
+/// Sem ela, não há como saber. Em IPv6, uma casa tem bilhões de endereços: vale a parte que é dela toda.
+pub fn caller(headers: &HeaderMap) -> Option<String> {
+    Some(match headers.get("cf-connecting-ip")?.to_str().ok()?.parse().ok()? {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => format!("{:x?}", &address.segments()[..4]),
+    })
+}
+
+/// `from` é a internet de quem tenta: errar de um lugar não tranca a conta para quem está em outro.
+pub async fn login(db: &Db, places: &Semaphore, attempts: &Limit, sieges: &Limit, from: &str, body: &Row) -> Result<Row> {
     let _place = enter(places)?;
     let username = text(body.get("username"), "usuário", 24)?.to_lowercase();
     let password = password_from(body.get("password"))?;
-    attempts.count(&username)?;
+    let who = format!("{username} {from}");
+    attempts.count(&who)?;
+    sieges.count(&username)?;
     let sql = "SELECT id, password FROM users WHERE username = ? AND bot = 0";
     let found = one(&*db.lease().await?, sql, args![username.as_str()]).await?;
     // Sem o usuário, confere contra uma senha impossível: o tempo de resposta não revela que ele não existe.
@@ -274,7 +307,8 @@ pub async fn login(db: &Db, places: &Semaphore, attempts: &Limit, body: &Row) ->
     if !check_password(password, stored).await? || found.is_none() {
         return Err(fail(StatusCode::UNAUTHORIZED, "Usuário ou senha incorretos."));
     }
-    attempts.clear(&username);
+    attempts.clear(&who);
+    sieges.clear(&username);
     user_by_id(&*db.lease().await?, number(&found, "id")).await
 }
 
@@ -358,15 +392,19 @@ async fn set_password(db: &Db, user_id: i64, password: String, keep: Option<Stri
     Ok(())
 }
 
-pub async fn change_password(db: &Db, user: &Row, headers: &HeaderMap, body: &Row) -> Result<()> {
+pub async fn change_password(db: &Db, attempts: &Limit, user: &Row, headers: &HeaderMap, body: &Row) -> Result<()> {
     let current = password_from(body.get("current"))?;
     let password = new_password_from(body.get("password"))?;
     let id = user.get("id").and_then(Json::as_i64).unwrap_or(0);
+    // Quem achou uma sessão aberta não pode adivinhar a senha por aqui. Nenhum usuário tem espaço no nome.
+    let who = format!("conta {id}");
+    attempts.count(&who)?;
     let found = one(&*db.lease().await?, "SELECT password FROM users WHERE id = ?", args![id]).await?;
     let stored = found.as_ref().and_then(|row| row.get("password")).and_then(Json::as_str).unwrap_or_default();
     if !check_password(current, stored).await? {
         return Err(fail(StatusCode::FORBIDDEN, "A senha atual está incorreta."));
     }
+    attempts.clear(&who);
     set_password(db, id, password, session_key(headers)).await
 }
 
