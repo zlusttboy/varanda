@@ -51,7 +51,8 @@ pub(super) enum Goal {
 fn open_test(wanted: (String, String), tuning: Arc<Mutex<Tuning>>) -> Result<Tester, String> {
     let level = Arc::new(AtomicI32::new(0));
     let tuned = locked(&tuning).clone();
-    let mixer = Arc::new(Mutex::new(Mixer { master: Some(tuned.speaker as f32 / 100.0), ..Mixer::default() }));
+    let mixer = Arc::new(Mutex::new(Mixer::default()));
+    locked(&mixer).master = Some(tuned.speaker as f32 / 100.0);
     let echo = sound::echo(&plain(&tuned));
     let (heard, gate, shown, tuned) = (mixer.clone(), Mutex::new(Gate::default()), level.clone(), tuning.clone());
     let hear = move |mut block: Vec<i16>| {
