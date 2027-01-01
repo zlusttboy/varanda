@@ -1807,6 +1807,7 @@ export component Chat inherits VerticalLayout {
             vertical-stretch: 1;
 
             if root.voice && (!root.talk || root.split): Stage {
+                room: root.width - root.aside - (root.split ? 361px : 0px);
                 horizontal-stretch: 1;
             }
 

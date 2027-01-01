@@ -5,7 +5,7 @@ use slint::Model;
 use super::*;
 
 /// Jeitos de ver a sala, na ordem do menu.
-pub(super) const VIEWS: [&str; 4] = ["Automático", "Grade", "Destaque", "Destaque com faixa ao lado"];
+pub(super) const VIEWS: [&str; 4] = ["Automático", "Grade", "Destaque", "Destaque com faixa"];
 const GRID: i32 = 1;
 const FOCUS: i32 = 2;
 pub(super) const BESIDE: i32 = 3;

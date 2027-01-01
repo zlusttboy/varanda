@@ -458,13 +458,13 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let mut report = String::new();
     for (scene, width, height) in [(0, 1200, 700), (6, 1200, 700), (7, 1200, 700), (5, 1200, 700), (0, 1920, 1080), (6, 1920, 1080)] {
         screen.home().invoke_pick_scene(scene);
-        window.set_size(PhysicalSize::new(width, height));
+        screen.window.set_size(PhysicalSize::new(width, height));
         let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
         let mut frames = 0;
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(1500) {
             screen.turn();
-            frames += u32::from(window.draw_if_needed(|renderer| {
+            frames += u32::from(screen.window.draw_if_needed(|renderer| {
                 renderer.render(&mut pixels, width as usize);
             }));
             sleep(Duration::from_micros(200));
@@ -1479,7 +1479,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_menu("stage".into(), 0, 500.0, 300.0);
     screen.photo("menu-organizar", 1100, 720);
     screen.home().invoke_close_menu();
-    for (label, mains, name) in [("Grade", 0, "grade"), ("Destaque", 1, "destaque"), ("Destaque com faixa ao lado", 1, "ao-lado")] {
+    for (label, mains, name) in [("Grade", 0, "grade"), ("Destaque", 1, "destaque"), ("Destaque com faixa", 1, "ao-lado")] {
         organize(label);
         assert!(!screen.home().get_menu_open());
         assert_eq!(screen.home().get_mains(), mains);

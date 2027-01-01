@@ -4,6 +4,9 @@ import { Avatar, Bars, Button, Glyph, Hint, IconButton, Notice, RowButton } from
 
 /// Botões que andam juntos, sobre um fundo só.
 component Group inherits Rectangle {
+    /// Em sala estreita os botões se encostam, para caberem todos.
+    in property <bool> tight;
+
     height: 50px;
     border-radius: 12px;
     border-width: 1px;
@@ -12,7 +15,7 @@ component Group inherits Rectangle {
 
     HorizontalLayout {
         padding: 5px;
-        spacing: 8px;
+        spacing: root.tight ? 0px : 8px;
 
         @children
     }
@@ -436,6 +439,9 @@ component Status inherits Text {
 
 /// Sala da chamada: quem está nela e os botões, que somem quando o mouse descansa.
 export component Stage inherits Rectangle {
+    /// Largura de que ela dispõe.
+    in property <length> room;
+    property <bool> tight: root.room < 600px;
     property <bool> here: Home.call != 0 && Home.call == Home.channel;
     property <bool> alive: Home.seats.length > 0;
     property <int> beat;
@@ -519,11 +525,13 @@ export component Stage inherits Rectangle {
 
             if root.here: HorizontalLayout {
                 alignment: center;
-                spacing: 12px;
+                spacing: root.tight ? 6px : 12px;
                 opacity: root.bare ? 0 : 1;
                 animate opacity { duration: 250ms; easing: ease-out; }
 
                 Group {
+                    tight: root.tight;
+
                     if Home.call-speak: Control {
                         icon: Home.muted || Home.deafened ? @image-url("icones/microfone-mudo.svg") : @image-url("icones/microfone.svg");
                         label: Home.muted || Home.deafened ? "Ligar microfone" : "Desligar microfone";
@@ -531,7 +539,7 @@ export component Stage inherits Rectangle {
                         clicked => { Home.toggle-microphone(); }
                     }
 
-                    if Home.call-speak && !Home.muted && !Home.deafened: Voices {
+                    if Home.call-speak && !Home.muted && !Home.deafened && !root.tight: Voices {
                         beat: root.beat;
                         speaking: Home.talking;
                     }
@@ -552,6 +560,8 @@ export component Stage inherits Rectangle {
                 }
 
                 Group {
+                    tight: root.tight;
+
                     if Home.call-speak: Control {
                         icon: Home.screen-on ? @image-url("icones/tela-fechada.svg") : @image-url("icones/tela.svg");
                         label: Home.screen-on ? "Parar de mostrar a tela" : "Mostrar a tela";

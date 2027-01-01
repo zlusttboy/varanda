@@ -245,8 +245,8 @@ impl Mesinha {
             });
         }
         menu.split();
-        menu.check("Mostrar minha própria tela", !settings.has("no-own-screen"), |this| this.flip("no-own-screen"));
-        menu.check("Esconder quem está sem vídeo", settings.has("only-video"), |this| this.flip("only-video"));
+        menu.check("Ver minha tela", !settings.has("no-own-screen"), |this| this.flip("no-own-screen"));
+        menu.check("Só quem tem vídeo", settings.has("only-video"), |this| this.flip("only-video"));
         menu
     }
 
