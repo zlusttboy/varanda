@@ -76,6 +76,8 @@ impl Place {
 
 pub struct Brush<'a> {
     pub map: PixmapMut<'a>,
+    /// Folhas e cipós têm cor própria: a planta não é da cor da flor.
+    pub leaf: Tones,
 }
 
 impl Brush<'_> {
@@ -106,6 +108,11 @@ impl Brush<'_> {
         if size < 0.6 || cover <= 0.01 {
             return;
         }
+        let tones = &match name {
+            "folha" => self.leaf,
+            "morango" | "cereja" => Tones { other: self.leaf.main, ..*tones },
+            _ => *tones,
+        };
         let scale = size / 100.0;
         let (sin, cos) = turn.sin_cos();
         let to = Transform::from_row(cos * scale * wide, sin * scale * wide, -sin * scale, cos * scale, x, y);
@@ -131,22 +138,27 @@ impl Brush<'_> {
 
     /// Luz redonda que some nas bordas e clareia o que está embaixo.
     pub fn glow(&mut self, x: f32, y: f32, radius: f32, ink: Ink, cover: f32) {
-        self.blob(x, y, radius, ink, cover, BlendMode::Plus);
+        self.blob(x, y, (radius, radius), ink, cover, BlendMode::Plus);
     }
 
     /// Mancha macia, por cima do que está embaixo.
     pub fn mist(&mut self, x: f32, y: f32, radius: f32, ink: Ink, cover: f32) {
-        self.blob(x, y, radius, ink, cover, BlendMode::SourceOver);
+        self.blob(x, y, (radius, radius), ink, cover, BlendMode::SourceOver);
     }
 
-    fn blob(&mut self, x: f32, y: f32, radius: f32, ink: Ink, cover: f32, blend_mode: BlendMode) {
-        if radius < 0.5 || cover <= 0.004 {
+    /// Mancha comprida, em pé.
+    pub fn column(&mut self, x: f32, y: f32, (wide, tall): (f32, f32), ink: Ink, cover: f32) {
+        self.blob(x, y, (wide, tall), ink, cover, BlendMode::Plus);
+    }
+
+    fn blob(&mut self, x: f32, y: f32, (radius, tall): (f32, f32), ink: Ink, cover: f32, blend_mode: BlendMode) {
+        if radius < 0.5 || tall < 0.5 || cover <= 0.004 {
             return;
         }
         let stops = vec![GradientStop::new(0.0, color(ink, cover)), GradientStop::new(0.45, color(ink, cover * 0.38)), GradientStop::new(1.0, color(ink, 0.0))];
-        let center = Point::from_xy(x, y);
-        let Some(shader) = RadialGradient::new(center, 0.0, center, radius, stops, SpreadMode::Pad, Transform::identity()) else { return };
-        let Some(area) = Rect::from_ltrb(x - radius, y - radius, x + radius, y + radius) else { return };
+        let center = Point::from_xy(0.0, 0.0);
+        let Some(shader) = RadialGradient::new(center, 0.0, center, radius, stops, SpreadMode::Pad, Transform::from_row(1.0, 0.0, 0.0, tall / radius, x, y)) else { return };
+        let Some(area) = Rect::from_ltrb(x - radius, y - tall, x + radius, y + tall) else { return };
         self.map.fill_rect(area, &Paint { shader, blend_mode, anti_alias: false, ..Paint::default() }, Transform::identity(), None);
     }
 

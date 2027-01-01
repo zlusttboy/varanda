@@ -2,8 +2,6 @@
 
 use std::f32::consts::{PI, TAU};
 
-use tiny_skia::{GradientStop, LinearGradient, Paint, Point, SpreadMode, Transform};
-
 use crate::bordas::flames;
 use crate::pincel::{Brush, Edge, Ink, Place, Tones, WHITE, arc, chance, drift, mix, trail};
 
@@ -46,7 +44,7 @@ pub fn flap(name: &str, time: f32, seed: i32) -> f32 {
     match name {
         "borboleta" => 0.45 + 0.55 * (time * 7.0 + phase).sin().abs(),
         "morcego" => 0.62 + 0.38 * (time * 9.0 + phase).sin(),
-        "petala" | "folha" | "bordo" | "pluma" | "flor" => (time * 1.5 + phase).cos().abs().max(0.25),
+        "petala" | "folha" | "bordo" | "pluma" | "flor" => (time * 1.5 + phase).cos().abs().max(0.45),
         "moeda" => (time * 3.0 + phase).cos(),
         _ => 1.0,
     }
@@ -58,7 +56,7 @@ impl Stage<'_> {
     }
 
     fn count(&self, room: f32) -> i32 {
-        ((self.wide * self.tall / (self.unit * self.unit * room)) as i32).clamp(5, 30)
+        ((self.wide * self.tall / (self.unit * self.unit * room)) as i32).clamp(5, 34)
     }
 
     fn center(&self) -> (f32, f32) {
@@ -91,16 +89,16 @@ impl Stage<'_> {
         }
     }
 
-    /// Cortina que desce de cima e some.
-    fn curtain(&self, brush: &mut Brush, ink: Ink, seed: i32, long: f32, cover: f32) {
+    /// Véu de luz que ondula e some nas pontas.
+    fn curtain(&self, brush: &mut Brush, ink: Ink, seed: i32, high: f32) {
         let Stage { wide, tall, time, .. } = *self;
-        let low = |x: f32| tall * long * (0.45 + 0.55 * drift(seed, x * 3.2 + time * 0.25)) * (0.8 + 0.2 * (x * 9.0 + time * 0.7 + seed as f32).sin());
-        let points = [(0.0, 0.0), (wide, 0.0)].into_iter().chain((0..=48).rev().map(|step| step as f32 / 48.0).map(|x| (x * wide, low(x))));
-        let Some(path) = trail(points, true) else { return };
-        let color = |cover: f32| tiny_skia::Color::from_rgba8(ink[0], ink[1], ink[2], (cover.clamp(0.0, 1.0) * 255.0) as u8);
-        let stops = vec![GradientStop::new(0.0, color(cover * 0.25)), GradientStop::new(0.55, color(cover)), GradientStop::new(1.0, color(0.0))];
-        let Some(shader) = LinearGradient::new(Point::from_xy(0.0, 0.0), Point::from_xy(0.0, tall * long), stops, SpreadMode::Pad, Transform::identity()) else { return };
-        brush.map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, tiny_skia::FillRule::Winding, Transform::identity(), None);
+        for fold in 0..20 {
+            let at = fold as f32 / 19.0;
+            let wave = (at * 5.0 + time * 0.5 + seed as f32).sin() * 0.09 + (at * 11.0 - time * 0.35).sin() * 0.04;
+            let long = tall * (0.16 + 0.24 * drift(seed, at * 6.0 + time * 0.4));
+            let shine = 0.1 + 0.3 * drift(seed + 9, at * 8.0 - time * 0.6);
+            brush.column(at * wide + (time * 0.4 + at * 7.0).sin() * wide * 0.03, tall * (high + wave), (wide * 0.1, long), ink, shine);
+        }
     }
 
     pub fn play(&self, brush: &mut Brush, scene: Scene) {
@@ -110,29 +108,40 @@ impl Stage<'_> {
         match scene {
             Scene::Fall => {
                 brush.mist(wide * 0.5, 0.0, wide * 0.6, tones.main, 0.28);
-                self.falling(brush, self.count(26.0), false, 1.0);
+                self.falling(brush, self.count(15.0), false, 1.0);
             }
             Scene::Rise => {
                 brush.mist(wide * 0.5, tall, wide * 0.65, tones.main, 0.4);
-                self.falling(brush, self.count(24.0), true, 0.95);
+                self.falling(brush, self.count(15.0), true, 0.95);
             }
             Scene::Aurora => {
-                for (layer, ink) in [tones.dark, tones.main, tones.other, tones.light].into_iter().enumerate() {
-                    self.curtain(brush, ink, layer as i32 * 17, 0.85 - 0.12 * layer as f32, 0.5);
+                brush.mist(wide * 0.5, 0.0, wide * 0.8, tones.dark, 0.7);
+                for (layer, ink) in [tones.main, tones.other, tones.main].into_iter().enumerate() {
+                    self.curtain(brush, ink, layer as i32 * 17, 0.16 + 0.17 * layer as f32);
                 }
                 self.stars(brush, self.count(40.0), 1.0);
             }
             Scene::Portal => {
                 let size = large * 0.52;
                 brush.glow(x, y, size * 1.5, tones.main, 0.5);
-                for lap in 0..5 {
-                    let radius = size * (1.0 - 0.15 * lap as f32);
-                    let from = time * (0.9 + 0.35 * lap as f32) + lap as f32 * 1.3;
-                    for half in 0..2 {
-                        if let Some(path) = arc(x, y, radius, from + PI * half as f32, from + PI * half as f32 + 2.1) {
-                            brush.neon(&path, if lap % 2 == 0 { tones.main } else { tones.other }, 0.85, (unit * 0.16).max(0.8));
-                        }
+                brush.mist(x, y, size * 1.15, tones.dark, 0.9);
+                // Braços que giram para dentro, finos na ponta e cheios no meio.
+                for arm in 0..7 {
+                    let ink = [tones.main, tones.other, tones.light, tones.main][arm % 4];
+                    let start = arm as f32 / 7.0 * TAU + time * (1.1 + 0.12 * (arm % 3) as f32);
+                    let spot = |way: f32, side: f32| {
+                        let radius = size * (1.06 - 0.84 * way) + side * size * 0.1 * (way * PI).sin() * (1.15 - way * 0.6);
+                        let (sin, cos) = (start + way * 3.6).sin_cos();
+                        (x + cos * radius, y + sin * radius)
+                    };
+                    let there = (0..=30).map(|step| spot(step as f32 / 30.0, 1.0));
+                    if let Some(path) = trail(there.chain((0..=30).rev().map(|step| spot(step as f32 / 30.0, -1.0))), true) {
+                        brush.fill(&path, ink, 0.8);
                     }
+                }
+                brush.glow(x, y, size * 0.5, tones.light, 0.85);
+                if let Some(path) = arc(x, y, size * (1.1 + 0.02 * (time * 2.0).sin()), 0.0, TAU) {
+                    brush.neon(&path, tones.main, 0.9, (unit * 0.16).max(0.8));
                 }
                 for bit in 0..self.count(70.0) {
                     // Tudo é puxado para o meio.
@@ -215,10 +224,11 @@ impl Stage<'_> {
                 let (mx, my) = if tall > wide { (wide * 0.8, tall * 0.15) } else { (x, y) };
                 brush.glow(mx, my, large * 0.42, tones.main, 0.6);
                 brush.piece(self.star, &tones, Place::at(mx, my, large * if tall > wide { 0.15 } else { 0.34 }).turn((time * 0.5).sin() * 0.08));
-                for cloud in 0..6 {
-                    let at = (cloud as f32 / 6.0 + time * 0.02 * (1.0 + chance(cloud))).fract() * 1.4 - 0.2;
-                    let low = tall - unit * (0.4 + 1.2 * chance(cloud * 3));
-                    brush.piece("nuvem", &tones, Place::at(at * wide, low, unit * (2.0 + 1.6 * chance(cloud * 7))).cover(0.85));
+                let big = if tall > wide { 1.0 } else { 0.62 };
+                for cloud in 0..8 {
+                    let at = (cloud as f32 / 8.0 + time * 0.016).fract() * 1.5 - 0.25;
+                    let low = tall - unit * big * (1.1 * chance(cloud * 3) - 0.2);
+                    brush.piece("nuvem", &tones, Place::at(at * wide, low, unit * big * (1.9 + 1.5 * chance(cloud * 7))).cover(0.9));
                 }
             }
             Scene::Garland => {
@@ -244,7 +254,7 @@ impl Stage<'_> {
             }
             Scene::Blaze => {
                 brush.mist(wide * 0.5, tall, wide * 0.7, tones.main, 0.6);
-                flames(brush, &Edge::floor(wide, tall, unit), &tones, time, (tall / unit * 0.3).min(4.2));
+                flames(brush, &Edge::floor(wide, tall, unit), &tones, time, (tall / unit * 0.34).min(5.0));
                 for ember in 0..self.count(22.0) {
                     let way = (time * (0.16 + 0.2 * chance(ember)) + chance(ember * 3)).fract();
                     let px = chance(ember * 7) * wide + (time * 2.0 + ember as f32).sin() * unit;
@@ -304,7 +314,7 @@ impl Stage<'_> {
             }
             Scene::Swarm => {
                 brush.mist(wide * 0.5, tall * 0.1, wide * 0.6, tones.dark, 0.5);
-                for bit in 0..self.count(38.0) {
+                for bit in 0..self.count(24.0) {
                     let name = self.bit(bit);
                     let right = bit % 2 == 0;
                     let way = (time * (0.05 + 0.06 * chance(bit)) + chance(bit * 3)).fract();

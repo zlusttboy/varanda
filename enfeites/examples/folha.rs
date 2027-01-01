@@ -16,7 +16,7 @@ fn main() {
             for (at, (theme, color)) in some.iter().enumerate() {
                 let mut pixels = vec![0; (size.0 * size.1 * 4) as usize];
                 let start = Instant::now();
-                draw(kind, code(*theme, *color), [255; 3], size, room, 1.3 + page as f32, &mut pixels);
+                draw(kind, code(*theme, *color), [255, 45, 149], size, room, 1.3 + page as f32, &mut pixels);
                 let spent = start.elapsed().as_secs_f32() * 1000.0;
                 sum += spent;
                 if spent > slow.0 {

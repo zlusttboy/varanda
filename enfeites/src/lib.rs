@@ -69,6 +69,14 @@ fn tones(theme: &Theme, color: i32, own: Ink) -> Tones {
     Tones { main: own, light: mix(own, WHITE, 0.68), dark: mix(own, [12, 8, 20], 0.6), other: mix([b, r, g], WHITE, 0.35) }
 }
 
+fn leaf(theme: &Theme, tones: &Tones) -> Tones {
+    if theme.bits[0] == "bordo" {
+        return Tones { dark: [74, 44, 24], ..*tones };
+    }
+    let shade = |ink: Ink| mix(ink, tones.main, 0.14);
+    Tones { main: shade([70, 168, 92]), light: shade([176, 230, 172]), dark: shade([26, 84, 48]), other: tones.other }
+}
+
 /// Um quadro. `pixels` é RGBA com a cor já multiplicada pela transparência, e `room` é a sobra de cada lado, na foto e na moldura.
 pub fn draw(kind: Kind, code: i32, own: Ink, size: (u32, u32), room: f32, time: f32, pixels: &mut [u8]) {
     pixels.fill(0);
@@ -76,7 +84,7 @@ pub fn draw(kind: Kind, code: i32, own: Ink, size: (u32, u32), room: f32, time: 
     let theme = &THEMES[theme];
     let Some(map) = PixmapMut::from_bytes(pixels, size.0, size.1) else { return };
     let tones = tones(theme, color, own);
-    let mut brush = Brush { map };
+    let mut brush = Brush { map, leaf: leaf(theme, &tones) };
     // Longe do começo, para nada nascer junto.
     let time = time + 40.0;
     let (wide, tall) = (size.0 as f32, size.1 as f32);
@@ -85,7 +93,7 @@ pub fn draw(kind: Kind, code: i32, own: Ink, size: (u32, u32), room: f32, time: 
         Kind::Frame => frame(&mut brush, theme, &tones, wide, tall, room, time),
         Kind::Plate => plate(&mut brush, theme, tones, wide, tall, room, time),
         Kind::Effect => {
-            let unit = wide * 0.045;
+            let unit = wide * 0.058;
             Stage { wide, tall, unit, focus: (0.5, 0.52), bits: theme.bits, star: theme.bits[0], tones, time }.play(&mut brush, theme.scene);
             brush.trim(room, |_, _| 1.0);
         }
@@ -174,7 +182,7 @@ fn top(brush: &mut Brush, top: Top, tones: &Tones, edge: &Edge, half: f32, (x, y
     match top {
         Top::Bare => {}
         Top::Ears(name) => {
-            let size = if card { unit * 1.25 } else { half * if name == "galhada" { 0.44 } else { 0.38 } };
+            let size = if card { unit * 0.9 } else { half * if name == "galhada" { 0.44 } else { 0.38 } };
             let far = if card { half * 0.62 } else { half * 0.66 };
             let low = if card { y - size * 0.5 } else { y + half * 0.17 };
             // A ponta da orelha direita olha para fora: o desenho é o da esquerda.
@@ -186,25 +194,25 @@ fn top(brush: &mut Brush, top: Top, tones: &Tones, edge: &Edge, half: f32, (x, y
         }
         Top::Wings(name) => {
             let beat = (time * if name == "morcego" { 4.0 } else { 1.6 }).sin() * 0.14;
-            let size = if card { unit * 1.5 } else { half * 0.5 };
+            let size = if card { unit * 1.25 } else { half * 0.5 };
             let (far, low) = if card { (half * 0.94, y + size * 0.1) } else { (half * 1.02, y + half * 0.95) };
             pair(brush, name, far, low, size, if name == "katana" { 0.3 } else { -0.15 }, beat);
         }
         Top::Hat(name) => {
-            let size = if card { unit * 1.5 } else { half * 0.52 };
+            let size = if card { unit * 0.84 } else { half * 0.52 };
             let lift = (time * 1.4).sin() * size * 0.05;
             let (at, lean) = if card { (x, 0.0) } else { (x + half * 0.3, 0.3) };
             brush.piece(name, tones, Place::at(at, y - size * if card { 0.62 } else { 0.1 } + lift, size).turn(lean + (time * 1.1).sin() * 0.05));
         }
         Top::Crest(name) => {
             let wide = name == "fone" && !card;
-            let size = if card { unit * 1.4 } else if wide { half * 1.24 } else { half * 0.4 };
+            let size = if card { unit * 0.9 } else if wide { half * 1.24 } else { half * 0.4 };
             let low = if wide { y + half * 1.05 } else { y - size * if card { 0.5 } else { 0.02 } };
             let bounce = (time * 2.2).sin().abs() * size * 0.05;
             brush.piece(name, tones, Place::at(x, low - bounce, size).turn((time * 1.3).sin() * 0.04));
         }
         Top::Pet(name) => {
-            let size = if card { unit * 1.15 } else { half * 0.42 };
+            let size = if card { unit * 0.84 } else { half * 0.42 };
             let (at, low) = if card { (x + half * 0.55, y - size * 0.62) } else { (x - half * 0.72, y + half * 1.68) };
             let hop = (time * 2.0).sin().max(0.0) * size * 0.14;
             brush.piece(name, tones, Place::at(at, low - hop, size).turn((time * 1.5).sin() * 0.1));
@@ -221,10 +229,10 @@ fn photo(brush: &mut Brush, theme: &Theme, tones: &Tones, whole: f32, room: f32,
 }
 
 fn frame(brush: &mut Brush, theme: &Theme, tones: &Tones, wide: f32, tall: f32, room: f32, time: f32) {
-    let edge = Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.62);
+    let edge = Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.72);
     ring(brush, theme.ring, &edge, tones, time);
     if theme.ring == bordas::Ring::Nothing {
-        ring(brush, bordas::Ring::Gold, &Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.25), tones, time);
+        ring(brush, bordas::Ring::Gold, &Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.3), tones, time);
     }
     deck(brush, theme, tones, &edge, time);
     top(brush, theme.top, tones, &edge, wide / 2.0 - room, (wide / 2.0, room), time);
@@ -232,13 +240,13 @@ fn frame(brush: &mut Brush, theme: &Theme, tones: &Tones, wide: f32, tall: f32, 
 
 fn plate(brush: &mut Brush, theme: &Theme, tones: Tones, wide: f32, tall: f32, corner: f32, time: f32) {
     brush.mist(wide, tall * 0.5, wide * 0.72, tones.dark, 1.0);
-    brush.mist(wide, tall * 0.5, wide * 0.4, tones.main, 0.55);
+    brush.mist(wide, tall * 0.5, wide * 0.4, tones.main, 0.34);
     let bits = theme.bits;
     Stage { wide, tall, unit: tall * 0.2, focus: (0.87, 0.5), bits, star: bits[0], tones, time }.play(brush, theme.scene);
     if !matches!(theme.scene, Scene::Peek | Scene::Night | Scene::Portal) {
         let bob = (time * 1.6).sin() * 0.05;
-        brush.glow(wide * 0.88, tall * 0.5, tall * 0.8, tones.main, 0.5);
-        brush.piece(bits[0], &tones, Place::at(wide * 0.88, tall * (0.52 + bob), tall * 0.36).turn((time * 1.1).sin() * 0.14).wide(flap(bits[0], time * 0.4, 3).max(0.55)));
+        brush.glow(wide * 0.88, tall * 0.5, tall * 0.8, tones.main, 0.22);
+        brush.piece(bits[0], &tones, Place::at(wide * 0.88, tall * (0.52 + bob), tall * 0.42).turn((time * 1.1).sin() * 0.14).wide(flap(bits[0], time * 0.4, 3).max(0.55)));
     }
     // Some em direção ao nome, que precisa continuar legível.
     brush.trim(corner, |x, _| { let share = ((x - 0.22) / 0.62).clamp(0.0, 1.0); share * share * (3.0 - 2.0 * share) });

@@ -54,40 +54,58 @@ fn strand(edge: &Edge, out: impl Fn(f32) -> f32) -> Option<Path> {
     trail((0..=240).map(|step| (step as f32 / 120.0 - 1.0) * far).map(|at| edge.off(at, out(at))), false)
 }
 
-/// Pontas de fogo: para cada camada, a altura sobe e desce em pedaços que andam.
+/// Labaredas: línguas curvas, em camadas de cor lisa, que sobem, se inclinam e trocam de tamanho.
 pub fn flames(brush: &mut Brush, edge: &Edge, tones: &Tones, time: f32, tall: f32) {
     let unit = edge.unit;
-    let count = cells(edge, 0.95) as f32;
+    let count = cells(edge, 0.62 * tall.sqrt());
     let hot = mix(tones.other, WHITE, 0.55);
-    for (layer, (ink, share)) in [(tones.dark, 1.12), (tones.main, 1.0), (tones.other, 0.66), (hot, 0.34)].into_iter().enumerate() {
-        let seed = layer as i32 * 31;
-        let height = |at: f32| {
-            let [_, _, _, ny] = edge.at(at);
-            let tongue = |many: f32, speed: f32, seed: i32| {
-                let place = at.rem_euclid(1.0) * many;
-                let (cell, part) = (place.floor() as i32, place.fract());
-                let tip = 0.3 + 0.4 * drift(cell + seed + 500, time * 1.7);
-                let slope = if part < tip { part / tip } else { (1.0 - part) / (1.0 - tip) };
-                slope.powf(1.7) * (0.25 + 0.95 * drift(cell + seed, time * speed))
-            };
-            let wave = tongue(count, 3.2, seed).max(0.75 * tongue((count * 1.6).round(), 4.1, seed + 90));
+    for (layer, (ink, share)) in [(tones.dark, 1.15), (tones.main, 1.0), (tones.other, 0.64), (hot, 0.34)].into_iter().enumerate() {
+        let base = |at: f32| unit * 0.16 * (0.4 + share) * edge.weight(at);
+        if let Some(path) = edge.band(|at| -base(at), base) {
+            brush.fill(&path, ink, 1.0);
+        }
+        for cell in 0..count {
+            let wide = 1.0 / count as f32;
+            let middle = (cell as f32 + 0.5 + 0.3 * (chance(cell * 3) - 0.5)) * wide;
+            let weight = edge.weight(middle);
+            if weight < 0.04 {
+                continue;
+            }
+            let [_, _, _, ny] = edge.at(middle);
             // O fogo sobe: em cima é mais alto.
-            unit * tall * share * edge.weight(at) * (0.16 + wave) * (0.8 - 0.25 * ny)
-        };
-        if let Some(path) = edge.band(|at| -unit * 0.16 * share * edge.weight(at), height) {
-            brush.fill(&path, ink, if layer == 0 { 0.55 } else { 1.0 });
+            let live = 0.3 + 0.9 * drift(cell + 60, time * 2.3 + chance(cell) * 5.0);
+            let high = unit * tall * share * weight * live * (0.82 - 0.25 * ny);
+            let lean = ((time * 2.6 + cell as f32 * 1.9).sin() * 0.55 + 0.35) * wide;
+            let half = wide * (0.72 + 0.2 * chance(cell * 5)) * (0.45 + 0.55 * share);
+            let at = |across: f32, up: f32| edge.off(middle + across, high * up);
+            let mut pen = tiny_skia::PathBuilder::new();
+            let (x, y) = at(-half, 0.0);
+            pen.move_to(x, y);
+            let curve = |pen: &mut tiny_skia::PathBuilder, a: (f32, f32), b: (f32, f32), to: (f32, f32)| pen.cubic_to(a.0, a.1, b.0, b.1, to.0, to.1);
+            curve(&mut pen, at(-half * 1.15, 0.42), at(lean - half * 0.15, 0.5), at(lean, 1.0));
+            curve(&mut pen, at(lean + half * 0.32, 0.66), at(half * 1.25, 0.5), at(half, 0.0));
+            curve(&mut pen, at(half * 0.4, -0.08), at(-half * 0.4, -0.08), at(-half, 0.0));
+            if let Some(path) = pen.finish() {
+                brush.fill(&path, ink, 1.0);
+            }
+            // Pedaço que se solta.
+            if layer == 1 && cell % 3 == 0 {
+                let fly = (time * 0.9 + chance(cell * 11)).fract();
+                let (x, y) = at(lean, 0.9 + fly * 0.5);
+                brush.piece("faisca", tones, Place::at(x, y, unit * 0.24 * weight * (1.0 - fly)));
+            }
         }
     }
 }
 
 /// Bolinhas de luz que andam pela borda.
-fn runners(brush: &mut Brush, edge: &Edge, tones: &Tones, time: f32, count: i32) {
+fn runners(brush: &mut Brush, edge: &Edge, tones: &Tones, time: f32, count: i32, floor: f32) {
     for runner in 0..count {
         let at = runner as f32 / count as f32 + time * 0.09;
         for step in 0..10 {
             let (x, y) = edge.off(at - step as f32 * 0.006, 0.0);
             let fade = 1.0 - step as f32 / 10.0;
-            brush.glow(x, y, edge.unit * 0.55 * fade, mix(tones.light, WHITE, 0.4), 0.55 * fade);
+            brush.glow(x, y, edge.unit * 0.5 * fade, tones.light, 0.4 * fade * edge.weight(at).max(floor));
         }
     }
 }
@@ -102,15 +120,15 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
             if let Some(path) = edge.thread(|_| unit * 0.12) {
                 brush.neon(&path, tones.main, pulse, unit * 0.14);
             }
-            runners(brush, edge, tones, time, if circle { 2 } else { 4 });
+            runners(brush, edge, tones, time, if circle { 2 } else { 4 }, 1.0);
         }
         Ring::Vine => {
             let count = cells(edge, 2.0);
             for side in [0.0, PI] {
                 let wave = |at: f32| (at * count as f32 * TAU + side + (time * 0.5).sin() * 0.3).sin() * unit * 0.2 * edge.weight(at);
                 if let Some(path) = strand(edge, wave) {
-                    brush.line(&path, tones.dark, 1.0, unit * 0.16);
-                    brush.line(&path, mix(tones.dark, tones.main, 0.55), 1.0, unit * 0.08);
+                    brush.line(&path, brush.leaf.dark, 1.0, unit * 0.16);
+                    brush.line(&path, mix(brush.leaf.dark, brush.leaf.main, 0.6), 1.0, unit * 0.08);
                 }
             }
             for leaf in 0..count * 2 {
@@ -185,7 +203,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
                 let (x, y) = edge.off(at, unit * 0.1);
                 let [_, _, nx, ny] = edge.at(at);
                 if kind == Ring::Chain {
-                    let link = Place::at(x, y, unit * 0.4 * weight).turn(ny.atan2(nx)).wide(if bead % 2 == 0 { 0.6 } else { 0.25 });
+                    let link = Place::at(x, y, unit * 0.5 * weight).turn(ny.atan2(nx)).wide(if bead % 2 == 0 { 0.8 } else { 0.34 });
                     brush.piece("elo", tones, link);
                     continue;
                 }
@@ -209,7 +227,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
         }
         Ring::Crescent => {
             let sway = 0.12 + (time * 0.5).sin() * 0.03;
-            let thick = |at: f32| if circle { ((at + sway) * TAU).cos().mul_add(-0.5, 0.5).powf(1.5) * 0.85 + 0.07 } else { edge.weight(at) * 0.45 };
+            let thick = |at: f32| if circle { ((at + sway) * TAU).cos().mul_add(-0.5, 0.5).powf(1.5) * 0.85 + 0.07 } else { edge.weight(at) * (0.46 + 0.16 * (at * TAU * 7.0 - time * 1.8).sin()) };
             for (share, cover) in [(1.9, 0.14), (1.45, 0.2)] {
                 if let Some(path) = edge.band(|at| -unit * 0.2 * thick(at) * share, |at| unit * thick(at) * share * 0.62) {
                     brush.fill(&path, tones.main, cover);
@@ -221,6 +239,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
             if let Some(path) = edge.band(|at| unit * thick(at) * 0.05, |at| unit * thick(at) * 0.5) {
                 brush.fill(&path, tones.light, 0.85);
             }
+            runners(brush, edge, tones, time, 2, 0.0);
         }
         Ring::Bubble => {
             let wave = |at: f32| unit * (0.14 + 0.06 * (at * TAU * 3.0 + time * 1.4).sin() + 0.04 * (at * TAU * 5.0 - time).sin());
@@ -275,7 +294,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
                 let ink = [tones.main, tones.other, tones.dark, tones.light][puff as usize % 4];
                 brush.mist(x, y, unit * weight * (0.5 + 0.4 * chance(puff * 3)), ink, 0.75);
             }
-            runners(brush, edge, tones, time * 0.5, 2);
+            runners(brush, edge, tones, time * 0.5, 2, 0.0);
         }
         Ring::Gold => {
             for (out, wide, ink) in [(0.12, 0.36, tones.dark), (0.12, 0.24, tones.main), (0.17, 0.08, tones.light)] {
@@ -283,7 +302,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
                     brush.line(&path, ink, 1.0, unit * wide);
                 }
             }
-            runners(brush, edge, tones, time, 2);
+            runners(brush, edge, tones, time, 2, 1.0);
         }
         Ring::Web => {
             let count = cells(edge, 1.1);
@@ -298,6 +317,9 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
             }
             for spoke in 0..count {
                 let at = spoke as f32 / count as f32;
+                if edge.weight(at) < 0.05 {
+                    continue;
+                }
                 if let Some(path) = trail([edge.off(at, 0.0), edge.off(at, unit * 0.85 * edge.weight(at))], false) {
                     brush.line(&path, tones.light, 0.9, (unit * 0.05).max(0.8));
                 }
@@ -342,7 +364,7 @@ pub fn ring(brush: &mut Brush, kind: Ring, edge: &Edge, tones: &Tones, time: f32
                     let long = if circle { 0.86 } else { 1.0 };
                     let thick = move |at: f32| {
                         let way = (at - start).rem_euclid(1.0) / long;
-                        if way > 1.0 { 0.0 } else { (way * PI).sin().max(0.0).sqrt() * (0.5 + 0.5 * drift(seed, way * 26.0)) }
+                        if way > 1.0 { 0.0 } else { (way * PI).sin().max(0.0).sqrt() * (0.15 + 1.1 * drift(seed, way * 30.0)) }
                     };
                     let out = unit * (0.34 - 0.2 * hair as f32 - 0.1 * layer as f32);
                     let path = edge.band(|at| out - unit * 0.1 * thick(at) * edge.weight(at), |at| out + unit * 0.13 * thick(at) * edge.weight(at));
