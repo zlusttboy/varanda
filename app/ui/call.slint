@@ -401,22 +401,23 @@ export component Stage inherits Rectangle {
             padding: 14px;
             spacing: 14px;
 
-            if !Home.direct && (Home.channel-status != "" || (root.here && Home.call-speak)): HorizontalLayout {
-                alignment: center;
+            if !Home.direct && (Home.channel-status != "" || (root.here && Home.call-speak)): line := Rectangle {
+                height: 32px;
 
                 about := RowButton {
-                    width: subject.width + 24px;
+                    width: min(line.width, subject.preferred-width + 24px);
                     height: 32px;
                     enabled: !Home.covered && root.here && Home.call-speak;
                     label: Home.channel-status == "" ? "Definir status" : "Mudar o status: " + Home.channel-status;
                     clicked => { Home.open-panel(Panel.status, Home.channel); }
 
                     subject := Text {
-                        width: min(self.preferred-width, root.width - 52px);
+                        width: about.width - 24px;
                         text: Home.channel-status == "" ? "Definir status" : Home.channel-status;
                         color: Home.channel-status == "" && !about.hovered ? #b9b9c2 : #ffffff;
                         font-size: 14px;
                         font-weight: 500;
+                        horizontal-alignment: center;
                         overflow: elide;
                         accessible-role: none;
                     }
