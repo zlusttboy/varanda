@@ -64,8 +64,21 @@ impl Mesinha {
         });
         self.spawn(async move {
             let load = async move {
-                let packed = api.download_counting("/api/program/file", steps).await?;
-                heavy(move || update::keep(&own_file(), &news.unpack(&packed)?)).await?
+                let own = api.url("/api/program/file");
+                let mut problem = String::new();
+                // Se o primeiro falhar ou entregar outra coisa, o nosso servidor tem o mesmo arquivo.
+                for url in news.url.clone().into_iter().chain([own]) {
+                    let news = news.clone();
+                    let kept = match api.download_counting(&url, steps.clone()).await {
+                        Ok(packed) => heavy(move || news.unpack(&packed).and_then(|program| update::keep(&own_file(), &program))).await?,
+                        Err(problem) => Err(problem),
+                    };
+                    match kept {
+                        Ok(()) => return Ok(()),
+                        Err(found) => problem = found,
+                    }
+                }
+                Err(problem)
             };
             let done = this.run(load).await;
             this.home(|home| home.set_update(if done.is_ok() { READY } else { FOUND }));

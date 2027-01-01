@@ -86,9 +86,9 @@ impl Api {
         Ok(Self::send(request).await?.bytes().await.map_err(offline)?.into())
     }
 
-    /// Baixa contando quantos bytes já chegaram.
-    pub async fn download_counting(&self, path: &str, arrived: UnboundedSender<usize>) -> Result<Vec<u8>, String> {
-        let mut response = Self::send(self.http.get(self.url(path)).timeout(TRANSFER)).await?;
+    /// Baixa de um endereço inteiro, contando quantos bytes já chegaram. A sessão só vai para o nosso servidor.
+    pub async fn download_counting(&self, url: &str, arrived: UnboundedSender<usize>) -> Result<Vec<u8>, String> {
+        let mut response = Self::send(self.http.get(url).timeout(TRANSFER)).await?;
         let mut data = Vec::new();
         while let Some(part) = response.chunk().await.map_err(offline)? {
             data.extend_from_slice(&part);

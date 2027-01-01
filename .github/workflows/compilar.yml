@@ -361,6 +361,11 @@ jobs:
           cp app/src/main.rs ../no-ar/app/src/
           cd ../no-ar
           cp ../programa/versao.json ../programa/mesinha.exe.gz programa/
+          # O app baixa a versão nova do GitHub, que não gasta o tráfego do Render. O endereço é o deste envio exato, e só vai se já entrega o arquivo certo.
+          url="https://raw.githubusercontent.com/$GH_REPO/$(git -C ../programa rev-parse HEAD)/mesinha.exe.gz"
+          if curl -fsSL --retry 5 --retry-all-errors --max-time 60 "$url" | cmp - programa/mesinha.exe.gz; then
+            jq --arg url "$url" '. + { url: $url }' ../programa/versao.json > programa/versao.json
+          fi
           git init -q -b no-ar
           git add -f .
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Versão $(jq .build programa/versao.json), execução $RUN"

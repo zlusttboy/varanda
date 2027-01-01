@@ -419,7 +419,9 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let tasks = Runtime::new().unwrap();
     let _media = Media::start();
     let program = [b"MZ".as_slice(), &[7; 300_000]].concat();
-    let (info, packed) = update::tests::published(9, &program);
+    let (mut info, packed) = update::tests::published(9, &program);
+    // O GitHub fora do ar: a versão vem do nosso servidor.
+    info["url"] = "https://127.0.0.1:9/mesinha.exe.gz".into();
     create_dir_all(program_folder()).unwrap();
     std::fs::write(program_folder().join("versao.json"), info.to_string()).unwrap();
     std::fs::write(program_folder().join("mesinha.exe.gz"), packed).unwrap();

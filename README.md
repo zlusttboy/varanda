@@ -13,7 +13,7 @@ O GitHub compila e testa a cada envio, na aba Actions. No fim de cada compilaç�
 
 As imagens também vão para o ramo `telas`, o que a compilação disse, para o ramo `saida`, e o programa pronto, para o ramo `programa`. Os três guardam só a última execução.
 
-Quando tudo passa, o ramo `no-ar` recebe o servidor com a última versão do app dentro. O Render publica esse ramo, e o app de cada um oferece a atualização. O número da versão é o da execução no GitHub e aparece em "Sobre a Mesinha".
+Quando tudo passa, o ramo `no-ar` recebe o servidor com a última versão do app dentro. O Render publica esse ramo, e o app de cada um oferece a atualização. O arquivo vem do ramo `programa`, aqui no GitHub, para não gastar o tráfego do Render; se não der, vem do próprio servidor. O número da versão é o da execução no GitHub e aparece em "Sobre a Mesinha".
 
 No texto do commit, `[servidor]` compila só o servidor e `[checar]` só procura erros, sem testar.
 

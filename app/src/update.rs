@@ -41,12 +41,15 @@ pub struct News {
     /// Tamanho do arquivo compactado, para a barra de progresso.
     pub packed: u64,
     sum: String,
+    /// De onde baixar sem gastar o tráfego do nosso servidor. O arquivo é conferido pela soma que ele deu.
+    pub url: Option<String>,
 }
 
 impl News {
     pub fn read(info: &Value, own: i64) -> Option<News> {
         let build = info["build"].as_i64().filter(|build| *build > own)?;
-        Some(News { build, packed: info["packed"].as_u64()?, sum: info["sha256"].as_str()?.to_owned() })
+        let url = info["url"].as_str().filter(|url| url.starts_with("https://")).map(str::to_owned);
+        Some(News { build, packed: info["packed"].as_u64()?, sum: info["sha256"].as_str()?.to_owned(), url })
     }
 
     // shortcut: a confiança é na conexão com o nosso servidor; assinar as versões se ele passar a ser cuidado por mais gente.
@@ -136,6 +139,12 @@ pub mod tests {
         assert_eq!((News::read(&info, 8), News::read(&info, i64::MAX), News::read(&json!({}), 1)), (None, None, None));
         let news = News::read(&info, 7).unwrap();
         assert_eq!(news.unpack(&packed).unwrap(), b"MZ versao nova");
+        let from = |url: &str| {
+            let mut info = info.clone();
+            info["url"] = url.into();
+            News::read(&info, 7).unwrap().url
+        };
+        assert_eq!((news.url.clone(), from("http://a.b/c"), from("https://a.b/c")), (None, None, Some("https://a.b/c".into())));
         assert!(news.unpack(&packed[..packed.len() - 4]).is_err());
         assert!(news.unpack(&published(8, b"MZ outra coisa").1).is_err());
         let (info, packed) = published(8, b"nem programa e");
