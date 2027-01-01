@@ -78,7 +78,7 @@ jobs:
         if: failure()
 
   servidor:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') && !contains(github.event.head_commit.message, '[fotos]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -107,7 +107,7 @@ jobs:
 
   # A mesma imagem que vai ao ar, com um banco igual ao do Turso.
   imagem:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') && !contains(github.event.head_commit.message, '[fotos]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -124,7 +124,7 @@ jobs:
 
   # Falhas de segurança já conhecidas nas bibliotecas.
   falhas:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') && !contains(github.event.head_commit.message, '[fotos]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -144,6 +144,7 @@ jobs:
           path: saida
 
   app:
+    # [fotos] roda só isto: as telas saem para conferência, e nada vai ao ar.
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
     if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: windows-latest
@@ -202,7 +203,7 @@ jobs:
   # Com [montar] na mensagem, só isto roda, e o programa não é guardado.
   # O programa pronto, ao mesmo tempo que os testes. Só é guardado se eles passarem.
   montar:
-    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[fotos]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:

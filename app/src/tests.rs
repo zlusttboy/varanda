@@ -1137,7 +1137,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         screen.home().invoke_wear(part.into(), value);
     }
     // Uma escolha atrás da outra vira um envio só, e a amiga recebe a última.
-    screen.until("guardar o visual", |_| list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| text(member, "look").contains("\"plate\":7")));
+    screen.until("guardar o visual", |_| view::list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| view::text(member, "look").contains("\"plate\":7")));
     let dress = screen.home().get_my_card().dress;
     assert_eq!((dress.font.as_str(), dress.frame, dress.ring, dress.plate, dress.inked, dress.glow), ("Segoe Script", code(1, OWN), code(3, OWN), find(Kind::Plate, 7).map(|(theme, color)| code(theme, color)).unwrap(), true, true));
     screen.photo("config-perfil", 1100, 1000);
@@ -1164,7 +1164,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_wear_set(set);
     let look = screen.home().get_look();
     assert_eq!((look.frame, look.ring, look.plate, look.effect), (set, set, set, set));
-    screen.until("guardar o conjunto", |_| list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| text(member, "look").contains(&format!("\"effect\":{set}"))));
+    screen.until("guardar o conjunto", |_| view::list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| view::text(member, "look").contains(&format!("\"effect\":{set}"))));
     for (shelf, name) in ["conjunto", "foto", "placa", "efeito", "moldura"].into_iter().enumerate() {
         screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 112.0);
         screen.photo(&format!("enfeites-{name}"), 1440, 900);
