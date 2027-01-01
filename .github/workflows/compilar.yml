@@ -370,11 +370,13 @@ jobs:
           path: fonte
           persist-credentials: false
       - run: |
-          for parte in saida-servidor saida-peso saida-imagem saida-falhas; do gh run download "$RUN" -n "$parte" -D saida || true; done
+          # O GitHub às vezes falha ao entregar um arquivo que existe.
+          baixa() { for vez in 1 2 3; do gh run download "$RUN" -n "$1" -D "$2" && return; sleep 4; done; return 1; }
+          for parte in saida-servidor saida-peso saida-imagem saida-falhas; do baixa "$parte" saida || true; done
           # O programa pronto, só quando tudo do app passou.
-          if [ "$TESTES" = success ]; then gh run download "$RUN" -n mesinha-windows -D programa || true; fi
+          if [ "$TESTES" = success ]; then baixa mesinha-windows programa || true; fi
           for nome in telas saida programa; do
-            gh run download "$RUN" -n "$nome" -D "$nome" || [ -d "$nome" ] || continue
+            baixa "$nome" "$nome" || [ -d "$nome" ] || continue
             (
               cd "$nome"
               git init -q -b "$nome"
