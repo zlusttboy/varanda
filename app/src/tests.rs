@@ -80,6 +80,8 @@ struct Screen {
     app: AppWindow,
     window: Rc<MinimalSoftwareWindow>,
     queue: Queue,
+    /// O último desenho medido: só o que muda é refeito nele.
+    canvas: RefCell<Vec<Rgb8Pixel>>,
 }
 
 impl Screen {
@@ -133,6 +135,20 @@ impl Screen {
     /// Salva a tela em `target/telas`, que o GitHub guarda para conferência.
     fn photo(&self, name: &str, width: u32, height: u32) {
         self.photo_of(&self.window, name, width, height);
+    }
+
+    /// Milésimos de um desenho da janela principal, do tamanho em que ela está.
+    fn time(&self, kind: RepaintBufferType) -> f32 {
+        let size = self.window.size();
+        let mut pixels = self.canvas.borrow_mut();
+        pixels.resize((size.width * size.height) as usize, Rgb8Pixel::default());
+        let start = Instant::now();
+        self.window.draw_if_needed(|renderer| {
+            renderer.set_repaint_buffer_type(kind);
+            renderer.render(&mut pixels, size.width as usize);
+            renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        });
+        start.elapsed().as_secs_f32() * 1000.0
     }
 
     fn photo_of(&self, window: &MinimalSoftwareWindow, name: &str, width: u32, height: u32) {
@@ -437,7 +453,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let mesinha = Mesinha::connect(&app, Api::new(&server.1).unwrap(), tasks.handle().clone());
     // O Windows do GitHub pede menos movimento; as fotos mostram como é nos outros.
     app.global::<Home>().set_still(false);
-    let screen = Screen { app, window, queue };
+    let screen = Screen { app, window, queue, canvas: RefCell::default() };
     // Avisos que o Windows mostraria.
     let alerts: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
     let shown = alerts.clone();
@@ -1165,6 +1181,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let look = screen.home().get_look();
     assert_eq!((look.frame, look.ring, look.plate, look.effect), (set, set, set, set));
     screen.until("guardar o conjunto", |_| view::list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| view::text(member, "look").contains(&format!("\"effect\":{set}"))));
+    screen.window.set_size(PhysicalSize::new(1440, 900));
+    (0..3).for_each(|_| screen.turn());
     for (shelf, name) in ["conjunto", "foto", "placa", "efeito", "moldura"].into_iter().enumerate() {
         screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 144.0);
         screen.photo(&format!("enfeites-{name}"), 1440, 900);
@@ -1177,24 +1195,37 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     let before = drawn(&screen.home());
     screen.until("os enfeites andarem", |home| home.get_beat() > beat + 2);
     assert_eq!((before.width(), before.height()), (372, 420));
-    // Quantos quadros por segundo a vitrine inteira anda, só para conferência.
-    let size = screen.window.size();
-    let mut pixels = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
-    let (start, first, mut spent) = (Instant::now(), screen.home().get_beat(), Duration::ZERO);
-    while start.elapsed() < Duration::from_secs(2) {
-        screen.turn();
-        let draw = Instant::now();
-        if screen.window.draw_if_needed(|renderer| drop(renderer.render(&mut pixels, size.width as usize))) {
-            spent += draw.elapsed();
-        }
-        sleep(Duration::from_millis(1));
-    }
-    let beats = (screen.home().get_beat() - first).max(1) as f32;
+    // Quanto custa mostrar cada aba: a tela toda, e só o que mudou, como na janela de verdade.
     let reports = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
     create_dir_all(reports).unwrap();
-    let report = format!("vitrine {}x{}: {:.0} quadros por segundo, {:.1} ms para mostrar cada um, {} enfeites por vez\n", size.width, size.height, beats / 2.0, spent.as_secs_f32() * 1000.0 / beats, mesinha.wearing());
+    let mut report = String::new();
     assert!((5..40).contains(&mesinha.wearing()), "a vitrine desenha o que está fora da vista: {}", mesinha.wearing());
+    screen.home().set_still(true);
+    screen.until("os enfeites pararem", |home| { let beat = home.get_beat(); sleep(Duration::from_millis(120)); screen.turn(); home.get_beat() == beat });
+    for (shelf, name) in ["conjunto", "foto", "placa", "efeito", "moldura", "perfil", "conversa"].into_iter().enumerate() {
+        match shelf {
+            5 => screen.home().invoke_open_panel(Panel::Me, 0),
+            6 => screen.home().invoke_close_panel(),
+            _ => screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 144.0),
+        }
+        // As trocas de cor e de aba terminam antes.
+        for _ in 0..20 {
+            screen.turn();
+            screen.time(RepaintBufferType::NewBuffer);
+            sleep(Duration::from_millis(20));
+        }
+        let least = |times: &mut dyn FnMut() -> f32| (0..8).map(|_| times()).fold(f32::MAX, f32::min);
+        let beat = || { let home = screen.home(); home.set_beat(home.get_beat().wrapping_add(1)); };
+        let whole = least(&mut || { screen.app.window().request_redraw(); screen.time(RepaintBufferType::NewBuffer) });
+        let moved = least(&mut || { beat(); screen.time(RepaintBufferType::NewBuffer) });
+        screen.time(RepaintBufferType::ReusedBuffer);
+        let part = least(&mut || { beat(); screen.time(RepaintBufferType::ReusedBuffer) });
+        report += &format!("{name}: {whole:.1} ms a tela parada, {moved:.1} ms com os enfeites mudando, {part:.1} ms só o que mudou\n");
+    }
     std::fs::write(format!("{reports}/enfeites.txt"), report).unwrap();
+    screen.home().set_still(false);
+    screen.home().invoke_open_panel(Panel::Outfit, 0);
+    screen.turn();
     let ring = screen.home().invoke_ring(1, 0);
     assert_eq!(ring.code, set);
     screen.home().invoke_wear_set(0);
