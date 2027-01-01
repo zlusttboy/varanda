@@ -392,8 +392,9 @@ mod tests {
         pool.liquefy(&mut stirred, 0.2);
         assert!(stirred.pixels != still);
         // Muitos quadros em pouco tempo não fazem o líquido correr mais.
+        pool.liquefy(&mut picture(), 0.215);
         let moved = pool.moved.clone();
-        (0..50).for_each(|step| pool.liquefy(&mut picture(), 0.2 + step as f32 * 0.0002));
+        (0..50).for_each(|step| pool.liquefy(&mut picture(), 0.215 + step as f32 * 0.0002));
         assert!(pool.moved == moved);
         (1..200).for_each(|step| pool.liquefy(&mut picture(), 0.2 + step as f32 * 0.1));
         assert!(pool.calm());

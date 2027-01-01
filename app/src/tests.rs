@@ -470,7 +470,16 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
             sleep(Duration::from_micros(200));
         }
         let rate = frames as f32 / start.elapsed().as_secs_f32();
-        report += &format!("fundo {scene}, {width}x{height}: {rate:.0} fps\n");
+        // Onde o tempo vai: calcular o fundo e pôr a janela inteira na tela.
+        let best = |work: &mut dyn FnMut()| (0..20).map(|_| { let start = Instant::now(); work(); start.elapsed().as_secs_f32() * 1000.0 }).fold(f32::MAX, f32::min);
+        let made = best(&mut || drop(crate::art::backdrop(scene as usize, width, height, 1.0, 20.0, true)));
+        let shown = best(&mut || {
+            screen.window.request_redraw();
+            screen.window.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, width as usize);
+            });
+        });
+        report += &format!("fundo {scene}, {width}x{height}: {rate:.0} fps, {made:.1} ms para calcular e {shown:.1} ms para mostrar\n");
         assert!(rate > 15.0, "{report}");
     }
     let kept = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");

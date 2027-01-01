@@ -9,6 +9,8 @@ use crate::glass;
 
 /// Sem saber a velocidade da tela, e a maior que se acompanha.
 const FRAMES: u32 = 240;
+/// O que se vê pelo vidro é borrado: 60 vezes por segundo bastam, mesmo em uma tela mais rápida.
+const FROST: Duration = Duration::from_millis(16);
 /// Quadros entre uma pergunta e outra da velocidade da tela: a janela pode ir para outro monitor.
 const ASK: u32 = 256;
 /// Lugares lembrados pelas setas da barra de título.
@@ -167,8 +169,14 @@ impl Mesinha {
         }
         let scene = self.settings.borrow().scene.max(0) as usize;
         let home = app.global::<Home>();
-        home.set_frost(home.get_frost().wrapping_add(1));
-        app.set_backdrop(art::backdrop(scene, size.width, size.height, app.window().scale_factor(), 20.0 + self.opened.elapsed().as_secs_f32()));
+        let drawn = app.get_backdrop().size();
+        let resized = (drawn.width, drawn.height) != (size.width, size.height);
+        let frost = resized || self.frosted.get().is_none_or(|at| at.elapsed() >= FROST);
+        app.set_backdrop(art::backdrop(scene, size.width, size.height, app.window().scale_factor(), 20.0 + self.opened.elapsed().as_secs_f32(), frost));
+        if frost {
+            self.frosted.set(Some(Instant::now()));
+            home.set_frost(home.get_frost().wrapping_add(1));
+        }
     }
 
     /// Guarda, borrado, o que está na tela agora: é o que o próximo painel de vidro mostra atrás.

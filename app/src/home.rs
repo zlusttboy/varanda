@@ -515,6 +515,8 @@ pub struct Mesinha {
     opened: Instant,
     /// O fundo da entrada está sendo animado.
     backdrop: Rc<Cell<bool>>,
+    /// Quando o vidro da entrada foi refeito.
+    frosted: Rc<Cell<Option<Instant>>>,
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
@@ -583,6 +585,7 @@ impl Mesinha {
             bell: Rc::default(),
             opened: Instant::now(),
             backdrop: Rc::default(),
+            frosted: Rc::default(),
             over: Rc::default(),
             faces: Rc::default(),
             motion: Rc::default(),

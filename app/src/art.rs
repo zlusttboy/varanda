@@ -300,8 +300,8 @@ pub fn ambience(seed: i32, width: f32, height: f32) -> Image {
     Image::from_rgb8(stretch(&from, width, height, true))
 }
 
-/// Um quadro do fundo da entrada. `scale` é quantos pontos da tela cabem em um do desenho.
-pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32) -> Image {
+/// Um quadro do fundo da entrada. `scale` é quantos pontos da tela cabem em um do desenho; `frost` troca também o que se vê pelo vidro.
+pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32, frost: bool) -> Image {
     let scene = scene.min(SCENES.len() - 1);
     let small = if scene == DOTS { (width as f32 / (3.0 * scale)).ceil() as u32 } else { WIDTHS[scene] }.max(2);
     let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
@@ -310,7 +310,9 @@ pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32) ->
     if scene == ETHER || scene == CHROME {
         shelter(&mut from);
     }
-    glass::freeze(Frost::under(&from, width));
+    if frost {
+        glass::freeze(Frost::under(&from, width));
+    }
     Image::from_rgb8(stretch(&from, width, height, scene != DOTS))
 }
 
@@ -591,9 +593,9 @@ mod tests {
     fn every_backdrop_moves_and_fills_the_window_quickly() {
         for (scene, name) in SCENES.iter().enumerate() {
             let start = std::time::Instant::now();
-            let first = backdrop(scene, 1440, 900, 1.0, 20.0).to_rgb8().unwrap();
+            let first = backdrop(scene, 1440, 900, 1.0, 20.0, true).to_rgb8().unwrap();
             let spent = start.elapsed();
-            let later = backdrop(scene, 1440, 900, 1.0, 24.0).to_rgb8().unwrap();
+            let later = backdrop(scene, 1440, 900, 1.0, 24.0, true).to_rgb8().unwrap();
             println!("fundo {name}: {:.1} ms", spent.as_secs_f32() * 1000.0);
             assert_eq!((first.width(), first.height()), (1440, 900));
             assert!(first.as_bytes() != later.as_bytes(), "{name} ficou parado");
@@ -605,7 +607,7 @@ mod tests {
     fn the_white_logo_shows_over_the_liquid_backdrops() {
         for scene in [ETHER, CHROME] {
             for time in 0..12 {
-                let picture = backdrop(scene, 1100, 720, 1.0, 20.0 + time as f32 * 5.0).to_rgb8().unwrap();
+                let picture = backdrop(scene, 1100, 720, 1.0, 20.0 + time as f32 * 5.0, true).to_rgb8().unwrap();
                 // Onde ficam as letras da marca.
                 let lights = (140..210).step_by(7).flat_map(|y| (345..765).step_by(7).map(move |x| y * 1100 + x)).map(|at| picture.as_slice()[at]);
                 let brightest = lights.map(|pixel| f32::from(pixel.r) * 0.3 + f32::from(pixel.g) * 0.59 + f32::from(pixel.b) * 0.11).fold(0.0, f32::max);
