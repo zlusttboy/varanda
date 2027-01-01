@@ -110,6 +110,12 @@ impl Mesinha {
         image
     }
 
+    /// Quantos enfeites estão sendo desenhados.
+    #[cfg(test)]
+    pub fn wearing(&self) -> usize {
+        self.outfit.borrow().shown.len()
+    }
+
     /// A janela voltou para a frente: quem estava parado anda de novo.
     pub(super) fn dress_up(&self) {
         let mut outfit = self.outfit.borrow_mut();

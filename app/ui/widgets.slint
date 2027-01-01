@@ -438,16 +438,23 @@ export component Sticker inherits Image {
 }
 
 /// Enfeite em movimento: 0 foto, 1 placa, 2 efeito e 3 moldura.
-export component Worn inherits Image {
+export component Worn inherits Rectangle {
     in property <int> kind;
     in property <int> code;
     in property <color> ink;
     /// Sobra de cada lado, na foto e na moldura; nos outros, o canto redondo.
     in property <length> room;
 
-    source: Home.worn(root.kind, root.code, root.width / 1px * Home.scale, root.height / 1px * Home.scale, root.room / 1px * Home.scale, root.ink, Home.beat);
-    image-fit: fill;
-    accessible-role: none;
+    // O lugar fixo tira a imagem da conta de tamanhos da tela: sem ele, cada quadro refazia a página e pedia até os enfeites fora da vista.
+    Image {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        source: Home.worn(root.kind, root.code, root.width / 1px * Home.scale, root.height / 1px * Home.scale, root.room / 1px * Home.scale, root.ink, Home.beat);
+        image-fit: fill;
+        accessible-role: none;
+    }
 }
 
 /// GIF ou figurinha. Anda só enquanto está à vista; fora isso, mostra `rest`.
