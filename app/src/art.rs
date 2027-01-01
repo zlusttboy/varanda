@@ -137,13 +137,13 @@ fn sketch(scene: usize, width: usize, height: usize, time: f32, seed: f32, ramp:
         SILK => {
             let folds = folds();
             each(width, height, |u, v| {
-            let u = u * wide + seed;
-            let (x, y) = (u * 0.87 - v * 0.5, u * 0.5 + v * 0.87 - u * 1.02);
-            let place = y * 1.95 + 0.30 * sine(x * 1.6 + t * 0.22) + 0.12 * sine(x * 3.1 - t * 0.17 + y * 2.0) + t * 0.03;
-            let fold = place - place.floor();
-            // Cada dobra sobe devagar e desce depressa, como tecido.
-            let light = folds[(fold * (folds.len() - 1) as f32) as usize];
-            shade(ramp, light * (0.72 + 0.28 * sine(x * 1.7 + place * 1.3 - t * 0.15)) * 1.02)
+                let u = u * wide + seed;
+                let (x, y) = (u * 0.87 - v * 0.5, u * 0.5 + v * 0.87 - u * 1.02);
+                let place = y * 1.95 + 0.30 * sine(x * 1.6 + t * 0.22) + 0.12 * sine(x * 3.1 - t * 0.17 + y * 2.0) + t * 0.03;
+                let fold = place - place.floor();
+                // Cada dobra sobe devagar e desce depressa, como tecido.
+                let light = folds[(fold * (folds.len() - 1) as f32) as usize];
+                shade(ramp, light * (0.72 + 0.28 * sine(x * 1.7 + place * 1.3 - t * 0.15)) * 1.02)
             })
         }
         EMBER => each(width, height, |u, v| {
