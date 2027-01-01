@@ -1,0 +1,25 @@
+[package]
+name = "varanda-servidor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "std"] }
+getrandom = "0.4"
+hex = "0.4"
+hmac = "0.13"
+# A mesma versão que o libsql já usa: serve só para falar com o LiveKit.
+hyper = { version = "0.14", default-features = false, features = ["client", "http1", "tcp"] }
+libsql = { version = "0.10.1", default-features = false, features = ["core", "remote", "tls"] }
+scrypt = { version = "0.12", default-features = false, features = ["alloc"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,48 @@
+[package]
+name = "varanda"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mesinha"
+path = "src/main.rs"
+
+[dependencies]
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+# Microfone e alto-falante.
+cpal = "0.18.2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Abrir e conferir uma versão nova. As mesmas que outras peças já usam.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.11"
+# Os enfeites animados do perfil.
+enfeites = { path = "../enfeites" }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+# Chamadas: conexão, corte de eco, vídeo e captura da tela.
+livekit = { version = "0.15.0", features = ["native-tls"] }
+# A rede que separa a voz do barulho, na opção Voz isolada. Sem os programas que vêm com ela.
+nnnoiseless = { version = "0.5.2", default-features = false }
+# Divide o desenho dos fundos e do vidro entre os núcleos. Já vem com o compilador das telas.
+rayon = "1.12"
+reqwest = { version = "0.13.5", default-features = false, features = ["cookies", "json", "native-tls"] }
+rfd = { version = "0.18", default-features = false }
+serde_json = "1"
+# Só o desenho pelo processador: abre mais leve e não carrega a placa de vídeo.
+slint = { version = "1.19.1", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "renderer-software", "std", "unstable-winit-030"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+# Câmera, som dos programas, tecla de falar, ícone ao lado do relógio e avisos. A mesma versão que o cpal usa.
+windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# O mesmo que o `windows` usa por dentro; o `implement` precisa dele pelo nome.
+windows-core = "0.62"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+png = "0.18"
