@@ -1972,14 +1972,14 @@ async fn each_person_dresses_their_own_card_and_the_others_see_it() {
     let mut live = Live::open(&address, ana, None).await.unwrap();
     let put = async |path: &str, data: &[u8]| home.bytes("PUT", owner, path, data.to_vec()).await.0;
     assert_eq!((put("/api/me/avatar", b"GIF89a rosto").await, put("/api/me/banner", PNG).await), (200, 200));
-    let look = json!({ "top": "#FF00AA", "bottom": "", "font": 3, "frame": 2, "estranho": "<script>" });
+    let look = json!({ "top": "#FF00AA", "bottom": "", "font": 3, "frame": 2, "effect": 612, "estranho": "<script>" });
     let me = server.must("PATCH", "/api/me", owner, json!({ "look": look })).await["user"].clone();
     let kept: Value = serde_json::from_str(me["look"].as_str().unwrap()).unwrap();
-    assert_eq!(kept, json!({ "top": "#ff00aa", "font": 3, "frame": 2 }));
+    assert_eq!(kept, json!({ "top": "#ff00aa", "font": 3, "frame": 2, "effect": 612 }));
     live.until("person.changed", |event| event["look"] == me["look"] && event["banner"] == me["banner"] && event["moving"] == me["avatar"]).await;
     let seen = home.space(ana).await["members"].as_array().unwrap().iter().find(|member| member["id"] == 1).unwrap().clone();
     assert_eq!((&seen["look"], &seen["banner"], &seen["moving"]), (&me["look"], &me["banner"], &me["avatar"]));
-    for bad in [json!([]), json!({ "font": 99 }), json!({ "top": "red" }), json!({ "ink": "#12345" })] {
+    for bad in [json!([]), json!({ "font": 99 }), json!({ "ring": 5000 }), json!({ "effect": -1 }), json!({ "top": "red" }), json!({ "ink": "#12345" })] {
         assert_eq!(server.status("PATCH", "/api/me", owner, json!({ "look": bad })).await, 400);
     }
     // A capa trocada ou tirada não fica no banco.

@@ -3,7 +3,7 @@
 use image::RgbaImage;
 
 use super::*;
-use crate::{art, trims};
+use crate::{RingItem, art};
 
 /// De quem é a imagem. A tela usa a posição.
 #[derive(Clone, Copy)]
@@ -21,6 +21,8 @@ pub(super) struct Faces {
     chosen: [HashMap<i64, String>; 5],
     /// Endereços das que são GIF.
     moving: HashSet<String>,
+    /// O enfeite da foto de quem tem um.
+    rings: HashMap<i64, RingItem>,
     /// Vazias enquanto não chegam.
     images: HashMap<String, Option<Rc<RgbaImage>>>,
     /// Já no tamanho da tela.
@@ -118,8 +120,9 @@ impl State {
     }
 
     /// `cards`: de quem o cartão está à vista. As capas são pesadas, e só essas são baixadas.
-    fn chosen(&self, cards: &[i64]) -> ([HashMap<i64, String>; 5], HashSet<String>) {
+    fn chosen(&self, cards: &[i64]) -> ([HashMap<i64, String>; 5], HashSet<String>, HashMap<i64, RingItem>) {
         let (mut people, mut banners, mut moving) = (HashMap::new(), HashMap::new(), HashSet::new());
+        let mut rings = HashMap::new();
         // Quem escreveu e já saiu só está na mensagem; as listas são mais novas.
         for message in self.main.messages.iter().chain(&self.aside.messages) {
             if let Some(avatar) = message["author_avatar"].as_str() {
@@ -133,6 +136,10 @@ impl State {
                 Some(avatar) => people.insert(id(person), avatar.to_owned()),
                 None => people.remove(&id(person)),
             };
+            if !text(person, "look").is_empty() {
+                let dress = view::dress(person);
+                rings.insert(id(person), RingItem { code: dress.ring, tint: dress.tint });
+            }
             if let Some(banner) = person["banner"].as_str().filter(|_| cards.contains(&id(person))) {
                 banners.insert(id(person), banner.to_owned());
             }
@@ -144,7 +151,7 @@ impl State {
         };
         let icons = named(&self.spaces.iter().collect::<Vec<_>>(), "icon");
         let emojis = named(&list(&self.detail, "emojis").iter().collect::<Vec<_>>(), "image");
-        ([people, icons, named(&[space], "cover"), emojis, banners], moving)
+        ([people, icons, named(&[space], "cover"), emojis, banners], moving, rings)
     }
 }
 
@@ -169,9 +176,8 @@ impl Mesinha {
         home.on_banner(move |person, width, height, radius, _| faces.borrow_mut().cut(Kind::Banner, person.into(), width, height, radius).unwrap_or_default());
         let faces = self.faces.clone();
         home.on_lively(move |banner, person, _| faces.borrow().moving(if banner { Kind::Banner } else { Kind::Person }, person.into()).is_some());
-        home.on_trim(|kind, width, height, room, radius, ink| trims::frame(kind, width, height, room, radius, ink));
-        home.on_halo(|kind, size, room, ink| trims::ring(kind, size, room, ink));
-        home.on_plate(|kind, seed, width, height, radius| trims::plate(kind, seed, width, height, radius));
+        let faces = self.faces.clone();
+        home.on_ring(move |person, _| faces.borrow().rings.get(&person.into()).cloned().unwrap_or_default());
     }
 
     /// Confere quem trocou de foto e busca as que faltam.
@@ -180,7 +186,7 @@ impl Mesinha {
         self.home(|home| {
             match home.get_panel() {
                 Panel::Person => cards.push(home.get_target().into()),
-                Panel::Me => cards.push(home.get_me().into()),
+                Panel::Me | Panel::Outfit => cards.push(home.get_me().into()),
                 _ => {}
             }
             if home.get_with_peer() {
@@ -189,8 +195,9 @@ impl Mesinha {
         });
         let missing: Vec<String> = {
             let (state, mut faces) = (self.state.borrow(), self.faces.borrow_mut());
-            let (chosen, moving) = state.chosen(&cards);
-            if faces.chosen != chosen || faces.moving != moving {
+            let (chosen, moving, rings) = state.chosen(&cards);
+            if faces.chosen != chosen || faces.moving != moving || faces.rings != rings {
+                faces.rings = rings;
                 faces.chosen = chosen;
                 faces.moving = moving;
                 faces.version += 1;

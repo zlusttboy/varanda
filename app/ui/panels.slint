@@ -1,8 +1,8 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
-import { Home, Panel, PersonItem, ResultItem } from "home.slint";
+import { CharmItem, Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { ProfileCard } from "card.slint";
-import { Avatar, Bars, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
+import { Name, ProfileCard } from "card.slint";
+import { Avatar, Bars, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, Seek, SpaceTile, Sticker, Worn } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -2432,7 +2432,7 @@ component Me inherits Page {
         }
 
         VerticalLayout {
-            width: root.beside ? root.room - 372px : root.room;
+            width: root.beside ? root.room - 396px : root.room;
             alignment: start;
             spacing: 16px;
 
@@ -2529,25 +2529,308 @@ component Me inherits Page {
         toggled => { Home.wear("glow", Home.look.glow ? 0 : 1); }
     }
 
-    Choice {
-        label: "Moldura do cartão";
-        options: Home.trims;
-        index: Home.look.frame;
-        picked(index) => { Home.wear("frame", index); }
+    Actions {
+        alignment: start;
+
+        Button {
+            plain: true;
+            text: "Escolher enfeites";
+            clicked => { Home.open-panel(Panel.outfit, 0); }
+        }
+    }
+}
+
+/// Um tema na vitrine, já em movimento. `shelf`: 0 conjunto, 1 foto, 2 placa, 3 efeito e 4 moldura.
+component Charm inherits RowButton {
+    in property <CharmItem> item;
+    in property <int> shelf;
+    in property <int> chosen;
+    property <bool> worn: root.chosen >= root.item.code && root.chosen < root.item.code + Home.charm-colors;
+    out property <int> code: root.worn ? root.chosen : root.item.code;
+    property <color> ink: Home.my-card.dress.tint;
+    property <length> middle: root.height - 30px;
+
+    inside: true;
+    selected: root.worn;
+    label: root.item.name;
+    accessible-checkable: true;
+    accessible-checked: root.worn;
+
+    if root.worn: Rectangle {
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
     }
 
-    Choice {
-        label: "Enfeite da foto";
-        options: Home.trims;
-        index: Home.look.ring;
-        picked(index) => { Home.wear("ring", index); }
+    // O cartão em miniatura.
+    if root.shelf == 0 || root.shelf >= 3: Rectangle {
+        property <length> around: root.shelf == 3 ? 0px : root.shelf == 4 ? 20px : 12px;
+
+        x: root.shelf == 0 ? 8px : (root.width - self.width) / 2;
+        y: 8px;
+        width: root.shelf == 0 ? 108px : min(160px, root.width - 16px);
+        height: root.shelf == 0 ? 132px : root.middle - 10px;
+
+        Rectangle {
+            x: parent.around;
+            y: parent.around;
+            width: parent.width - parent.around * 2;
+            height: parent.height - parent.around * 2;
+            border-radius: 9px;
+            background: #17171c;
+
+            if root.shelf != 4: Worn {
+                width: 100%;
+                height: 100%;
+                kind: 2;
+                code: root.code;
+                ink: root.ink;
+                room: 9px;
+            }
+        }
+
+        if root.shelf != 3: Worn {
+            width: 100%;
+            height: 100%;
+            kind: 3;
+            code: root.code;
+            ink: root.ink;
+            room: parent.around;
+        }
     }
 
-    Choice {
-        label: "Placa na lista de membros";
-        options: Home.plates;
-        index: Home.look.plate;
-        picked(index) => { Home.wear("plate", index); }
+    if root.shelf <= 1: Rectangle {
+        property <length> size: root.shelf == 0 ? 52px : 72px;
+
+        x: root.shelf == 0 ? root.width - self.width - 14px : (root.width - self.width) / 2;
+        y: root.shelf == 0 ? 58px : (root.middle - self.height) / 2 + 4px;
+        width: self.size;
+        height: self.size;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: Home.portrait(Home.me, self.width / 1px * Home.scale, Home.faces);
+            accessible-role: none;
+        }
+
+        Worn {
+            x: -self.room;
+            y: -self.room;
+            width: parent.size + self.room * 2;
+            height: self.width;
+            kind: 0;
+            code: root.code;
+            ink: root.ink;
+            room: parent.size * 0.24;
+        }
+    }
+
+    if root.shelf == 0 || root.shelf == 2: Rectangle {
+        x: 8px;
+        y: root.shelf == 0 ? 146px : 8px;
+        width: root.width - 16px;
+        height: root.shelf == 0 ? 30px : 46px;
+        border-radius: 8px;
+        background: #17171c;
+
+        Worn {
+            width: 100%;
+            height: 100%;
+            kind: 1;
+            code: root.code;
+            ink: root.ink;
+            room: 8px;
+        }
+    }
+
+    Text {
+        x: 8px;
+        y: root.height - 26px;
+        width: parent.width - 16px;
+        text: root.item.name;
+        color: root.worn ? Theme.text : Theme.channel;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+/// A própria linha, como aparece na lista de membros.
+component Preview inherits Rectangle {
+    height: 46px;
+    border-radius: 8px;
+    background: Theme.shutter;
+
+    if Home.look.plate != 0: Worn {
+        width: 100%;
+        height: 100%;
+        kind: 1;
+        code: Home.look.plate;
+        ink: Home.my-card.dress.tint;
+        room: 8px;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 16px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Avatar {
+                width: 32px;
+                height: 32px;
+                person: Home.me;
+                name: Home.my-name;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            Name {
+                text: Home.my-name;
+                dress: Home.my-card.dress;
+                ink: Home.my-card.dress.inked ? Home.my-card.dress.ink : Theme.text;
+            }
+        }
+    }
+}
+
+/// A vitrine dos enfeites, com a própria pessoa vestindo ao lado.
+component Outfit inherits Page {
+    title: "Enfeites";
+    /// Quanto a página já rolou, e a altura que aparece dela.
+    in property <length> scrolled;
+    in property <length> seen;
+    property <bool> beside: root.room >= 680px;
+    property <length> wide: root.beside ? root.room - 396px : root.room;
+    property <int> shelf;
+    property <int> group;
+    property <string> words;
+    property <[CharmItem]> items: Home.charms(root.group, root.words);
+    property <int> across: max(1, floor((root.wide + 8px) / (root.shelf == 2 ? 240px : 168px)));
+    property <length> cell: (root.wide - 8px * (root.across - 1)) / root.across;
+    property <length> tall: [210px, 156px, 88px, 236px, 236px][root.shelf];
+    /// O conjunto só conta quando os quatro são iguais.
+    property <int> chosen: root.shelf == 1 ? Home.look.ring : root.shelf == 2 ? Home.look.plate : root.shelf == 3 ? Home.look.effect : root.shelf == 4 ? Home.look.frame
+        : Home.look.ring == Home.look.plate && Home.look.ring == Home.look.effect && Home.look.ring == Home.look.frame ? Home.look.ring : 0;
+    property <int> first: root.chosen - mod(root.chosen - 100, Home.charm-colors);
+
+    function put(code: int) {
+        if (root.shelf == 0) {
+            Home.wear-set(code);
+        } else {
+            Home.wear(root.shelf == 1 ? "ring" : root.shelf == 2 ? "plate" : root.shelf == 3 ? "effect" : "frame", code);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 24px;
+        alignment: start;
+
+        if root.beside: Rectangle {
+            width: 372px;
+            // Acompanha a rolagem: dá para experimentar sem perder a prévia de vista.
+            shown := VerticalLayout {
+                y: self.preferred-height + 24px > root.seen ? 0px : max(0px, min(parent.height - self.preferred-height, root.scrolled - 64px));
+                width: 100%;
+                height: self.preferred-height;
+                spacing: 8px;
+
+                ProfileCard {
+                    card: Home.my-card;
+                }
+
+                Preview { }
+            }
+        }
+
+        VerticalLayout {
+            width: root.wide;
+            alignment: start;
+            spacing: 16px;
+
+            if !root.beside: HorizontalLayout {
+                alignment: center;
+
+                ProfileCard {
+                    card: Home.my-card;
+                }
+            }
+
+            Segment {
+                options: ["Conjunto", "Foto", "Placa", "Efeito", "Moldura"];
+                index: root.shelf;
+                picked(index) => { root.shelf = index; }
+            }
+
+            Seek {
+                label: "Buscar enfeite";
+                edited => { root.words = self.text; }
+            }
+
+            Choice {
+                label: "Coleção";
+                options: Home.charm-groups;
+                index: root.group;
+                picked(index) => { root.group = index; }
+            }
+
+            if root.chosen != 0: HorizontalLayout {
+                spacing: 12px;
+
+                FlexboxLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+
+                    for tone[index] in Home.charm-tones(root.chosen): Swatch {
+                        label: "Cor " + (index + 1) + " do enfeite";
+                        color: tone;
+                        selected: root.chosen == root.first + index;
+                        clicked => { root.put(root.first + index); }
+                    }
+
+                    Swatch {
+                        label: "A cor do seu nome";
+                        color: Home.my-card.dress.tint;
+                        selected: root.chosen == root.first + Home.charm-colors - 1;
+                        clicked => { root.put(root.first + Home.charm-colors - 1); }
+                    }
+                }
+
+                Button {
+                    plain: true;
+                    height: 36px;
+                    text: "Tirar";
+                    clicked => { root.put(0); }
+                }
+            }
+
+            if root.items.length == 0: Remark {
+                text: "Nenhum enfeite com esse nome.";
+            }
+
+            Rectangle {
+                height: ceil(root.items.length / root.across) * (root.tall + 8px);
+
+                for item[index] in root.items: Charm {
+                    x: mod(index, root.across) * (root.cell + 8px);
+                    y: floor(index / root.across) * (root.tall + 8px);
+                    width: root.cell;
+                    height: root.tall;
+                    item: item;
+                    shelf: root.shelf;
+                    chosen: root.chosen;
+                    clicked => { root.put(self.code); }
+                }
+            }
+        }
     }
 }
 
@@ -3258,7 +3541,7 @@ component Gap inherits VerticalLayout {
 /// Todas as configurações: o menu ao lado e a parte escolhida. `Home.panel` diz qual é ela.
 component Settings inherits Rectangle {
     property <Panel> page: Home.panel;
-    property <length> room: min(680px, root.width - 236px - 128px);
+    property <length> room: min(root.page == Panel.outfit ? 1140px : 680px, root.width - 236px - 128px);
 
     background: Theme.wall.with-alpha(1);
     init => { keys.focus(); }
@@ -3310,6 +3593,7 @@ component Settings inherits Rectangle {
                 accessible-role: list;
 
                 Stop { label: "Perfil"; page: Panel.me; }
+                Stop { label: "Enfeites"; page: Panel.outfit; }
                 Stop { label: "Conta"; page: Panel.account; }
                 Stop { label: "Privacidade"; page: Panel.privacy; }
                 Gap { }
@@ -3347,6 +3631,11 @@ component Settings inherits Rectangle {
                     alignment: start;
 
                     if root.page == Panel.me: Me { room: root.room; }
+                    if root.page == Panel.outfit: Outfit {
+                        room: root.room;
+                        scrolled: -view.content-y;
+                        seen: view.height;
+                    }
                     if root.page == Panel.account: Account { room: root.room; }
                     if root.page == Panel.privacy: Privacy { room: root.room; }
                     if root.page == Panel.looks: Looks { room: root.room; }
@@ -3374,7 +3663,7 @@ component Settings inherits Rectangle {
 }
 
 export component Panels inherits Rectangle {
-    if Home.panel == Panel.me || Home.panel == Panel.account || Home.panel == Panel.privacy || Home.panel == Panel.looks || Home.panel == Panel.reading || Home.panel == Panel.access
+    if Home.panel == Panel.me || Home.panel == Panel.outfit || Home.panel == Panel.account || Home.panel == Panel.privacy || Home.panel == Panel.looks || Home.panel == Panel.reading || Home.panel == Panel.access
         || Home.panel == Panel.voice || Home.panel == Panel.cues || Home.panel == Panel.keys || Home.panel == Panel.streamer || Home.panel == Panel.system || Home.panel == Panel.about: Settings { }
     if Home.panel == Panel.new-space: NewSpace { }
     if Home.panel == Panel.join: Join { }

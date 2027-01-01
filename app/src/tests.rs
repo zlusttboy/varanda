@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use enfeites::{Kind, OWN, THEMES, code, find};
 use futures_util::StreamExt;
 use livekit::options::TrackPublishOptions;
 use livekit::prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
@@ -1134,10 +1135,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("pôr a capa", |home| home.invoke_pictured(3, 1, 0) && !home.get_busy());
     for (part, value) in [("top", 5), ("bottom", 8), ("ink", 6), ("font", 1), ("glow", 1), ("frame", 2), ("ring", 4), ("plate", 7)] {
         screen.home().invoke_wear(part.into(), value);
-        screen.until("vestir", |home| !home.get_busy());
     }
+    // Uma escolha atrás da outra vira um envio só, e a amiga recebe a última.
+    screen.until("guardar o visual", |_| list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| text(member, "look").contains("\"plate\":7")));
     let dress = screen.home().get_my_card().dress;
-    assert_eq!((dress.font.as_str(), dress.frame, dress.ring, dress.plate, dress.inked, dress.glow), ("Segoe Script", 2, 4, 7, true, true));
+    assert_eq!((dress.font.as_str(), dress.frame, dress.ring, dress.plate, dress.inked, dress.glow), ("Segoe Script", code(1, OWN), code(3, OWN), find(Kind::Plate, 7).map(|(theme, color)| code(theme, color)).unwrap(), true, true));
     screen.photo("config-perfil", 1100, 1000);
     screen.photo("config-perfil-estreita", 800, 660);
     let key = "rosto:1:80@cartao";
@@ -1146,9 +1148,38 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     for (frame, name) in ["neon", "espinhos", "derretendo", "chamas", "cristais", "nuvens"].into_iter().enumerate() {
         looks(json!({ "top": "#1e3a8a", "bottom": "#0b0b0c", "ink": "#0ea5e9", "frame": frame + 1, "ring": frame + 1, "plate": 3, "font": 4 }));
         screen.home().invoke_open_panel(Panel::Person, 2);
-        screen.until("ver o cartão dela", |home| home.get_person_card().dress.frame == frame as i32 + 1);
+        screen.until("ver o cartão dela", |home| home.get_person_card().dress.frame == code(frame, OWN));
         screen.photo(&format!("cartao-{name}"), 1100, 900);
     }
+    // Cada tema por inteiro, no cartão dela.
+    for name in ["Roseiral", "Gatinho", "Portal", "Caveira em chamas", "Pisca-pisca"] {
+        let set = code(THEMES.iter().position(|theme| theme.name == name).unwrap(), 0);
+        looks(json!({ "top": "#1e3a8a", "bottom": "#0b0b0c", "frame": set, "ring": set, "plate": set, "effect": set }));
+        screen.until("ver o conjunto dela", |home| home.get_person_card().dress.effect == set);
+        screen.photo(&format!("conjunto-{name}"), 1100, 900);
+    }
+    // A vitrine: prévia ao vivo, um conjunto de uma vez e tudo em movimento.
+    screen.home().invoke_open_panel(Panel::Outfit, 0);
+    let set = code(10, 0);
+    screen.home().invoke_wear_set(set);
+    let look = screen.home().get_look();
+    assert_eq!((look.frame, look.ring, look.plate, look.effect), (set, set, set, set));
+    screen.until("guardar o conjunto", |_| list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| text(member, "look").contains(&format!("\"effect\":{set}"))));
+    for (shelf, name) in ["conjunto", "foto", "placa", "efeito", "moldura"].into_iter().enumerate() {
+        screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 112.0);
+        screen.photo(&format!("enfeites-{name}"), 1440, 900);
+    }
+    screen.photo("enfeites-estreita", 800, 660);
+    let (beat, tint) = (screen.home().get_beat(), slint::Color::from_rgb_u8(255, 0, 0));
+    let drawn = |home: &Home| home.invoke_worn(3, set, 372.0, 420.0, 36.0, tint, 0).to_rgba8_premultiplied().unwrap();
+    let before = drawn(&screen.home());
+    screen.until("os enfeites andarem", |home| home.get_beat() > beat + 2);
+    assert_eq!((before.width(), before.height()), (372, 420));
+    let ring = screen.home().invoke_ring(1, 0);
+    assert_eq!(ring.code, set);
+    screen.home().invoke_wear_set(0);
+    assert_eq!(screen.home().get_look().effect, 0);
+    screen.until("tirar os enfeites", |home| home.invoke_ring(1, 0).code == 0);
     screen.home().invoke_close_panel();
     mesinha.use_wall(&art);
     screen.until("pôr o fundo", |home| home.get_wall() == 9 && home.get_wallpaper().size().width > 0);

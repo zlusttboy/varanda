@@ -4,11 +4,13 @@ use image::RgbaImage;
 
 use super::*;
 use crate::settings::wallpaper;
-use crate::trims::{FONTS, TONES, TRIMS};
+use crate::trims::{FONTS, TONES};
 use crate::art;
 
 /// Espera o tamanho da janela assentar antes de refazer o fundo.
 const SETTLE: Duration = Duration::from_millis(180);
+/// Espera a pessoa parar de experimentar antes de guardar.
+const FITTED: Duration = Duration::from_millis(450);
 /// Fundo guardado: maior que isto só ocuparia memória.
 const LARGEST: (u32, u32) = (2560, 1440);
 
@@ -24,8 +26,6 @@ impl Mesinha {
     pub(super) fn bind_dressing(&self, home: &Home) {
         let names = |rows: &mut dyn Iterator<Item = &'static str>| ModelRc::new(rows.map(SharedString::from).collect::<VecModel<_>>());
         home.set_fonts(names(&mut FONTS.iter().map(|(label, _)| *label)));
-        home.set_trims(names(&mut TRIMS.iter().copied()));
-        home.set_plates(names(&mut ["Nenhuma"].into_iter().chain(art::SCENES)));
         home.set_walls(names(&mut ["Nenhum"].into_iter().chain(art::SCENES).chain(["Sua imagem"])));
         home.set_tones(ModelRc::new(TONES.iter().map(|hex| view::color(hex)).collect::<VecModel<_>>()));
         let this = self.clone();
@@ -49,16 +49,60 @@ impl Mesinha {
 
     /// Muda uma parte do visual. Nas cores, 0 é a de sempre.
     fn wear_part(&self, part: &str, value: i32) {
-        let mut look: Value = {
-            let state = self.state.borrow();
-            serde_json::from_str(text(&state.mine, "look")).unwrap_or_else(|_| json!({}))
-        };
-        look[part] = if ["top", "bottom", "ink"].contains(&part) {
+        let value = if ["top", "bottom", "ink"].contains(&part) {
             (value as usize).checked_sub(1).and_then(|index| TONES.get(index)).copied().unwrap_or_default().into()
         } else {
             value.into()
         };
-        self.change_me(json!({ "look": look }), false);
+        self.wear_parts(&[(part, value)]);
+    }
+
+    /// Veste na hora e guarda quando a pessoa para de mexer. Se não der para guardar, volta ao que estava.
+    pub(super) fn wear_parts(&self, parts: &[(&str, Value)]) {
+        let look = {
+            let mut state = self.state.borrow_mut();
+            let before = text(&state.mine, "look").to_owned();
+            let mut look: Value = serde_json::from_str(&before).unwrap_or_else(|_| json!({}));
+            parts.iter().for_each(|(part, value)| look[*part] = value.clone());
+            let mut fitting = self.fitting.borrow_mut();
+            fitting.0 += 1;
+            fitting.1.get_or_insert(before);
+            let me = state.me;
+            state.wear(me, &json!({ "look": look.to_string() }));
+            look
+        };
+        self.show_me();
+        self.fetch_faces();
+        let (this, turn) = (self.clone(), self.fitting.borrow().0);
+        Timer::single_shot(FITTED, move || {
+            if this.fitting.borrow().0 != turn {
+                return;
+            }
+            let saver = this.clone();
+            this.spawn(async move {
+                let reply = saver.call(Method::PATCH, "/api/me".into(), json!({ "look": look })).await;
+                // Mexeu de novo enquanto guardava: vale a próxima.
+                if saver.fitting.borrow().0 != turn {
+                    return;
+                }
+                let before = saver.fitting.borrow_mut().1.take().unwrap_or_default();
+                let news = match &reply {
+                    Ok(reply) => reply["user"].clone(),
+                    Err(_) => json!({ "look": before }),
+                };
+                {
+                    let mut state = saver.state.borrow_mut();
+                    let me = state.me;
+                    state.wear(me, &news);
+                }
+                saver.show_me();
+                saver.fetch_faces();
+                saver.paint();
+                if let Err(message) = reply {
+                    saver.tell(&message);
+                }
+            });
+        });
     }
 
     /// Posição de cada escolha da própria pessoa, para os ajustes.
@@ -66,17 +110,19 @@ impl Mesinha {
         let look: Value = serde_json::from_str(text(mine, "look")).unwrap_or_default();
         let tone = |part: &str| look[part].as_str().and_then(|hex| TONES.iter().position(|tone| *tone == hex)).map_or(0, |index| index as i32 + 1);
         let pick = |part: &str| look[part].as_i64().unwrap_or(0) as i32;
+        let card = view::card(mine, &Value::Null, true);
         home.set_look(LookItem {
             top: tone("top"),
             bottom: tone("bottom"),
             ink: tone("ink"),
             font: pick("font"),
             glow: pick("glow") == 1,
-            frame: pick("frame"),
-            ring: pick("ring"),
-            plate: pick("plate"),
+            frame: card.dress.frame,
+            ring: card.dress.ring,
+            plate: card.dress.plate,
+            effect: card.dress.effect,
         });
-        home.set_my_card(view::card(mine, &Value::Null, true));
+        home.set_my_card(card);
     }
 
     /// Recado mandado direto do cartão.

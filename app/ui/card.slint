@@ -1,6 +1,6 @@
 import { CardItem, DressItem, Home } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Moving } from "widgets.slint";
+import { Avatar, Moving, Worn } from "widgets.slint";
 
 /// Nome com a letra, a cor e o brilho que a pessoa escolheu.
 export component Name inherits Rectangle {
@@ -48,12 +48,12 @@ export component Name inherits Rectangle {
 export component ProfileCard inherits Rectangle {
     in property <CardItem> card;
     /// Espaço da moldura, para cada lado.
-    out property <length> room: 24px;
+    out property <length> room: 36px;
     property <color> ink: root.card.dress.paper;
     property <color> soft: root.card.dress.paper.transparentize(22%);
     property <length> wide: root.width - root.room * 2;
 
-    width: 348px;
+    width: 372px;
     height: inside.preferred-height + root.room * 2;
     accessible-role: groupbox;
     accessible-label: "Cartão de " + root.card.name;
@@ -83,6 +83,18 @@ export component ProfileCard inherits Rectangle {
             image-fit: fill;
         }
 
+        // Atrás da foto e das letras, que continuam legíveis.
+        if root.card.dress.effect != 0: Worn {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            kind: 2;
+            code: root.card.dress.effect;
+            ink: root.card.dress.tint;
+            room: 14px;
+        }
+
         Rectangle {
             x: 16px;
             y: 68px;
@@ -99,7 +111,6 @@ export component ProfileCard inherits Rectangle {
                 presence: root.card.presence;
                 behind: root.card.dress.top;
                 dot: 24px;
-                dress: root.card.dress;
                 place: "cartao";
             }
         }
@@ -177,11 +188,12 @@ export component ProfileCard inherits Rectangle {
         }
     }
 
-    if root.card.dress.frame != 0: Image {
+    if root.card.dress.frame != 0: Worn {
         width: 100%;
         height: 100%;
-        source: Home.trim(root.card.dress.frame, root.width / 1px * Home.scale, root.height / 1px * Home.scale, root.room / 1px * Home.scale, 16 * Home.scale,
-            root.card.dress.inked ? root.card.dress.ink : root.card.dress.top.brighter(60%));
-        accessible-role: none;
+        kind: 3;
+        code: root.card.dress.frame;
+        ink: root.card.dress.tint;
+        room: root.room;
     }
 }

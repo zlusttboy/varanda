@@ -88,7 +88,7 @@ use Top::*;
 
 pub const THEMES: &[Theme] = &[
     // Os seis primeiros são os enfeites que já existiam, agora com movimento.
-    theme("Néon", 11, Neon, Plain, Bare, Glow, &["brilho", "perola"], &[PINK, BLUE, GREEN, PURPLE, RED, SKY, LIME]),
+    theme("Néon", 11, Neon, Plain, Bare, Glow, &["brilho", "faisca"], &[PINK, BLUE, GREEN, PURPLE, RED, SKY, LIME]),
     theme("Espinhos", 5, Spikes, Plain, Bare, Night, &["lua", "morcego"], &[RED, BLACK, PURPLE, GREEN]),
     theme("Derretendo", 6, Melt, Plain, Bare, Lava, &["gota", "perola"], &[PINK, LIME, BROWN, SKY, PURPLE]),
     theme("Chamas", 0, Fire, Plain, Bare, Blaze, &["chama", "faisca"], &[FIRE, BLUE, PINK, GREEN, PURPLE, WHITE]),
@@ -104,8 +104,8 @@ pub const THEMES: &[Theme] = &[
     theme("Roseiral", 1, Vine, Wreath, Bare, Garland, &["rosa", "petala"], &[RED, BLUE, WHITE, BLACK, PURPLE, PINK]),
     theme("Girassóis", 1, Nothing, Wreath, Bare, Garland, &["girassol", "folha"], &[GOLD, ORANGE, BLUSH]),
     theme("Folhas de outono", 1, Vine, Wreath, Bare, Fall, &["bordo", "folha"], &[AUTUMN, RED, GOLD, GREEN]),
-    theme("Borboletário", 1, Vine, Loose, Bare, Swarm, &["borboleta", "petala"], &[BLUE, PINK, GOLD, WHITE, PURPLE]),
-    theme("Cogumelos", 1, Vine, Bunch, Bare, Rise, &["cogumelo", "perola"], &[RED, BLUE, PINK, BROWN]),
+    theme("Borboletário", 1, Vine, Wreath, Bare, Swarm, &["borboleta", "petala"], &[BLUE, PINK, GOLD, WHITE, PURPLE]),
+    theme("Cogumelos", 1, Vine, Bunch, Bare, Rise, &["cogumelo", "folha"], &[RED, BLUE, PINK, BROWN]),
     theme("Trevo da sorte", 1, Vine, Wreath, Bare, Fall, &["trevo", "moeda"], &[GREEN, LIME, MINT]),
     theme("Campo de margaridas", 1, Vine, Crown, Bare, Garland, &["margarida", "folha", "abelha"], &[WHITE, PASTEL, GOLD]),
     theme("Colmeia", 1, Gold, Loose, Pet("abelha"), Swarm, &["abelha", "flor"], &[GOLD, BLUSH, LIME]),

@@ -94,6 +94,7 @@ impl Mesinha {
             self.read_if_at_end();
         }
         self.drive();
+        self.dress_up();
     }
 
     /// Menções e conversas diretas não lidas, no ícone da barra de tarefas e no do relógio.

@@ -1,5 +1,6 @@
 //! Transforma o que veio do servidor no que a tela mostra.
 
+use enfeites::Kind;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, TimeZone};
@@ -11,7 +12,7 @@ use crate::memo;
 use crate::markup::{self, Named};
 use crate::mentions::EVERYONE;
 use crate::art;
-use crate::trims::{FONTS, TRIMS};
+use crate::trims::FONTS;
 use crate::{CardItem, ChannelItem, DirectItem, DressItem, FileItem, LedgerItem, MemberItem, MessageItem, OptionItem, Panel, PersonItem, PieceItem, ReactionItem, ResultItem};
 
 pub const VIEW: i64 = 1;
@@ -298,6 +299,7 @@ pub fn dress(person: &Value) -> DressItem {
     let bottom = chosen("bottom").unwrap_or_else(|| chosen("top").unwrap_or(tint).darker(1.2));
     let light = |color: Color| f32::from(color.red()) * 0.3 + f32::from(color.green()) * 0.59 + f32::from(color.blue()) * 0.11;
     let pick = |part: &str, count: usize| look[part].as_u64().map_or(0, |value| (value as usize).min(count - 1));
+    let charm = |part: &str, kind: Kind| look[part].as_i64().map_or(0, |code| enfeites::find(kind, code as i32).map_or(0, |(theme, color)| enfeites::code(theme, color)));
     DressItem {
         top,
         bottom,
@@ -307,9 +309,11 @@ pub fn dress(person: &Value) -> DressItem {
         inked: chosen("ink").is_some(),
         font: FONTS[pick("font", FONTS.len())].1.into(),
         glow: look["glow"] == 1,
-        frame: pick("frame", TRIMS.len()) as i32,
-        ring: pick("ring", TRIMS.len()) as i32,
-        plate: pick("plate", art::SCENES.len() + 1) as i32,
+        tint: chosen("ink").unwrap_or_else(|| top.brighter(0.6)),
+        frame: charm("frame", Kind::Frame),
+        ring: charm("ring", Kind::Photo),
+        plate: charm("plate", Kind::Plate),
+        effect: charm("effect", Kind::Effect),
     }
 }
 

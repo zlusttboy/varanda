@@ -1,4 +1,4 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system, note, inbox, later, status, wires }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system, note, inbox, later, status, wires, outfit }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
@@ -99,13 +99,19 @@ export struct MessageItem {
 }
 
 /// Visual que a pessoa escolheu. `paper` é a cor das letras no cartão; `ink`, a do nome, se `inked`.
-export struct DressItem { top: color, bottom: color, paper: color, ink: color, inked: bool, font: string, glow: bool, frame: int, ring: int, plate: int }
+export struct DressItem { top: color, bottom: color, paper: color, ink: color, inked: bool, font: string, glow: bool, tint: color, frame: int, ring: int, plate: int, effect: int }
+
+/// Enfeite da foto de alguém; `code` é 0 para quem não tem.
+export struct RingItem { code: int, tint: color }
+
+/// Um tema de enfeites. `code` é o da primeira cor dele.
+export struct CharmItem { code: int, name: string }
 
 /// Cartão de alguém.
 export struct CardItem { id: int, name: string, handle: string, status: string, bio: string, roles: string, presence: int, dress: DressItem }
 
 /// As próprias escolhas, pela posição nas listas. Nas cores, 0 é a de sempre.
-export struct LookItem { top: int, bottom: int, ink: int, font: int, glow: bool, frame: int, ring: int, plate: int }
+export struct LookItem { top: int, bottom: int, ink: int, font: int, glow: bool, frame: int, ring: int, plate: int, effect: int }
 
 /// `heading` só vem na primeira pessoa de cada grupo.
 export struct MemberItem { id: int, name: string, detail: string, presence: int, bio: string, color: color, colored: bool, online: bool, heading: string, dress: DressItem }
@@ -161,10 +167,8 @@ export global Home {
     in property <CardItem> peer-card;
     in property <LookItem> look;
     in property <[string]> fonts;
-    in property <[string]> trims;
-    in property <[string]> plates;
     in property <[color]> tones;
-    /// `part`: top, bottom, ink, font, glow, frame, ring ou plate.
+    /// `part`: top, bottom, ink, font, glow, frame, ring, plate ou effect.
     callback wear(part: string, value: int);
     /// Recado mandado do cartão.
     callback say-to(person: int, text: string);
@@ -179,9 +183,19 @@ export global Home {
     pure callback banner(person: int, width: float, height: float, radius: float, faces: int) -> image;
     /// Se a foto ou a capa é um GIF.
     pure callback lively(banner: bool, person: int, faces: int) -> bool;
-    pure callback trim(kind: int, width: float, height: float, room: float, radius: float, ink: color) -> image;
-    pure callback halo(kind: int, size: float, room: float, ink: color) -> image;
-    pure callback plate(kind: int, seed: int, width: float, height: float, radius: float) -> image;
+    pure callback ring(person: int, faces: int) -> RingItem;
+    /// Enfeite desenhado: 0 foto, 1 placa, 2 efeito e 3 moldura. `beat` muda a cada quadro.
+    pure callback worn(kind: int, code: int, width: float, height: float, room: float, ink: color, beat: int) -> image;
+    in property <int> beat;
+    /// Temas de uma coleção, ou de todas (0), que combinam com a busca.
+    pure callback charms(group: int, words: string) -> [CharmItem];
+    /// As cores do tema de um número.
+    pure callback charm-tones(code: int) -> [color];
+    in property <[string]> charm-groups;
+    /// Quantas cores cabem em um tema; a última é a da própria pessoa.
+    in property <int> charm-colors: 8;
+    /// Veste os quatro enfeites do mesmo tema; 0 tira todos.
+    callback wear-set(code: int);
 
     // Configurações
     in property <string> username;

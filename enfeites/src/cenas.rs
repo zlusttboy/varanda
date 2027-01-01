@@ -96,8 +96,8 @@ impl Stage<'_> {
             let at = fold as f32 / 19.0;
             let wave = (at * 5.0 + time * 0.5 + seed as f32).sin() * 0.09 + (at * 11.0 - time * 0.35).sin() * 0.04;
             let long = tall * (0.16 + 0.24 * drift(seed, at * 6.0 + time * 0.4));
-            let shine = 0.1 + 0.3 * drift(seed + 9, at * 8.0 - time * 0.6);
-            brush.column(at * wide + (time * 0.4 + at * 7.0).sin() * wide * 0.03, tall * (high + wave), (wide * 0.1, long), ink, shine);
+            let shine = 0.07 + 0.22 * drift(seed + 9, at * 8.0 - time * 0.6);
+            brush.column(at * wide + (time * 0.4 + at * 7.0).sin() * wide * 0.03, tall * (high + wave), (wide * 0.15, long), ink, shine);
         }
     }
 
@@ -128,7 +128,7 @@ impl Stage<'_> {
                 // Braços que giram para dentro, finos na ponta e cheios no meio.
                 for arm in 0..7 {
                     let ink = [tones.main, tones.other, tones.light, tones.main][arm % 4];
-                    let start = arm as f32 / 7.0 * TAU + time * (1.1 + 0.12 * (arm % 3) as f32);
+                    let start = arm as f32 / 7.0 * TAU + time * 1.2;
                     let spot = |way: f32, side: f32| {
                         let radius = size * (1.06 - 0.84 * way) + side * size * 0.1 * (way * PI).sin() * (1.15 - way * 0.6);
                         let (sin, cos) = (start + way * 3.6).sin_cos();
@@ -288,8 +288,8 @@ impl Stage<'_> {
                 for spot in 0..10 {
                     let at = spot as f32 / 10.0 + time * 0.05;
                     let (sin, cos) = (at * TAU).sin_cos();
-                    let ink = [tones.main, tones.other, tones.light][spot % 3];
-                    brush.glow(wide * (0.5 + 0.58 * cos), tall * (0.5 + 0.55 * sin), wide.max(tall) * 0.28, ink, 0.42 + 0.14 * (time * 1.3 + spot as f32).sin());
+                    let ink = [tones.main, tones.light, tones.main, tones.other][spot % 4];
+                    brush.glow(wide * (0.5 + 0.58 * cos), tall * (0.5 + 0.55 * sin), wide.max(tall) * 0.28, ink, 0.34 + 0.12 * (time * 1.3 + spot as f32).sin());
                 }
                 self.falling(brush, self.count(60.0), true, 0.8);
             }

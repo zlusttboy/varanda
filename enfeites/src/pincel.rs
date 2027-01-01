@@ -206,6 +206,8 @@ pub fn arc(x: f32, y: f32, radius: f32, from: f32, to: f32) -> Option<Path> {
 /// A borda que se enfeita: o círculo da foto ou o contorno do cartão, a partir do meio de cima, no sentido do relógio.
 pub struct Edge {
     points: Vec<[f32; 4]>,
+    /// Não dá a volta: o que passa da ponta fica nela.
+    open: bool,
     /// O tamanho dos enfeites, em pontos.
     pub unit: f32,
     /// A volta inteira, em pontos.
@@ -222,7 +224,7 @@ impl Edge {
             let (sin, cos) = (step as f32 / STEPS as f32 * TAU - PI / 2.0).sin_cos();
             [x + cos * radius, y + sin * radius, cos, sin]
         });
-        Edge { points: points.collect(), unit, round: radius * TAU, card: None }
+        Edge { points: points.collect(), open: false, unit, round: radius * TAU, card: None }
     }
 
     pub fn card(left: f32, top: f32, wide: f32, tall: f32, corner: f32, unit: f32) -> Edge {
@@ -251,18 +253,18 @@ impl Edge {
             }
             [left + wide / 2.0, top, 0.0, -1.0]
         });
-        Edge { points: points.collect(), unit, round, card: Some((top, tall)) }
+        Edge { points: points.collect(), open: false, unit, round, card: Some((top, tall)) }
     }
 
     /// O chão de uma cena, de um lado ao outro, com os enfeites para cima.
     pub fn floor(wide: f32, tall: f32, unit: f32) -> Edge {
-        let points = (0..STEPS).map(|step| [(step as f32 / (STEPS - 1) as f32) * (wide + unit * 2.0) - unit, tall, 0.0, -1.0]);
-        Edge { points: points.collect(), unit, round: wide + unit * 2.0, card: None }
+        let points = (0..STEPS).map(|step| [(step as f32 / (STEPS - 1) as f32) * (wide + unit * 6.0) - unit * 3.0, tall, 0.0, -1.0]);
+        Edge { points: points.collect(), open: true, unit, round: wide + unit * 6.0, card: None }
     }
 
     /// Ponto e para onde a borda olha em `at`, de 0 a 1.
     pub fn at(&self, at: f32) -> [f32; 4] {
-        let place = at.rem_euclid(1.0) * STEPS as f32;
+        let place = if self.open { at.clamp(0.0, 1.0) * (STEPS - 1) as f32 - 0.001 } else { at.rem_euclid(1.0) * STEPS as f32 }.max(0.0);
         let (first, share) = (place as usize % STEPS, place.fract());
         let (from, to) = (self.points[first], self.points[(first + 1) % STEPS]);
         std::array::from_fn(|part| from[part] + (to[part] - from[part]) * share)

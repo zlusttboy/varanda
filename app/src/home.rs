@@ -12,6 +12,7 @@ mod menus;
 mod moderation;
 mod motion;
 mod options;
+mod outfit;
 mod overlay;
 mod picker;
 mod stage;
@@ -57,6 +58,7 @@ use faces::Faces;
 use forward::Forwarding;
 use looks::{Gauge, Trail};
 use memo::Memo;
+use outfit::Outfit;
 use menus::Menu;
 use motion::Motion;
 pub use options::SHORTCUTS;
@@ -532,6 +534,10 @@ pub struct Mesinha {
     faces: Rc<RefCell<Faces>>,
     motion: Rc<RefCell<Motion>>,
     wall: Rc<RefCell<Wall>>,
+    /// Os enfeites que a tela mostra agora.
+    outfit: Rc<RefCell<Outfit>>,
+    /// Visual sendo experimentado: a vez, e o que estava guardado antes.
+    fitting: Rc<RefCell<(u64, Option<String>)>>,
     /// Novidades que o ícone mostra agora.
     counted: Rc<Cell<usize>>,
     tray: Rc<Cell<Option<Tray>>>,
@@ -605,6 +611,8 @@ impl Mesinha {
             faces: Rc::default(),
             motion: Rc::default(),
             wall: Rc::default(),
+            outfit: Rc::default(),
+            fitting: Rc::default(),
             counted: Rc::default(),
             tray: Rc::default(),
             menu: Rc::default(),
@@ -654,6 +662,7 @@ impl Mesinha {
         self.bind_picker(&home);
         self.bind_motion(&home);
         self.bind_dressing(&home);
+        self.bind_outfit(&home);
         home.on_initial(|name| view::initial(&name).into());
 
         /// Liga um pedido da tela a um método daqui.

@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { DressItem, Home } from "home.slint";
+import { Home, RingItem } from "home.slint";
 import { Theme } from "theme.slint";
 
 /// Rótulo, campo de uma linha e, quando preciso, a regra que a pessoa não adivinha.
@@ -437,6 +437,19 @@ export component Sticker inherits Image {
     accessible-role: none;
 }
 
+/// Enfeite em movimento: 0 foto, 1 placa, 2 efeito e 3 moldura.
+export component Worn inherits Image {
+    in property <int> kind;
+    in property <int> code;
+    in property <color> ink;
+    /// Sobra de cada lado, na foto e na moldura; nos outros, o canto redondo.
+    in property <length> room;
+
+    source: Home.worn(root.kind, root.code, root.width / 1px * Home.scale, root.height / 1px * Home.scale, root.room / 1px * Home.scale, root.ink, Home.beat);
+    image-fit: fill;
+    accessible-role: none;
+}
+
 /// GIF ou figurinha. Anda só enquanto está à vista; fora isso, mostra `rest`.
 export component Moving inherits Image {
     /// Vazia, nunca anda.
@@ -464,7 +477,7 @@ export component Moving inherits Image {
 }
 
 /// Campo de busca de uma linha, com a lupa.
-component Seek inherits Rectangle {
+export component Seek inherits Rectangle {
     in property <string> label;
     in-out property <string> text <=> input.text;
     callback edited();
@@ -646,11 +659,10 @@ export component Avatar inherits Rectangle {
     in property <bool> speaking;
     in property <color> behind: Theme.shutter;
     in property <length> dot: max(12px, root.width * 0.38);
-    /// Só para o enfeite em volta.
-    in property <DressItem> dress;
     /// Onde a foto anda, se for um GIF: cartao, mouse ou vazio, que a deixa parada.
     in property <string> place;
-    property <length> room: root.width * 0.17;
+    property <length> room: root.width * 0.24;
+    property <RingItem> ring: Home.ring(root.person, Home.faces);
 
     width: 36px;
     height: 36px;
@@ -672,13 +684,15 @@ export component Avatar inherits Rectangle {
         accessible-role: none;
     }
 
-    if root.dress.ring != 0: Image {
+    if root.ring.code != 0: Worn {
         x: -root.room;
         y: -root.room;
         width: root.width + root.room * 2;
         height: self.width;
-        source: Home.halo(root.dress.ring, root.width / 1px * Home.scale, root.room / 1px * Home.scale, root.dress.inked ? root.dress.ink : root.dress.top.brighter(80%));
-        accessible-role: none;
+        kind: 0;
+        code: root.ring.code;
+        ink: root.ring.tint;
+        room: root.room;
     }
 
     if root.speaking: Rectangle {

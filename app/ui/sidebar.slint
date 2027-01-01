@@ -3,7 +3,7 @@ import { Name, ProfileCard } from "card.slint";
 import { ChannelItem, DirectItem, Home, MemberItem, Panel } from "home.slint";
 import { Theme } from "theme.slint";
 import { CallBar } from "call.slint";
-import { Avatar, Button, Drop, Glyph, Hint, IconButton, RowButton, SpaceTile } from "widgets.slint";
+import { Avatar, Button, Drop, Glyph, Hint, IconButton, RowButton, SpaceTile, Worn } from "widgets.slint";
 
 /// Contador vermelho.
 component Count inherits Rectangle {
@@ -829,12 +829,14 @@ component MemberRow inherits VerticalLayout {
         menu-id: root.member.id;
         clicked => { Home.open-panel(root.member.id == Home.me ? Panel.me : Panel.person, root.member.id); }
 
-        if root.member.dress.plate != 0: Image {
+        if root.member.dress.plate != 0: Worn {
             width: 100%;
             height: 100%;
-            source: Home.plate(root.member.dress.plate, root.member.id, self.width / 1px * Home.scale, self.height / 1px * Home.scale, 8 * Home.scale);
+            kind: 1;
+            code: root.member.dress.plate;
+            ink: root.member.dress.tint;
+            room: 8px;
             opacity: root.member.online ? 1 : 0.45;
-            accessible-role: none;
         }
 
         HorizontalLayout {
@@ -853,7 +855,6 @@ component MemberRow inherits VerticalLayout {
                     name: root.member.name;
                     presence: root.member.presence;
                     behind: Theme.wall;
-                    dress: root.member.dress;
                     place: line.hovered ? "mouse" : "";
                 }
             }

@@ -23,7 +23,9 @@ pub const VALID_INVITE: &str = "(max_uses IS NULL OR uses < max_uses) AND (expir
 pub const PROFILE: &str = "u.avatar, u.bio, u.status_text, iif(u.mode = 'invisible', 'online', u.mode) AS mode, u.banner, u.look,
   (SELECT group_concat(id) FROM images WHERE id IN (u.avatar, u.banner) AND type = 'image/gif') AS moving";
 /// Partes do visual do perfil que são um número, e o maior valor de cada uma. Os desenhos ficam no app.
-const LOOKS: [(&str, i64); 5] = [("font", 7), ("glow", 1), ("frame", 6), ("ring", 6), ("plate", 8)];
+/// Os enfeites são números que só o app entende: com folga, uma coleção maior não pede servidor novo.
+const LOOKS: [(&str, i64); 6] = [("font", 7), ("glow", 1), ("frame", CHARMS), ("ring", CHARMS), ("plate", CHARMS), ("effect", CHARMS)];
+const CHARMS: i64 = 4095;
 const LOOK_COLORS: [&str; 3] = ["top", "bottom", "ink"];
 /// Quem pode começar uma conversa a dois com a pessoa, e quem pode pedir amizade a ela.
 const TALK_FROM: [&str; 2] = ["all", "friends"];

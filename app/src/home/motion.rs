@@ -110,7 +110,7 @@ impl Mesinha {
         let mut cards = false;
         self.home(|home| {
             still = home.get_still();
-            cards = matches!(home.get_panel(), Panel::Person | Panel::Me) || home.get_with_peer();
+            cards = matches!(home.get_panel(), Panel::Person | Panel::Me | Panel::Outfit) || home.get_with_peer();
         });
         let (starting, stopped) = {
             let mut motion = self.motion.borrow_mut();
