@@ -4,7 +4,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::Instant;
 
 use image::RgbaImage;
 use image::imageops::{FilterType, crop_imm, resize};
@@ -13,6 +16,7 @@ use slint::{Color, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::GlassShape;
 use crate::glass::{self, Frost, Pool};
+use crate::sound::locked;
 
 pub const SCENES: [&str; 8] = ["Seda", "Brasa", "Aurora", "Tinta", "Retícula", "Fios", "Éter", "Cromo"];
 const SILK: usize = 0;
@@ -37,8 +41,8 @@ const COLORS: [&[u32]; 8] = [
 ];
 /// Luz que cada fundo joga na moldura do cartão de entrada.
 const GLOWS: [u32; 8] = [0x8b5cf6, 0xf97316, 0x4ade80, 0xef6a62, 0xd4d4d8, 0xffffff, 0xd8a5ff, 0xe4e6eb];
-/// Quadros da entrada cuja memória roda: o que está na tela, o anterior e o próximo.
-const KEPT: usize = 3;
+/// Quadros da entrada cuja memória roda: o que está na tela, o anterior, o que espera a vez e o que está sendo feito.
+const KEPT: usize = 4;
 /// Largura da imagem pequena.
 const WIDTHS: [u32; 8] = [300, 160, 170, 200, 0, 900, 200, 260];
 
@@ -325,9 +329,17 @@ fn spread(from: &Sketch, buffer: &mut SharedPixelBuffer<Rgb8Pixel>, smooth: bool
     LINES.set(lines);
 }
 
+/// Por onde o mouse passou e o líquido ainda não sentiu: a janela anota, e quem desenha o fundo usa.
+static STIRS: Mutex<Vec<(f32, f32)>> = Mutex::new(Vec::new());
+
 /// O mouse passou pelo fundo da entrada, de 0 a 1 nos dois sentidos.
 pub fn stir(x: f32, y: f32) {
-    POOL.with_borrow_mut(|pool| pool.stir(x, y));
+    let mut stirs = locked(&STIRS);
+    // Com o fundo parado ninguém usa.
+    if stirs.len() > 256 {
+        stirs.clear();
+    }
+    stirs.push((x, y));
 }
 
 /// Escurece atrás da marca e da barra de título, que são brancas e sumiriam nas partes claras.
@@ -357,28 +369,87 @@ pub fn ambience(seed: i32, width: f32, height: f32) -> Image {
     Image::from_rgb8(stretch(&from, width, height, true))
 }
 
-/// Um quadro do fundo da entrada. `scale` é quantos pontos da tela cabem em um do desenho; `frost` troca também o que se vê pelo vidro.
-pub fn backdrop(scene: usize, width: u32, height: u32, scale: f32, time: f32, frost: bool) -> Image {
-    let scene = scene.min(SCENES.len() - 1);
-    let small = if scene == DOTS { (width as f32 / (3.0 * scale)).ceil() as u32 } else { WIDTHS[scene] }.max(2);
+/// Um quadro do fundo da entrada.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Order {
+    pub scene: usize,
+    pub width: u32,
+    pub height: u32,
+    /// Quantos pontos da tela cabem em um do desenho.
+    pub scale: f32,
+    /// Em segundos.
+    pub time: f32,
+    /// Refaz também o que se vê pelo vidro.
+    pub frost: bool,
+}
+
+/// O quadro pronto.
+pub struct Drawing {
+    pub order: Order,
+    pub frame: SharedPixelBuffer<Rgb8Pixel>,
+    pub frost: Option<Frost>,
+    /// Milésimos de segundo que ele levou.
+    pub spent: f32,
+}
+
+pub fn paint(order: Order) -> Drawing {
+    let start = Instant::now();
+    let Order { width, height, .. } = order;
+    let scene = order.scene.min(SCENES.len() - 1);
+    let small = if scene == DOTS { (width as f32 / (3.0 * order.scale)).ceil() as u32 } else { WIDTHS[scene] }.max(2);
     let tall = (small as f32 * height as f32 / width as f32).round().max(2.0) as usize;
-    let mut from = sketch(scene, small as usize, tall, time, 0.0, &ramp(COLORS[scene]));
-    POOL.with_borrow_mut(|pool| pool.liquefy(&mut from, time));
+    let mut from = sketch(scene, small as usize, tall, order.time, 0.0, &ramp(COLORS[scene]));
+    let stirs = std::mem::take(&mut *locked(&STIRS));
+    POOL.with_borrow_mut(|pool| {
+        stirs.into_iter().for_each(|(x, y)| pool.stir(x, y));
+        pool.liquefy(&mut from, order.time);
+    });
     if scene == ETHER || scene == CHROME {
         shelter(&mut from);
     }
-    if frost {
-        glass::freeze(Frost::under(&from, width));
-    }
-    FRAMES.with_borrow_mut(|frames| {
+    let frost = order.frost.then(|| Frost::under(&from, width));
+    let frame = FRAMES.with_borrow_mut(|frames| {
         // O mais antigo já saiu da tela.
         let kept = if frames.len() >= KEPT { Some(frames.remove(0)) } else { None };
         let kept = kept.filter(|frame| (frame.width(), frame.height()) == (width, height));
         let mut frame = kept.unwrap_or_else(|| SharedPixelBuffer::new(width, height));
         spread(&from, &mut frame, scene != DOTS);
         frames.push(frame.clone());
-        Image::from_rgb8(frame)
-    })
+        frame
+    });
+    Drawing { order, frame, frost, spent: start.elapsed().as_secs_f32() * 1000.0 }
+}
+
+/// Desenha o próximo quadro em outra linha de execução, enquanto a janela mostra o anterior.
+/// Soltar termina a linha e devolve a memória dos quadros.
+pub struct Painter {
+    orders: Sender<Order>,
+    drawings: Receiver<Drawing>,
+    waiting: bool,
+}
+
+impl Painter {
+    pub fn start() -> Painter {
+        let (orders, asked) = channel();
+        let (done, drawings) = channel();
+        thread::spawn(move || {
+            while let Ok(order) = asked.recv() {
+                if done.send(paint(order)).is_err() {
+                    return;
+                }
+            }
+        });
+        Painter { orders, drawings, waiting: false }
+    }
+
+    pub fn ask(&mut self, order: Order) {
+        self.waiting = self.orders.send(order).is_ok();
+    }
+
+    /// O quadro pedido. Se ainda não ficou pronto, espera: falta pouco.
+    pub fn take(&mut self) -> Option<Drawing> {
+        if std::mem::take(&mut self.waiting) { self.drawings.recv().ok() } else { None }
+    }
 }
 
 /// A entrada fechou: devolve a memória dos quadros.
@@ -673,13 +744,30 @@ mod tests {
         }
     }
 
+    fn backdrop(scene: usize, width: u32, height: u32, time: f32) -> SharedPixelBuffer<Rgb8Pixel> {
+        paint(Order { scene, width, height, scale: 1.0, time, frost: true }).frame
+    }
+
+    #[test]
+    fn the_painter_delivers_what_was_asked_and_only_once() {
+        let order = |time: f32| Order { scene: SILK, width: 64, height: 40, scale: 1.0, time, frost: false };
+        let mut painter = Painter::start();
+        assert!(painter.take().is_none());
+        for step in 0..6 {
+            painter.ask(order(step as f32));
+            let drawing = painter.take().unwrap();
+            assert!(drawing.order == order(step as f32) && drawing.frost.is_none() && drawing.frame.width() == 64);
+        }
+        assert!(painter.take().is_none());
+    }
+
     #[test]
     fn every_backdrop_moves_and_fills_the_window_quickly() {
         for (scene, name) in SCENES.iter().enumerate() {
             let start = std::time::Instant::now();
-            let first = backdrop(scene, 1440, 900, 1.0, 20.0, true).to_rgb8().unwrap();
+            let first = backdrop(scene, 1440, 900, 20.0);
             let spent = start.elapsed();
-            let later = backdrop(scene, 1440, 900, 1.0, 24.0, true).to_rgb8().unwrap();
+            let later = backdrop(scene, 1440, 900, 24.0);
             println!("fundo {name}: {:.1} ms", spent.as_secs_f32() * 1000.0);
             assert_eq!((first.width(), first.height()), (1440, 900));
             assert!(first.as_bytes() != later.as_bytes(), "{name} ficou parado");
@@ -691,7 +779,7 @@ mod tests {
     fn the_white_logo_shows_over_the_liquid_backdrops() {
         for scene in [ETHER, CHROME] {
             for time in 0..12 {
-                let picture = backdrop(scene, 1100, 720, 1.0, 20.0 + time as f32 * 5.0, true).to_rgb8().unwrap();
+                let picture = backdrop(scene, 1100, 720, 20.0 + time as f32 * 5.0);
                 // Onde ficam as letras da marca.
                 let lights = (140..210).step_by(7).flat_map(|y| (345..765).step_by(7).map(move |x| y * 1100 + x)).map(|at| picture.as_slice()[at]);
                 let brightest = lights.map(|pixel| f32::from(pixel.r) * 0.3 + f32::from(pixel.g) * 0.59 + f32::from(pixel.b) * 0.11).fold(0.0, f32::max);

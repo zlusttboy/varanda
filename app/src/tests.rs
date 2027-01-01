@@ -472,7 +472,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         let rate = frames as f32 / start.elapsed().as_secs_f32();
         // Onde o tempo vai: calcular o fundo e pôr a janela inteira na tela.
         let best = |work: &mut dyn FnMut()| (0..20).map(|_| { let start = Instant::now(); work(); start.elapsed().as_secs_f32() * 1000.0 }).fold(f32::MAX, f32::min);
-        let made = best(&mut || drop(crate::art::backdrop(scene as usize, width, height, 1.0, 20.0, true)));
+        let made = best(&mut || drop(crate::art::paint(crate::art::Order { scene: scene as usize, width, height, scale: 1.0, time: 20.0, frost: true })));
         let shown = best(&mut || {
             screen.window.request_redraw();
             screen.window.draw_if_needed(|renderer| {

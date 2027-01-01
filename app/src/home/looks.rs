@@ -58,6 +58,15 @@ impl Trail {
     }
 }
 
+/// Para onde vai o tempo dos quadros da entrada, somado, em milésimos de segundo.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Gauge {
+    made: f32,
+    waited: f32,
+    shown: f32,
+    count: f32,
+}
+
 /// O Windows pediu menos movimento.
 pub(super) fn still() -> bool {
     let mut moves = 1i32;
@@ -138,6 +147,7 @@ impl Mesinha {
             // Dentro do app ela não aparece: devolve a memória.
             app.set_backdrop(Image::default());
             art::rest();
+            self.painter.take();
             self.backdrop.set(false);
             return;
         }
@@ -145,11 +155,32 @@ impl Mesinha {
         let (drawn, size) = (app.get_backdrop().size(), app.window().size());
         let resized = (drawn.width, drawn.height) != (size.width, size.height);
         let moving = self.rush.get() != 0 || self.awake.get() && !app.global::<Home>().get_still();
-        if resized || moving {
-            self.draw_backdrop();
+        let mut gauge = self.gauge.get();
+        if let Some(at) = self.painting.take() {
+            gauge.shown += at.elapsed().as_secs_f32() * 1000.0;
+        }
+        if moving && size.width > 1 && size.height > 1 && !app.window().is_minimized() {
+            let mut painter = self.painter.borrow_mut();
+            let painter = painter.get_or_insert_with(art::Painter::start);
+            let (start, order) = (Instant::now(), self.backdrop_order(&app, pace));
+            let ready = painter.take().filter(|ready| (ready.order.scene, ready.order.width, ready.order.height) == (order.scene, order.width, order.height));
+            gauge.waited += start.elapsed().as_secs_f32() * 1000.0;
+            match ready {
+                Some(ready) => {
+                    gauge.made += ready.spent;
+                    gauge.count += 1.0;
+                    self.show_drawing(&app, ready);
+                }
+                // O primeiro, ou a janela mudou de tamanho: este sai daqui mesmo.
+                None => self.draw_backdrop(),
+            }
+            painter.ask(order);
             // Direto: a biblioteca só redesenha em passos de milésimos inteiros, que se desencontram da tela e perdem quadros.
             app.window().with_winit_window(|window| window.request_redraw());
+        } else if resized {
+            self.draw_backdrop();
         }
+        self.gauge.set(gauge);
         // Parado, basta perceber se a janela mudou de tamanho.
         let pace = if count % ASK == 0 || self.rush.get() != 0 { self.pace() } else { pace };
         let step = if moving { pace } else { Duration::from_millis(100) };
@@ -174,12 +205,22 @@ impl Mesinha {
                 }
                 wait(Duration::from_secs(2)).await;
                 let (start, before) = (Instant::now(), this.drawn.get());
+                this.gauge.set(Gauge::default());
                 wait(Duration::from_secs(3)).await;
                 let rate = this.drawn.get().wrapping_sub(before) as f32 / start.elapsed().as_secs_f32();
+                let Gauge { made, waited, shown, count } = this.gauge.get();
+                let count = count.max(1.0);
+                // Só o desenho das telas, sem entregar ao Windows: o resto de `shown` é ele.
+                let drawn = (0..10).filter_map(|_| {
+                    let start = Instant::now();
+                    this.window.upgrade()?.window().take_snapshot().ok()?;
+                    Some(start.elapsed().as_secs_f32() * 1000.0)
+                }).fold(f32::MAX, f32::min);
                 let size = this.window.upgrade().map(|app| app.window().size()).unwrap_or_default();
                 let way = if rush == 1 { format!("no ritmo da tela, {:.0} Hz", 1.0 / this.pace().as_secs_f32()) } else { "sem limite".into() };
-                report += &format!("{}, {}x{}, {way}: {rate:.0} fps\n", art::SCENES[scene as usize], size.width, size.height);
+                report += &format!("{}, {}x{}, {way}: {rate:.0} fps. Calcular {:.1} ms, esperar {:.1} ms, mostrar {:.1} ms, desenhar {drawn:.1} ms\n", art::SCENES[scene as usize], size.width, size.height, made / count, waited / count, shown / count);
             }
+            report += &format!("{} linhas de execução\n", rayon::current_num_threads());
             let _ = std::fs::write(std::env::temp_dir().join("mesinha-fps.txt"), report);
             let _ = slint::quit_event_loop();
         });
@@ -191,22 +232,42 @@ impl Mesinha {
         }
     }
 
+    /// O quadro que vai aparecer daqui a `ahead`.
+    fn backdrop_order(&self, app: &AppWindow, ahead: Duration) -> art::Order {
+        let size = app.window().size();
+        let drawn = app.get_backdrop().size();
+        let resized = (drawn.width, drawn.height) != (size.width, size.height);
+        let frost = resized || self.frosted.get().is_none_or(|at| at.elapsed() >= FROST);
+        if frost {
+            self.frosted.set(Some(Instant::now()));
+        }
+        art::Order {
+            scene: self.settings.borrow().scene.max(0) as usize,
+            width: size.width,
+            height: size.height,
+            scale: app.window().scale_factor(),
+            time: 20.0 + (self.opened.elapsed() + ahead).as_secs_f32(),
+            frost,
+        }
+    }
+
+    fn show_drawing(&self, app: &AppWindow, drawing: art::Drawing) {
+        app.set_backdrop(Image::from_rgb8(drawing.frame));
+        if let Some(frost) = drawing.frost {
+            glass::freeze(frost);
+            let home = app.global::<Home>();
+            home.set_frost(home.get_frost().wrapping_add(1));
+        }
+    }
+
     fn draw_backdrop(&self) {
         let Some(app) = self.window.upgrade().filter(|app| app.get_person().is_empty()) else { return };
         let size = app.window().size();
         if size.width < 2 || size.height < 2 || app.window().is_minimized() {
             return;
         }
-        let scene = self.settings.borrow().scene.max(0) as usize;
-        let home = app.global::<Home>();
-        let drawn = app.get_backdrop().size();
-        let resized = (drawn.width, drawn.height) != (size.width, size.height);
-        let frost = resized || self.frosted.get().is_none_or(|at| at.elapsed() >= FROST);
-        app.set_backdrop(art::backdrop(scene, size.width, size.height, app.window().scale_factor(), 20.0 + self.opened.elapsed().as_secs_f32(), frost));
-        if frost {
-            self.frosted.set(Some(Instant::now()));
-            home.set_frost(home.get_frost().wrapping_add(1));
-        }
+        let order = art::Order { frost: true, ..self.backdrop_order(&app, Duration::ZERO) };
+        self.show_drawing(&app, art::paint(order));
     }
 
     /// Guarda, borrado, o que está na tela agora: é o que o próximo painel de vidro mostra atrás.

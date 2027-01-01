@@ -39,6 +39,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::api::{Api, Signal, query};
+use crate::art::Painter;
 use crate::call::Key;
 use crate::files::{self, Attachment, MAX_FILES};
 use crate::markup;
@@ -54,7 +55,7 @@ use call::{Calling, Shelf};
 use dressing::Wall;
 use faces::Faces;
 use forward::Forwarding;
-use looks::Trail;
+use looks::{Gauge, Trail};
 use memo::Memo;
 use menus::Menu;
 use motion::Motion;
@@ -521,6 +522,11 @@ pub struct Mesinha {
     drawn: Rc<Cell<u32>>,
     /// `mesinha --fps`: 1 segue a tela e 2 vai o mais rápido que dá.
     rush: Rc<Cell<u32>>,
+    /// Quem desenha o fundo da entrada, enquanto ela está aberta.
+    painter: Rc<RefCell<Option<Painter>>>,
+    /// Quando a janela começou a pôr o último quadro na tela.
+    painting: Rc<Cell<Option<Instant>>>,
+    gauge: Rc<Cell<Gauge>>,
     /// A chamada por cima do jogo.
     over: Rc<RefCell<Option<Over>>>,
     faces: Rc<RefCell<Faces>>,
@@ -592,6 +598,9 @@ impl Mesinha {
             frosted: Rc::default(),
             drawn: Rc::default(),
             rush: Rc::default(),
+            painter: Rc::default(),
+            painting: Rc::default(),
+            gauge: Rc::default(),
             over: Rc::default(),
             faces: Rc::default(),
             motion: Rc::default(),
@@ -905,7 +914,10 @@ impl Mesinha {
                 WindowEvent::HoveredFileCancelled => this.home(|home| home.set_dropping(false)),
                 WindowEvent::DroppedFile(path) => this.dropped(path),
                 WindowEvent::Focused(on) => this.set_awake(*on),
-                WindowEvent::RedrawRequested => this.drawn.set(this.drawn.get().wrapping_add(1)),
+                WindowEvent::RedrawRequested => {
+                    this.drawn.set(this.drawn.get().wrapping_add(1));
+                    this.painting.set(Some(Instant::now()));
+                }
                 WindowEvent::ModifiersChanged(keys) => {
                     let keys = keys.state();
                     this.held.set((keys.control_key(), keys.shift_key(), keys.alt_key()));
