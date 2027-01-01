@@ -82,8 +82,8 @@ impl Mesinha {
         self.show_options();
     }
 
-    /// `what`: compact, no-photos, no-gifs, calm, contrast, no-glass, soft-wall ou streamer.
-    fn flip(&self, what: &str) {
+    /// `what`: compact, no-photos, no-gifs, calm, contrast, no-glass, soft-wall, streamer, only-video ou no-own-screen.
+    pub(super) fn flip(&self, what: &str) {
         {
             let mut settings = self.settings.borrow_mut();
             let before = settings.options.len();
@@ -131,6 +131,7 @@ impl Mesinha {
         home.set_no_glass(settings.has("no-glass"));
         crate::glass::turn(glassy);
         home.set_streamer(settings.has("streamer"));
+        home.set_own_screen(!settings.has("no-own-screen"));
         app.global::<crate::Theme>().set_contrast(settings.has("contrast"));
         self.show_wall();
         home.set_camera_quality(settings.quality.camera);

@@ -120,8 +120,26 @@ impl Mesinha {
 
     pub(super) fn toggle_test(&self) {
         if self.tester.borrow_mut().take().is_some() {
+            self.tests.set(self.tests.get() + 1);
             return self.home(|home| home.set_testing(false));
         }
+        self.start_test();
+    }
+
+    /// Trocou o microfone ou a saída: o teste aberto passa para os novos. Sem ele, um toque mostra por onde o som sai.
+    pub(super) fn follow_gadget(&self, speaker: bool) {
+        if self.tester.borrow_mut().take().is_some() {
+            return self.start_test();
+        }
+        if speaker {
+            sound::play("aberto", self.settings.borrow().gadgets.speaker.clone());
+        }
+    }
+
+    fn start_test(&self) {
+        let turn = self.tests.get() + 1;
+        self.tests.set(turn);
+        self.home(|home| home.set_error(Default::default()));
         let (wanted, tuning) = {
             let settings = self.settings.borrow();
             ((settings.gadgets.microphone.clone(), settings.gadgets.speaker.clone()), Arc::new(Mutex::new(settings.tuning.clone())))
@@ -129,21 +147,31 @@ impl Mesinha {
         let this = self.clone();
         self.spawn(async move {
             let opened = this.run(async move { heavy(move || open_test(wanted, tuning)).await? }).await;
+            // Só vale o último pedido: os aparelhos podem ter mudado enquanto estes abriam.
+            if this.tests.get() != turn {
+                return;
+            }
             let mut open = false;
             this.home(|home| open = home.get_panel() == Panel::Voice);
             match opened {
                 Ok(tester) if open => {
                     *this.tester.borrow_mut() = Some(tester);
                     this.home(|home| home.set_testing(true));
-                    this.meter();
+                    this.meter(turn);
                 }
-                Ok(_) => {}
-                Err(message) => this.home(|home| home.set_error(message.into())),
+                Ok(_) => this.home(|home| home.set_testing(false)),
+                Err(message) => this.home(|home| {
+                    home.set_testing(false);
+                    home.set_error(message.into());
+                }),
             }
         });
     }
 
-    fn meter(&self) {
+    fn meter(&self, turn: u64) {
+        if self.tests.get() != turn {
+            return;
+        }
         let Some(level) = self.tester.borrow().as_ref().map(|tester| tester.level.load(Ordering::Relaxed)) else { return };
         let mut open = false;
         self.home(|home| {
@@ -155,7 +183,7 @@ impl Mesinha {
             return self.home(|home| home.set_testing(false));
         }
         let this = self.clone();
-        Timer::single_shot(METER, move || this.meter());
+        Timer::single_shot(METER, move || this.meter(turn));
     }
 
     /// Enquanto a chamada `turn` durar, a tecla escolhida liga e desliga o microfone, até com um jogo na frente.

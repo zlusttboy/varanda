@@ -169,8 +169,15 @@ component Seat inherits Rectangle {
     in property <bool> here;
     in property <int> beat;
     property <int> person: root.seat.person;
-    property <string> title: root.seat.screen ? "Tela de " + root.seat.name : root.seat.name;
-    property <bool> near: touch.has-hover || volume.hovered || volume.has-focus || bigger.hovered || bigger.has-focus;
+    property <string> title: root.seat.screen ? (root.seat.mine ? "Sua tela" : "Tela de " + root.seat.name) : root.seat.name;
+    property <bool> near: touch.has-hover || volume.hovered || volume.has-focus || bigger.hovered || bigger.has-focus || pin.hovered || pin.has-focus || hide.hovered || hide.has-focus;
+    /// Está sendo arrastado, ou é onde o arrastado vai cair.
+    in property <bool> lifted;
+    in property <bool> aimed;
+    /// Onde o mouse está, dentro dele.
+    callback dragged(x: length, y: length);
+    callback dropped();
+    property <bool> slid;
     property <length> face: max(36px, min(96px, root.height * 0.45));
 
     function measure() {
@@ -212,15 +219,35 @@ component Seat inherits Rectangle {
         font-size: 16px;
     }
 
+    opacity: root.lifted ? 0.5 : 1;
+
+    if root.aimed: Rectangle {
+        border-radius: 8px;
+        border-width: 3px;
+        border-color: Theme.accent;
+    }
+
     touch := TouchArea {
         enabled: !Home.covered;
-        mouse-cursor: root.seat.video ? MouseCursor.pointer : MouseCursor.default;
+        mouse-cursor: root.lifted ? MouseCursor.grabbing : root.seat.video ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            if (root.seat.video) {
+            if (root.seat.video && !root.slid) {
                 Home.watch(root.seat.person, root.seat.screen);
             }
         }
+        // Só depois de andar um pouco: senão, um clique já arrastaria.
+        moved => {
+            if (self.pressed && (root.slid || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px)) {
+                root.slid = true;
+                root.dragged(self.mouse-x, self.mouse-y);
+            }
+        }
         pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.slid = false;
+            } else if (root.slid && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+                root.dropped();
+            }
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
                 Home.menu("person", root.seat.person, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
             }
@@ -269,6 +296,23 @@ component Seat inherits Rectangle {
         background: #000000b0;
 
         buttons := HorizontalLayout {
+            pin := IconButton {
+                visible: Home.seats.length > 1;
+                size: self.visible ? 36px : 0px;
+                icon: @image-url("icones/fixar.svg");
+                ink: root.seat.pinned ? Theme.accent : #ffffff;
+                label: root.seat.pinned ? "Tirar o destaque" : "Destacar " + root.title;
+                clicked => { Home.pin(root.seat.person, root.seat.screen); }
+            }
+
+            hide := IconButton {
+                visible: root.seat.mine && root.seat.screen;
+                size: self.visible ? 36px : 0px;
+                icon: @image-url("icones/esconder.svg");
+                label: "Esconder minha tela de mim";
+                clicked => { Home.flip("no-own-screen"); }
+            }
+
             volume := IconButton {
                 visible: root.here && !root.seat.mine && !root.seat.screen;
                 size: self.visible ? 36px : 0px;
@@ -313,23 +357,34 @@ component Seat inherits Rectangle {
     }
 }
 
-/// Todos na chamada. Com uma tela sendo mostrada, ela fica grande e as pessoas vão para uma faixa embaixo.
+/// Todos na chamada. Os que estão em destaque ficam grandes, e o resto vai para uma faixa embaixo ou ao lado.
+/// Arrastar um lugar para cima de outro troca os dois.
 component Room inherits Rectangle {
     in property <bool> here;
     in property <int> beat;
     property <length> gap: 8px;
-    property <int> people: Home.seats.length - Home.screens;
-    property <int> main: Home.screens > 0 ? Home.screens : root.people;
-    property <length> strip: Home.screens > 0 && root.people > 0 ? min(120px, root.height * 0.25) : 0px;
-    property <length> tall: root.height - (root.strip > 0px ? root.strip + root.gap : 0px);
-    property <int> columns: root.main <= 1 || (root.main == 2 && root.width < 480px) ? 1 : root.main <= 4 ? 2 : root.main <= 9 ? 3 : 4;
+    property <int> main: Home.mains > 0 ? Home.mains : Home.seats.length;
+    property <int> people: Home.seats.length - root.main;
+    property <bool> beside: Home.strip-beside && root.width > 480px;
+    property <length> strip: root.people == 0 ? 0px : root.beside ? min(220px, root.width * 0.25) : min(120px, root.height * 0.25);
+    property <length> taken: root.people == 0 ? 0px : root.strip + root.gap;
+    property <length> tall: root.height - (root.beside ? 0px : root.taken);
+    property <length> broad: root.width - (root.beside ? root.taken : 0px);
+    property <int> columns: root.main <= 1 || (root.main == 2 && root.broad < 480px) ? 1 : root.main <= 4 ? 2 : root.main <= 9 ? 3 : 4;
     property <int> rows: max(1, ceil(root.main / root.columns));
-    property <length> wide: (root.width - root.gap * (root.columns - 1)) / root.columns;
-    property <length> cell-width: Home.screens > 0 ? root.wide : min(root.wide, 880px);
-    property <length> cell-height: min((root.tall - root.gap * (root.rows - 1)) / root.rows, Home.screens > 0 ? 9999px : root.cell-width * 0.7);
-    property <length> left: (root.width - root.columns * (root.cell-width + root.gap) + root.gap) / 2;
+    property <length> wide: (root.broad - root.gap * (root.columns - 1)) / root.columns;
+    property <length> cell-width: Home.mains > 0 ? root.wide : min(root.wide, 880px);
+    property <length> cell-height: min((root.tall - root.gap * (root.rows - 1)) / root.rows, Home.mains > 0 ? 9999px : root.cell-width * 0.7);
+    property <length> left: (root.broad - root.columns * (root.cell-width + root.gap) + root.gap) / 2;
     property <length> top: (root.tall - root.rows * (root.cell-height + root.gap) + root.gap) / 2;
-    property <length> slim: min(200px, (root.width - root.gap * (root.people - 1)) / max(1, root.people));
+    /// Cada um na faixa: a largura, embaixo, ou a altura, ao lado.
+    property <length> slim: min(root.beside ? 130px : 200px, ((root.beside ? root.height : root.width) - root.gap * (root.people - 1)) / max(1, root.people));
+    property <length> lane: ((root.beside ? root.height : root.width) - root.people * (root.slim + root.gap) + root.gap) / 2;
+    property <bool> dragging;
+    property <int> from: -1;
+    property <length> drag-x;
+    property <length> drag-y;
+    property <int> drops;
 
     for item[index] in Home.seats: Seat {
         property <bool> big: index < root.main;
@@ -342,10 +397,32 @@ component Room inherits Rectangle {
         here: root.here;
         beat: root.beat;
         x: self.big ? root.left + (mod(index, root.columns) + self.missing / 2) * (root.cell-width + root.gap)
-            : (root.width - root.people * (root.slim + root.gap) + root.gap) / 2 + self.spot * (root.slim + root.gap);
-        y: self.big ? root.top + self.across * (root.cell-height + root.gap) : root.height - root.strip;
-        width: self.big ? root.cell-width : root.slim;
-        height: self.big ? root.cell-height : root.strip;
+            : root.beside ? root.width - root.strip : root.lane + self.spot * (root.slim + root.gap);
+        y: self.big ? root.top + self.across * (root.cell-height + root.gap)
+            : root.beside ? root.lane + self.spot * (root.slim + root.gap) : root.height - root.strip;
+        width: self.big ? root.cell-width : root.beside ? root.strip : root.slim;
+        height: self.big ? root.cell-height : root.beside ? root.slim : root.strip;
+
+        property <bool> under: root.from != index && root.drag-x >= self.x && root.drag-x < self.x + self.width && root.drag-y >= self.y && root.drag-y < self.y + self.height;
+        property <int> drops: root.drops;
+        lifted: root.dragging && root.from == index;
+        aimed: root.dragging && self.under;
+        dragged(x, y) => {
+            root.from = index;
+            root.drag-x = self.x + x;
+            root.drag-y = self.y + y;
+            root.dragging = true;
+        }
+        dropped => {
+            root.dragging = false;
+            root.drops += 1;
+        }
+        // Quem está embaixo do mouse na hora de soltar é que troca.
+        changed drops => {
+            if (self.under) {
+                Home.swap-seats(root.from, index);
+            }
+        }
     }
 }
 
@@ -492,6 +569,12 @@ export component Stage inherits Rectangle {
                         icon: @image-url("icones/sons.svg");
                         label: "Painel de sons";
                         clicked => { Home.open-panel(Panel.sounds, 0); }
+                    }
+
+                    organize := Control {
+                        icon: @image-url("icones/quadros.svg");
+                        label: "Organizar a sala";
+                        clicked => { Home.menu("stage", 0, organize.absolute-position.x / 1px, organize.absolute-position.y / 1px - 240); }
                     }
 
                     Control {

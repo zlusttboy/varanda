@@ -1426,7 +1426,8 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     // A própria tela chega à amiga.
     screen.home().invoke_toggle_screen();
     screen.until("listar as telas", |home| home.get_sources().row_count() > 0);
-    screen.photo("mostrar-tela", 1100, 720);
+    screen.until("ver a miniatura da tela", |home| home.get_sources().iter().any(|source| !source.window && source.picture.size().width > 0));
+    screen.photo("mostrar-tela", 1100, 900);
     screen.photo("mostrar-tela-estreita", 800, 660);
     // Quem tocar depois passa, até a pessoa tirar.
     let later = |home: &Home| home.get_programs().iter().last().unwrap().on;
@@ -1437,7 +1438,51 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_toggle_program(last_row);
     screen.home().invoke_pick_screen(0);
     screen.until("mostrar a tela para a amiga", |home| home.get_screen_on() && guest.seen.lock().unwrap().screens.contains("1"));
+    // A própria tela aparece na sala, e dá para tirar só de mim.
+    let mine = ("dona".to_owned(), true, true);
+    screen.until("ver a própria tela", |home| seats(home).contains(&mine));
     screen.photo("mostrando-a-tela", 1100, 720);
+    screen.home().invoke_flip("no-own-screen".into());
+    assert!(!seats(&screen.home()).iter().any(|seat| seat.0 == "dona" && seat.1) && screen.home().get_screen_on());
+    screen.home().invoke_flip("no-own-screen".into());
+    screen.until("ver a própria tela de novo", |home| seats(home).contains(&mine));
+    // Jeitos de arrumar a sala: cada um pelo menu, o destaque e a troca de lugar.
+    let organize = |label: &str| {
+        screen.home().invoke_menu("stage".into(), 0, 500.0, 300.0);
+        let index = screen.home().get_menu_items().iter().position(|item| item.label == label).unwrap_or_else(|| panic!("falta {label}"));
+        screen.home().invoke_pick_menu(index as i32);
+        screen.turn();
+    };
+    assert_eq!((screen.home().get_mains(), seats(&screen.home()).len()), (2, 4));
+    screen.home().invoke_menu("stage".into(), 0, 500.0, 300.0);
+    screen.photo("menu-organizar", 1100, 720);
+    screen.home().invoke_close_menu();
+    for (label, mains, name) in [("Grade", 0, "grade"), ("Destaque", 1, "destaque"), ("Destaque com faixa ao lado", 1, "ao-lado")] {
+        organize(label);
+        assert!(!screen.home().get_menu_open());
+        assert_eq!(screen.home().get_mains(), mains);
+        screen.photo(&format!("sala-{name}"), 1440, 900);
+        screen.photo(&format!("sala-{name}-estreita"), 800, 660);
+    }
+    screen.home().invoke_pin(2, false);
+    let order = |home: &Home| home.get_seats().iter().map(|seat| (seat.person, seat.screen)).collect::<Vec<_>>();
+    assert_eq!((order(&screen.home())[0], screen.home().get_seats().row_data(0).unwrap().pinned), ((2, false), true));
+    organize("Grade");
+    let before = order(&screen.home());
+    // Arrastar o primeiro lugar para cima do último, com o mouse.
+    app.window().set_size(PhysicalSize::new(1440, 900));
+    screen.turn();
+    let (press, button) = (LogicalPosition::new(560.0, 250.0), PointerEventButton::Left);
+    app.window().dispatch_event(WindowEvent::PointerMoved { position: press });
+    app.window().dispatch_event(WindowEvent::PointerPressed { position: press, button });
+    screen.point(800.0, 400.0);
+    screen.point(1200.0, 600.0);
+    screen.photo("sala-arrastando", 1440, 900);
+    app.window().dispatch_event(WindowEvent::PointerReleased { position: LogicalPosition::new(1200.0, 600.0), button });
+    (0..3).for_each(|_| screen.turn());
+    let after = order(&screen.home());
+    assert_eq!((after[0], after[3], screen.home().get_panel()), (before[3], before[0], Panel::None), "{before:?} {after:?}");
+    organize("Automático");
     screen.home().invoke_open_programs();
     screen.photo("som-da-tela", 1100, 720);
     screen.home().invoke_close_panel();
@@ -1780,7 +1825,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: 1, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, wall: 9, dim: 55, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: 1, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, stage: 3, wall: 9, dim: 55, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     // Quem escolheu a tela fluida na versão 80 continua com ela.

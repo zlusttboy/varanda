@@ -14,6 +14,7 @@ mod motion;
 mod options;
 mod overlay;
 mod picker;
+mod stage;
 mod tune;
 pub mod update;
 mod words;
@@ -46,7 +47,7 @@ use crate::tray::Tray;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, InboxItem, LedgerItem, LookItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, InboxItem, LedgerItem, LookItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SourceItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
@@ -59,6 +60,7 @@ use menus::Menu;
 use motion::Motion;
 pub use options::SHORTCUTS;
 use overlay::Over;
+use stage::Seating;
 use tune::{Goal, Tester};
 use words::Offer;
 
@@ -229,6 +231,7 @@ struct State {
     ringing: i64,
     ringer: i64,
     shelf: Shelf,
+    seating: Seating,
     alerted: Alerted,
     /// Não lidas, menções, favoritas e agendadas, como o servidor mandou.
     inbox: Value,
@@ -475,6 +478,7 @@ struct Lists {
     holders: Rc<VecModel<CheckItem>>,
     rules: Rc<VecModel<RuleItem>>,
     seats: Rc<VecModel<SeatItem>>,
+    sources: Rc<VecModel<SourceItem>>,
     ledger: Rc<VecModel<LedgerItem>>,
     programs: Rc<VecModel<CheckItem>>,
     hints: Rc<VecModel<HintItem>>,
@@ -524,6 +528,8 @@ pub struct Mesinha {
     memo: Rc<RefCell<Memo>>,
     /// O teste do microfone, enquanto está aberto.
     tester: Rc<RefCell<Option<Tester>>>,
+    /// Só o último teste pedido vale.
+    tests: Rc<Cell<u64>>,
     /// Ctrl, Shift e Alt apertados.
     held: Rc<Cell<(bool, bool, bool)>>,
     /// Versão nova que o servidor oferece, e o número desta.
@@ -586,6 +592,7 @@ impl Mesinha {
             menu: Rc::default(),
             memo: Rc::default(),
             tester: Rc::default(),
+            tests: Rc::default(),
             held: Rc::default(),
             news: Rc::default(),
             build: Rc::new(Cell::new(BUILD)),
@@ -612,6 +619,7 @@ impl Mesinha {
         home.set_role_members(self.lists.holders.clone().into());
         home.set_rules(self.lists.rules.clone().into());
         home.set_seats(self.lists.seats.clone().into());
+        home.set_sources(self.lists.sources.clone().into());
         home.set_ledger(self.lists.ledger.clone().into());
         home.set_programs(self.lists.programs.clone().into());
         home.set_hints(self.lists.hints.clone().into());
@@ -848,6 +856,8 @@ impl Mesinha {
         on!(home.on_answer, |this, yes| this.answer(yes));
         on!(home.on_fit, |this, person, screen, width, height| this.fit(Key { person: person.into(), screen }, width, height));
         on!(home.on_watch, |this, person, screen| this.watch(Key { person: person.into(), screen }));
+        on!(home.on_pin, |this, person, screen| this.pin(Key { person: person.into(), screen }));
+        on!(home.on_swap_seats, |this, from, to| this.swap_seats(from.max(0) as usize, to.max(0) as usize));
         on!(home.on_toggle_fullscreen, |this| {
             if let Some(app) = this.window.upgrade() {
                 let whole = !app.window().is_fullscreen();

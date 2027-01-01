@@ -1,6 +1,7 @@
 //! A chamada vista pela janela: entrar, sair, botões, vídeos e quem está ligando.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use slint::Model;
 use tokio::sync::mpsc::UnboundedSender;
@@ -10,7 +11,7 @@ use crate::call::{self, Key, Line, News, Order, Setup, Shown, Sight};
 use crate::programs::{self, Allowed, Program};
 use crate::screen::{self, Source};
 use crate::sound::{self, Gadget};
-use crate::{SeatItem, WireItem, camera, keys};
+use crate::{SeatItem, SourceItem, WireItem, camera, keys};
 
 /// Uma ligação toca por 30 segundos.
 const RINGS: u32 = 10;
@@ -32,6 +33,8 @@ pub(super) struct Calling {
     camera: bool,
     screen: bool,
     pub speaking: HashSet<i64>,
+    /// Quem falou por último, sem contar a própria pessoa.
+    spoke: i64,
     pictures: HashMap<Key, Image>,
     /// Tamanho de cada vídeo na sala, para voltar a ele depois de ver um maior.
     fits: HashMap<Key, (u32, u32)>,
@@ -73,7 +76,13 @@ impl State {
 /// Microfones, saídas de som e câmeras ligados ao computador.
 pub(super) struct Shelf {
     gadgets: [Vec<Gadget>; 3],
+    /// Nome do que o Windows usa quando a escolha é o padrão dele.
+    usual: [String; 2],
     sources: Vec<Source>,
+    /// Miniatura de cada uma; vazia enquanto não chega.
+    glimpses: Vec<Image>,
+    /// Só as miniaturas da última vez que a escolha abriu valem.
+    looked: u64,
     /// Programas com som aberto, e quais os outros podem ouvir. A escolha vale até fechar a Mesinha.
     programs: Vec<Program>,
     allowed: Allowed,
@@ -81,7 +90,7 @@ pub(super) struct Shelf {
 
 impl Default for Shelf {
     fn default() -> Self {
-        Shelf { gadgets: Default::default(), sources: Vec::new(), programs: Vec::new(), allowed: Allowed { chosen: HashMap::new(), others: true } }
+        Shelf { gadgets: Default::default(), usual: Default::default(), sources: Vec::new(), glimpses: Vec::new(), looked: 0, programs: Vec::new(), allowed: Allowed { chosen: HashMap::new(), others: true } }
     }
 }
 
@@ -140,6 +149,7 @@ impl Mesinha {
             let direct = direct.is_some();
             state.turns += 1;
             state.stage = true;
+            state.seating.pinned = None;
             state.ringing = 0;
             let turn = state.turns;
             state.call = Some(Calling { channel, place, direct, title, turn, watching: true, ..Calling::default() });
@@ -256,7 +266,15 @@ impl Mesinha {
                 call.since.get_or_insert_with(Instant::now);
             }),
             News::Reconnecting => self.with_call(|call| call.status = 2),
-            News::Speaking(people) => return self.with_call(|call| call.speaking = people),
+            News::Speaking(people) => {
+                let me = self.state.borrow().me;
+                return self.with_call(|call| {
+                    if !people.contains(&call.spoke) {
+                        call.spoke = people.iter().copied().filter(|person| *person != me).min().unwrap_or(call.spoke);
+                    }
+                    call.speaking = people;
+                });
+            }
             News::Lines(lines) => return self.with_call(|call| call.lines = lines),
             News::Frame(key) => return self.show_frame(key),
             News::Gone(key) => {
@@ -359,7 +377,13 @@ impl Mesinha {
         if on {
             return self.with_call(|call| call.order(Order::Screen(None)));
         }
-        self.state.borrow_mut().shelf.sources.clear();
+        let looked = {
+            let shelf = &mut self.state.borrow_mut().shelf;
+            shelf.sources.clear();
+            shelf.glimpses.clear();
+            shelf.looked += 1;
+            shelf.looked
+        };
         self.open_panel(Panel::Screens, 0);
         self.look_for_programs();
         let this = self.clone();
@@ -368,9 +392,40 @@ impl Mesinha {
             this.home(|home| {
                 home.set_error(if sources.is_empty() { "Nenhuma tela ou janela para mostrar." } else { "" }.into());
             });
-            this.state.borrow_mut().shelf.sources = sources;
+            if this.state.borrow().shelf.looked != looked {
+                return;
+            }
+            {
+                let shelf = &mut this.state.borrow_mut().shelf;
+                shelf.glimpses = vec![Image::default(); sources.len()];
+                shelf.sources = sources.clone();
+            }
             this.paint();
+            this.glimpse(sources, looked).await;
         });
+    }
+
+    /// Miniaturas vivas enquanto a pessoa escolhe o que mostrar.
+    async fn glimpse(&self, sources: Vec<Source>, looked: u64) {
+        let (out, mut pictures) = unbounded_channel();
+        screen::glimpses(sources, out);
+        while let Some(found) = pictures.recv().await {
+            let mut choosing = false;
+            self.home(|home| choosing = home.get_panel() == Panel::Screens);
+            // Sair daqui fecha o recebimento, e as miniaturas param.
+            if !choosing || self.state.borrow().shelf.looked != looked {
+                return;
+            }
+            let Some((index, pixels)) = found else { continue };
+            let picture = Image::from_rgba8(pixels);
+            if let Some(kept) = self.state.borrow_mut().shelf.glimpses.get_mut(index) {
+                *kept = picture.clone();
+            }
+            // Troca só a imagem, sem redesenhar o resto.
+            if let Some(row) = self.lists.sources.row_data(index) {
+                self.lists.sources.set_row_data(index, SourceItem { picture, ..row });
+            }
+        }
     }
 
     /// Muda o que os outros ouvem sem parar de mostrar a tela.
@@ -605,9 +660,12 @@ impl Mesinha {
     pub(super) fn load_gadgets(&self) {
         let this = self.clone();
         self.spawn(async move {
-            let list = || [sound::microphones(), sound::speakers(), camera::cameras()];
-            let Ok(gadgets) = this.run(heavy(list)).await else { return };
-            this.state.borrow_mut().shelf.gadgets = gadgets;
+            let list = || ([sound::microphones(), sound::speakers(), camera::cameras()], sound::usual());
+            let Ok((gadgets, usual)) = this.run(heavy(list)).await else { return };
+            {
+                let shelf = &mut this.state.borrow_mut().shelf;
+                (shelf.gadgets, shelf.usual) = (gadgets, usual);
+            }
             this.paint();
         });
     }
@@ -628,6 +686,12 @@ impl Mesinha {
             gadgets
         };
         self.with_call(|call| call.order(Order::Gadgets(gadgets)));
+        if kind < 2 {
+            self.follow_gadget(kind == 1);
+        }
+        if kind == 1 {
+            self.move_memo();
+        }
     }
 
     fn set_talk_key(&self, key: i32) {
@@ -736,6 +800,10 @@ impl Mesinha {
     // Tela
 
     pub(super) fn paint_call(&self) {
+        let (own, only_video, view) = {
+            let settings = self.settings.borrow();
+            (!settings.has("no-own-screen"), settings.has("only-video"), settings.stage)
+        };
         let watching = {
             let mut state = self.state.borrow_mut();
             let on_stage = !state.direct || state.stage;
@@ -747,6 +815,7 @@ impl Mesinha {
                         call.watching = watching;
                         call.order(Order::Watching(watching));
                     }
+                    call.sight.own.store(own && watching, Ordering::Relaxed);
                     watching
                 }
                 None => false,
@@ -784,8 +853,8 @@ impl Mesinha {
                 let Some((_, how)) = state.calls.get(&person).filter(|(channel, _)| *channel == state.channel) else { continue };
                 let key = Key { person, screen };
                 let picture = call.pictures.get(&key).filter(|_| watching);
-                // A própria tela não volta para quem a mostra, e só quem está na chamada recebe vídeo.
-                if screen && (how["screen"] != true || person == state.me || call.channel != state.channel) {
+                // Só quem está na chamada recebe vídeo, e cada um decide se vê a própria tela.
+                if screen && (how["screen"] != true || person == state.me && !own || call.channel != state.channel) {
                     continue;
                 }
                 seats.push(SeatItem {
@@ -795,13 +864,26 @@ impl Mesinha {
                     mine: person == state.me,
                     video: picture.is_some() && (screen || how["camera"] == true),
                     picture: picture.cloned().unwrap_or_default(),
+                    pinned: state.seating.pinned == Some(key),
                     speaking: !screen && call.speaking.contains(&person),
                     muted: how["muted"] == true,
                     deafened: how["deafened"] == true,
                 });
             }
         }
-        self.home(|home| home.set_screens(seats.iter().filter(|seat| seat.screen).count() as i32));
+        let filming = |seat: &SeatItem| seat.screen || state.calls.get(&seat.person.into()).is_some_and(|(_, how)| how["camera"] == true);
+        // Fora da chamada não chega vídeo, e sem nenhum não sobraria ninguém.
+        if only_video && call.channel == state.channel && seats.iter().any(filming) {
+            seats.retain(filming);
+        }
+        let place = |seat: &SeatItem| Key { person: seat.person.into(), screen: seat.screen };
+        let (order, mains) = stage::arrange(seats.iter().map(place).collect(), &state.seating, view, call.spoke);
+        seats.sort_by_key(|seat| order.iter().position(|key| *key == place(seat)));
+        self.home(|home| {
+            home.set_screens(seats.iter().filter(|seat| seat.screen).count() as i32);
+            home.set_mains(mains as i32);
+            home.set_strip_beside(view == stage::BESIDE);
+        });
         view::sync(&self.lists.seats, seats);
     }
 
@@ -816,7 +898,11 @@ impl Mesinha {
         match panel {
             Panel::Voice => {
                 let chosen = [&settings.gadgets.microphone, &settings.gadgets.speaker, &settings.gadgets.camera];
-                let options = |kind: usize| names_after("Padrão do Windows", state.shelf.gadgets[kind].iter().map(|gadget| gadget.name.as_str()));
+                let usual = |kind: usize| match state.shelf.usual.get(kind).filter(|name| !name.is_empty()) {
+                    Some(name) => format!("Padrão do Windows: {name}"),
+                    None => "Padrão do Windows".into(),
+                };
+                let options = |kind: usize| names_after(&usual(kind), state.shelf.gadgets[kind].iter().map(|gadget| gadget.name.as_str()));
                 let index = |kind: usize| state.shelf.gadgets[kind].iter().position(|gadget| gadget.id == *chosen[kind]).map_or(0, |at| at as i32 + 1);
                 home.set_microphones(options(0));
                 home.set_microphone(index(0));
@@ -840,9 +926,11 @@ impl Mesinha {
                 home.set_wires(ModelRc::new(VecModel::from(items)));
             }
             Panel::Status => home.set_target_status(state.channel_row(state.target).map_or("", |row| text(row, "status")).into()),
-            Panel::Screens => home.set_sources(ModelRc::new(
-                state.shelf.sources.iter().map(|source| CheckItem { id: 0, label: source.name.as_str().into(), on: source.window }).collect::<VecModel<_>>(),
-            )),
+            Panel::Screens => {
+                let pictures = state.shelf.glimpses.iter().cloned().chain(std::iter::repeat(Image::default()));
+                let rows = state.shelf.sources.iter().zip(pictures);
+                view::sync(&self.lists.sources, rows.map(|(source, picture)| SourceItem { label: source.name.as_str().into(), window: source.window, picture }).collect());
+            }
             Panel::Volume | Panel::Watch => {
                 home.set_target_name(state.person(state.target).map_or("", |person| text(person, "display_name")).into());
                 home.set_volume(settings.volumes.get(&state.target).copied().unwrap_or(100));

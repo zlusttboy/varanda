@@ -60,6 +60,8 @@ pub struct Settings {
     pub wall: i32,
     /// Quanto ele escurece, de 0 a 90.
     pub dim: i32,
+    /// Como a sala da chamada se arruma, na ordem do menu.
+    pub stage: i32,
     /// Não mostrar a chamada por cima do jogo.
     pub no_overlay: bool,
     pub places: Places,
@@ -128,6 +130,7 @@ impl Settings {
             scene: choice("fundo", crate::art::SCENES.len() as i64),
             wall: choice("fundoApp", crate::art::SCENES.len() as i64 + 2),
             dim: saved["escurecer"].as_i64().unwrap_or(40).clamp(0, 90) as i32,
+            stage: choice("sala", 4),
             no_overlay: saved["semOverlay"] == true,
             places: serde_json::from_value(saved["quadros"].clone()).map(Places).unwrap_or_default(),
         }
@@ -158,7 +161,7 @@ impl Settings {
                 "eco": tuning.echo, "ruido": tuning.noise, "calados": tuning.silent,
             },
             "fechar": self.closes, "explicado": self.explained,
-            "tema": self.look, "fundo": self.scene, "fundoApp": self.wall, "escurecer": self.dim, "semOverlay": self.no_overlay, "quadros": self.places.0,
+            "tema": self.look, "fundo": self.scene, "fundoApp": self.wall, "escurecer": self.dim, "sala": self.stage, "semOverlay": self.no_overlay, "quadros": self.places.0,
         });
         saved.to_string()
     }

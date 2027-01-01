@@ -157,6 +157,17 @@ impl Mesinha {
         });
     }
 
+    /// O áudio que está tocando segue para a saída nova, do ponto em que estava.
+    pub(super) fn move_memo(&self) {
+        let playing = {
+            let memo = self.memo.borrow();
+            memo.player.as_ref().map(|player| (memo.file.clone(), player.share()))
+        };
+        if let Some((file, share)) = playing {
+            self.play_memo(&file, share);
+        }
+    }
+
     fn follow_memo(&self, play: u64) {
         {
             let mut memo = self.memo.borrow_mut();

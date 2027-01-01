@@ -219,6 +219,12 @@ pub fn speakers() -> Vec<Gadget> {
     cpal::default_host().output_devices().map(|devices| devices.filter_map(gadget).collect()).unwrap_or_default()
 }
 
+/// Nome do microfone e da saída que o Windows usa quando ninguém escolhe.
+pub fn usual() -> [String; 2] {
+    let host = cpal::default_host();
+    [host.default_input_device(), host.default_output_device()].map(|device| device.and_then(gadget).map(|gadget| gadget.name).unwrap_or_default())
+}
+
 /// O aparelho escolhido ou, se ele não está ligado, o padrão do Windows.
 fn chosen(wanted: &str, fallback: impl FnOnce(&cpal::Host) -> Option<Device>) -> Option<Device> {
     let host = cpal::default_host();

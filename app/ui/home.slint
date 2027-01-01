@@ -16,7 +16,12 @@ export struct SeatItem {
     speaking: bool,
     muted: bool,
     deafened: bool,
+    /// Posta em destaque pela pessoa.
+    pinned: bool,
 }
+
+/// Tela ou janela que dá para mostrar, com a miniatura dela.
+export struct SourceItem { label: string, window: bool, picture: image }
 
 /// `moves`: é um GIF que anda sozinho. `spoken`: um áudio, com as ondas em `picture`; `length` só vem na mensagem de voz. `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
 export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image, moves: bool, spoken: bool, length: string }
@@ -192,7 +197,7 @@ export global Home {
     /// 0 qualquer pessoa, 1 quem divide servidor, 2 ninguém.
     in property <int> ask-from;
     callback pick-ask-from(index: int);
-    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast, no-glass, soft-wall ou streamer.
+    /// Liga ou desliga: compact, no-photos, no-gifs, calm, contrast, no-glass, soft-wall, streamer, only-video ou no-own-screen.
     callback flip(what: string);
     in property <bool> compact;
     in property <bool> photos: true;
@@ -377,13 +382,22 @@ export global Home {
     /// Primeiro as telas, depois as pessoas.
     in property <[SeatItem]> seats;
     in property <int> screens;
+    /// Quantos lugares, do começo, ficam grandes. 0: todos do mesmo tamanho.
+    in property <int> mains;
+    /// Os outros ficam em uma faixa ao lado, e não embaixo.
+    in property <bool> strip-beside;
+    /// A pessoa vê a tela que ela mesma mostra.
+    in property <bool> own-screen: true;
+    callback pin(person: int, screen: bool);
+    /// Um lugar foi solto em cima de outro.
+    callback swap-seats(from: int, to: int);
     /// Canal que está chamando, ou 0.
     in property <int> ringing;
     in property <int> ringer;
     in property <string> ringer-name;
     in property <image> watched;
     in property <bool> watched-screen;
-    in property <[CheckItem]> sources;
+    in property <[SourceItem]> sources;
     /// Programas que os outros podem ouvir junto com a tela inteira.
     in property <[CheckItem]> programs;
     in property <[string]> sounds;
@@ -489,7 +503,7 @@ export global Home {
     /// Onde o mouse estava, na janela.
     in property <float> menu-x;
     in property <float> menu-y;
-    /// `kind`: message, thread, person, channel, direct ou space.
+    /// `kind`: message, thread, person, channel, direct, stage ou space.
     callback menu(kind: string, id: int, x: float, y: float);
     callback pick-menu(index: int);
     /// Linha com a lista aberta ao lado, ou -1.

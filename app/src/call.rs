@@ -20,7 +20,7 @@ use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::media_stream_track::MediaStreamTrack;
 use livekit::webrtc::stats::RtcStats;
-use livekit::webrtc::native::yuv_helper::{argb_to_i420, i420_to_abgr, nv12_to_i420};
+use livekit::webrtc::native::yuv_helper::{i420_to_abgr, nv12_to_i420};
 use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
@@ -46,6 +46,8 @@ pub const LARGEST: (u32, u32) = (1920, 1080);
 const LOUD: i64 = 500;
 const LINGER: Duration = Duration::from_millis(350);
 
+/// Intervalo entre as imagens da própria tela na sala: 15 por segundo bastam para conferir.
+const GLANCE: Duration = Duration::from_millis(66);
 /// Batidas entre uma medida da ligação e outra: 3 segundos.
 const MEASURE: u32 = 30;
 
@@ -212,6 +214,8 @@ pub struct Sight {
     fits: Mutex<HashMap<Key, (u32, u32)>>,
     /// Pessoas de quem a câmera não aparece.
     pub blind: Mutex<HashSet<i64>>,
+    /// A pessoa quer ver a própria tela, e a sala está à vista.
+    pub own: AtomicBool,
 }
 
 impl Sight {
@@ -472,14 +476,8 @@ impl Call {
                 }
             }
         }
-        if screen {
-            self.tell(News::Screen(false));
-        } else {
-            let key = Key { person: self.me, screen: false };
-            self.sight.drop_key(key);
-            self.tell(News::Gone(key));
-            self.tell(News::Camera(false));
-        }
+        self.close_video(Key { person: self.me, screen });
+        self.tell(if screen { News::Screen(false) } else { News::Camera(false) });
     }
 
     async fn start_sound(&mut self, wanted: &Source) {
@@ -556,19 +554,20 @@ impl Call {
         let shown = wanted.clone();
         let (largest, frames, _) = self.quality.shared();
         let mut whole = I420Buffer::new(2, 2);
+        let (key, sight, news) = (Key { person: self.me, screen: true }, self.sight.clone(), self.news.clone());
+        let mut glanced: Option<Instant> = None;
         let shot = move |shot: livekit::webrtc::desktop_capturer::DesktopFrame| {
-            let (width, height) = (shot.width() as u32, shot.height() as u32);
-            if width < 2 || height < 2 {
+            if !screen::planes(&shot, &mut whole) {
                 return;
             }
-            if (whole.width(), whole.height()) != (width, height) {
-                whole = I420Buffer::new(width, height);
+            let (small_width, small_height) = shrink((whole.width(), whole.height()), largest);
+            let mut image = whole.scale(small_width as i32, small_height as i32);
+            if sight.own.load(Ordering::Relaxed) && glanced.is_none_or(|at| at.elapsed() >= GLANCE) {
+                glanced = Some(Instant::now());
+                if sight.put(key, picture(&mut image, sight.size(key), false)) {
+                    let _ = news.send(News::Frame(key));
+                }
             }
-            let (stride_y, stride_u, stride_v) = whole.strides();
-            let (y, u, v) = whole.data_mut();
-            argb_to_i420(shot.data(), shot.stride(), y, stride_y, u, stride_u, v, stride_v, width as i32, height as i32);
-            let (small_width, small_height) = shrink((width, height), largest);
-            let image = whole.scale(small_width as i32, small_height as i32);
             target.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, image));
         };
         let switch = screen::start(wanted, frames, shot, move |problem| drop(inside.send(Inside::ScreenLost(problem))));

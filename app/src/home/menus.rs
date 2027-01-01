@@ -158,6 +158,10 @@ impl Mesinha {
             menu.add("Mensagem", move |this| this.with_person("talk", person));
             menu.add("Iniciar chamada", move |this| this.with_person("call", person));
         }
+        if state.calls.get(&person).is_some_and(|(channel, _)| *channel == state.channel) {
+            let key = Key { person, screen: false };
+            menu.add(if state.seating.pinned == Some(key) { "Tirar o destaque" } else { "Destacar na chamada" }, move |this| this.pin(key));
+        }
         let noted = settings.notes.contains_key(&person);
         menu.explained(if noted { "Editar nota" } else { "Adicionar nota" }, "Só você vê", move |this| this.open_panel(Panel::Note, person));
         let place = state.calls.get(&person).map(|(channel, _)| *channel);
@@ -227,6 +231,22 @@ impl Mesinha {
             menu.split();
             menu.add("Copiar usuário", move |this| this.copy(&name));
         }
+        menu
+    }
+
+    /// Como a sala da chamada se arruma.
+    fn stage_menu(&self) -> Menu {
+        let mut menu = Menu::default();
+        let settings = self.settings.borrow();
+        for (view, label) in (0..).zip(stage::VIEWS) {
+            menu.check(label, settings.stage == view, move |this| {
+                this.close_menu();
+                this.pick_view(view);
+            });
+        }
+        menu.split();
+        menu.check("Mostrar minha própria tela", !settings.has("no-own-screen"), |this| this.flip("no-own-screen"));
+        menu.check("Esconder quem está sem vídeo", settings.has("only-video"), |this| this.flip("only-video"));
         menu
     }
 
@@ -343,7 +363,7 @@ impl Mesinha {
         menu
     }
 
-    /// `kind`: message, thread, person, channel, direct ou space.
+    /// `kind`: message, thread, person, channel, direct, stage ou space.
     pub(super) fn open_menu(&self, kind: &str, target: i64, x: f32, y: f32) {
         self.freeze();
         let menu = match kind {
@@ -352,6 +372,7 @@ impl Mesinha {
             "person" => self.person_menu(target),
             "channel" => self.channel_menu(target),
             "direct" => self.direct_menu(target),
+            "stage" => self.stage_menu(),
             _ => self.space_menu(target),
         };
         if menu.items.is_empty() {
