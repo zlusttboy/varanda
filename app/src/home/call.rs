@@ -6,11 +6,11 @@ use slint::Model;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::*;
-use crate::call::{self, Key, News, Order, Setup, Shown, Sight};
+use crate::call::{self, Key, Line, News, Order, Setup, Shown, Sight};
 use crate::programs::{self, Allowed, Program};
 use crate::screen::{self, Source};
 use crate::sound::{self, Gadget};
-use crate::{SeatItem, camera, keys};
+use crate::{SeatItem, WireItem, camera, keys};
 
 /// Uma ligação toca por 30 segundos.
 const RINGS: u32 = 10;
@@ -42,6 +42,8 @@ pub(super) struct Calling {
     pub turn: u64,
     /// Quando ela ligou.
     since: Option<Instant>,
+    /// Como está a ligação com cada pessoa; 0 é o LiveKit.
+    lines: HashMap<i64, Line>,
 }
 
 impl Calling {
@@ -160,6 +162,7 @@ impl Mesinha {
             (call.camera, call.screen, call.status) = (false, false, 2);
             call.pictures.clear();
             call.speaking.clear();
+            call.lines.clear();
             turn
         };
         self.paint();
@@ -254,6 +257,7 @@ impl Mesinha {
             }),
             News::Reconnecting => self.with_call(|call| call.status = 2),
             News::Speaking(people) => return self.with_call(|call| call.speaking = people),
+            News::Lines(lines) => return self.with_call(|call| call.lines = lines),
             News::Frame(key) => return self.show_frame(key),
             News::Gone(key) => {
                 self.with_call(|call| drop(call.pictures.remove(&key)));
@@ -305,7 +309,7 @@ impl Mesinha {
         self.report();
         // Um painel da chamada não faz sentido sem ela.
         self.home(|home| {
-            if matches!(home.get_panel(), Panel::Watch | Panel::Screens | Panel::Programs | Panel::Sounds | Panel::Volume) {
+            if matches!(home.get_panel(), Panel::Watch | Panel::Screens | Panel::Programs | Panel::Sounds | Panel::Volume | Panel::Wires | Panel::Status) {
                 self.close_panel();
             }
         });
@@ -429,6 +433,12 @@ impl Mesinha {
         self.paint();
     }
 
+    /// Do que trata a chamada. Vazio tira.
+    pub(super) fn save_status(&self, status: &str) {
+        let channel = self.state.borrow().target;
+        self.act(Method::PUT, format!("/api/channels/{channel}/status"), json!({ "text": status }), |this, _| this.close_panel());
+    }
+
     pub(super) fn play_sound(&self, index: usize) {
         if let Some((name, _)) = sound::SOUNDS.get(index) {
             self.say(json!({ "type": "sound", "sound": name }));
@@ -451,6 +461,12 @@ impl Mesinha {
                 }
             } else {
                 state.calls.insert(person, (channel, event["state"].clone()));
+            }
+            // Vazia, a chamada perde o status, como no servidor.
+            if !state.calls.values().any(|(place, _)| *place == channel)
+                && let Some(row) = state.row_mut(channel)
+            {
+                row["status"] = Value::Null;
             }
             if !state.calls.values().any(|(place, _)| *place == state.ringing) {
                 state.ringing = 0;
@@ -744,6 +760,10 @@ impl Mesinha {
             home.set_call(call.channel as i32);
             home.set_call_title(call.title.as_str().into());
             home.set_call_status(call.status);
+            let worst = call.lines.values().max_by_key(|line| (line.level(), line.ping));
+            home.set_call_level(worst.map_or(0, |line| line.level()));
+            home.set_call_ping(worst.map_or(0, |line| line.ping));
+            home.set_channel_status(state.channel_row(state.channel).map_or("", |row| text(row, "status")).into());
             home.set_call_speak(call.speak);
             home.set_muted(call.muted);
             home.set_deafened(call.deafened);
@@ -806,6 +826,20 @@ impl Mesinha {
                 home.set_camera(index(2));
                 home.set_talk_key(if settings.talk_key == 0 { String::new() } else { keys::name(settings.talk_key) }.into());
             }
+            Panel::Wires => {
+                let lines = state.call.as_ref().map(|call| call.lines.clone()).unwrap_or_default();
+                let mut items: Vec<WireItem> = lines
+                    .into_iter()
+                    .map(|(person, line)| WireItem {
+                        name: if person == 0 { "Servidor de chamadas".into() } else { state.person(person).map_or("", |person| text(person, "display_name")).into() },
+                        note: format!("{} ms, {}% de perda", line.ping, line.lost).into(),
+                        level: line.level(),
+                    })
+                    .collect();
+                items.sort_by_key(|item| item.name.to_string());
+                home.set_wires(ModelRc::new(VecModel::from(items)));
+            }
+            Panel::Status => home.set_target_status(state.channel_row(state.target).map_or("", |row| text(row, "status")).into()),
             Panel::Screens => home.set_sources(ModelRc::new(
                 state.shelf.sources.iter().map(|source| CheckItem { id: 0, label: source.name.as_str().into(), on: source.window }).collect::<VecModel<_>>(),
             )),

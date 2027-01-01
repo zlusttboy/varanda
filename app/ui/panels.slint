@@ -2,7 +2,7 @@ import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Home, Panel, PersonItem, ResultItem } from "home.slint";
 import { Theme } from "theme.slint";
 import { ProfileCard } from "card.slint";
-import { Avatar, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
+import { Avatar, Bars, Button, Check, Choice, Field, Glyph, IconButton, Pane, RowButton, Segment, Slider, SpaceTile, Sticker } from "widgets.slint";
 
 component Problem inherits Text {
     text: Home.error;
@@ -1110,6 +1110,169 @@ component Pins inherits Frame {
     for result[index] in Home.results: Result {
         result: result;
         clicked => { Home.open-result(index); }
+    }
+}
+
+/// O que espera a pessoa em todos os lugares: não lidas, menções, favoritas e agendadas.
+component Inbox inherits Frame {
+    title: "Caixa de entrada";
+    wide: 640px;
+    init => { self.rest(); }
+
+    Segment {
+        options: Home.inbox-tabs;
+        index: Home.inbox-tab;
+        picked(index) => { Home.pick-tab(index); }
+    }
+
+    if Home.letters.length == 0: Text {
+        text: !Home.inbox-ready ? "Carregando…" : ["Tudo lido.", "Ninguém chamou você ainda.", "Nada guardado. Clique com o botão direito em uma mensagem para favoritar.", "Nada agendado. Escreva em um canal e clique no relógio."][Home.inbox-tab];
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    for letter[index] in Home.letters: VerticalLayout {
+        spacing: 4px;
+
+        Result {
+            result: letter.result;
+            clicked => { Home.open-letter(index); }
+        }
+
+        if letter.action != "": HorizontalLayout {
+            alignment: end;
+
+            Button {
+                height: 32px;
+                quiet: true;
+                text: letter.action;
+                label: letter.action + ": " + letter.result.body;
+                enabled: !Home.busy;
+                clicked => { Home.strike-letter(index); }
+            }
+        }
+    }
+
+    if Home.inbox-tab == 0 && Home.letters.length > 1: Actions {
+        Button {
+            plain: true;
+            text: "Marcar tudo como lido";
+            clicked => { Home.read-everything(); }
+        }
+    }
+}
+
+/// Quando mandar o que está escrito ou, com uma mensagem como alvo, quando lembrar dela.
+component Later inherits Frame {
+    title: Home.target == 0 ? "Agendar mensagem" : "Criar lembrete";
+    wide: 520px;
+    init => { hour.focus(); }
+
+    Text {
+        text: Home.target-detail;
+        color: Theme.soft;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+
+    FlexboxLayout {
+        spacing: 8px;
+
+        for preset[index] in Home.presets: Button {
+            height: 36px;
+            plain: true;
+            text: preset;
+            clicked => { Home.pick-preset(index); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Field {
+            label: "Dia";
+            hint: "Como 24/12";
+            text <=> Home.later-day;
+            accepted => { Home.set-later(Home.later-day, Home.later-hour); }
+        }
+
+        hour := Field {
+            label: "Hora";
+            hint: "Como 20:30";
+            text <=> Home.later-hour;
+            accepted => { Home.set-later(Home.later-day, Home.later-hour); }
+        }
+    }
+
+    Actions {
+        Button {
+            text: Home.target == 0 ? "Agendar" : "Criar lembrete";
+            enabled: !Home.busy;
+            clicked => { Home.set-later(Home.later-day, Home.later-hour); }
+        }
+    }
+}
+
+component Status inherits Frame {
+    title: "Status da chamada";
+    init => { about.select(); }
+
+    about := Field {
+        label: "Do que vocês estão falando";
+        hint: "Até 120 letras. Some quando a chamada esvazia.";
+        text: Home.target-status;
+        accepted => { Home.save-status(self.text); }
+    }
+
+    Actions {
+        Button {
+            text: "Salvar";
+            enabled: !Home.busy;
+            clicked => { Home.save-status(about.text); }
+        }
+    }
+}
+
+/// Ida e volta e perda com cada pessoa da chamada.
+component Wires inherits Frame {
+    title: "Ligação";
+    init => { self.rest(); }
+
+    if Home.wires.length == 0: Text {
+        text: "Ninguém mais na chamada.";
+        color: Theme.soft;
+        font-size: 16px;
+    }
+
+    for wire in Home.wires: HorizontalLayout {
+        height: 32px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            Bars {
+                level: wire.level;
+            }
+        }
+
+        Text {
+            text: wire.name;
+            color: Theme.text;
+            font-size: 16px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        Text {
+            text: wire.note;
+            color: Theme.soft;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -3176,6 +3339,10 @@ export component Panels inherits Rectangle {
     if Home.panel == Panel.alerts: Alerts { }
     if Home.panel == Panel.programs: Programs { }
     if Home.panel == Panel.pins: Pins { }
+    if Home.panel == Panel.inbox: Inbox { }
+    if Home.panel == Panel.later: Later { }
+    if Home.panel == Panel.status: Status { }
+    if Home.panel == Panel.wires: Wires { }
     if Home.panel == Panel.find: Find { }
     if Home.panel == Panel.forward: Forward { }
     if Home.panel == Panel.emojis: Emojis { }

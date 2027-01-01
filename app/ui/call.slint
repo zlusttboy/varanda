@@ -1,6 +1,6 @@
 import { Home, Panel, SeatItem } from "home.slint";
 import { Theme } from "theme.slint";
-import { Avatar, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
+import { Avatar, Bars, Button, Glyph, Hint, IconButton, Notice, RowButton } from "widgets.slint";
 
 /// Botões que andam juntos, sobre um fundo só.
 component Group inherits Rectangle {
@@ -401,6 +401,28 @@ export component Stage inherits Rectangle {
             padding: 14px;
             spacing: 14px;
 
+            if !Home.direct && (Home.channel-status != "" || (root.here && Home.call-speak)): HorizontalLayout {
+                alignment: center;
+
+                about := RowButton {
+                    width: subject.width + 24px;
+                    height: 32px;
+                    enabled: !Home.covered && root.here && Home.call-speak;
+                    label: Home.channel-status == "" ? "Definir status" : "Mudar o status: " + Home.channel-status;
+                    clicked => { Home.open-panel(Panel.status, Home.channel); }
+
+                    subject := Text {
+                        width: min(self.preferred-width, root.width - 52px);
+                        text: Home.channel-status == "" ? "Definir status" : Home.channel-status;
+                        color: Home.channel-status == "" && !about.hovered ? #b9b9c2 : #ffffff;
+                        font-size: 14px;
+                        font-weight: 500;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+            }
+
             if !root.alive: Notice {
                 vertical-stretch: 1;
                 title: root.here ? "Conectando…" : "Ninguém na chamada";
@@ -566,6 +588,45 @@ export component CallBar inherits VerticalLayout {
                     font-size: 12px;
                     overflow: elide;
                     accessible-role: none;
+                }
+            }
+        }
+
+        if Home.call-level != 0: VerticalLayout {
+            alignment: center;
+
+            wire := RowButton {
+                width: signal.preferred-width;
+                height: 32px;
+                label: ["", "Ligação boa, ", "Ligação razoável, ", "Ligação ruim, "][Home.call-level] + Home.call-ping + " ms";
+                clicked => { Home.open-panel(Panel.wires, 0); }
+
+                signal := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Bars {
+                            level: Home.call-level;
+                        }
+                    }
+
+                    Text {
+                        text: Home.call-ping + " ms";
+                        color: Theme.soft;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+
+                Tooltip {
+                    Hint {
+                        text: wire.label;
+                    }
                 }
             }
         }

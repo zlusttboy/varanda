@@ -120,6 +120,11 @@ impl Mixer {
         self.effects.push(samples.into());
     }
 
+    /// Quanto falta dos sons do app.
+    pub fn left(&self) -> usize {
+        self.effects.iter().map(VecDeque::len).sum()
+    }
+
     /// Os próximos 10 ms.
     pub fn block(&mut self) -> Vec<i16> {
         let mut sum = vec![0f32; BLOCK];

@@ -316,6 +316,11 @@ impl Mesh {
         steps
     }
 
+    /// Ligações que estão funcionando, para medir.
+    pub fn lines(&self) -> Vec<(i64, PeerConnection)> {
+        self.peers.iter().filter(|(_, peer)| peer.connected).map(|(person, peer)| (*person, peer.connection.clone())).collect()
+    }
+
     /// Alguém que já estava ligado parou de responder.
     pub fn shaky(&self) -> bool {
         self.peers.values().any(|peer| peer.met && !peer.connected && peer.gone.is_none())

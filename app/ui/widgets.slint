@@ -291,6 +291,25 @@ export component Glyph inherits VerticalLayout {
     }
 }
 
+/// Sinal da ligação. `level`: 1 boa, 2 razoável e 3 ruim.
+export component Bars inherits HorizontalLayout {
+    in property <int> level;
+
+    height: 14px;
+    spacing: 2px;
+
+    for bar in 3: VerticalLayout {
+        alignment: end;
+
+        Rectangle {
+            width: 3px;
+            height: 5px + bar * 4px;
+            border-radius: 1px;
+            background: root.level == 0 || bar >= 4 - root.level ? Theme.chosen : root.level == 1 ? Theme.voice : root.level == 2 ? #f0b232 : Theme.error;
+        }
+    }
+}
+
 /// Balão com o nome do que está sob o mouse. Vai dentro de um `Tooltip`.
 export component Hint inherits Rectangle {
     in property <string> text;

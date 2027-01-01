@@ -40,7 +40,7 @@ use crate::settings::{PLACES, Place, Places, Settings};
 use crate::programs::{Allowed, plan, programs};
 use crate::sound::{self, BLOCK, Gate, Mixer, Tuning};
 use crate::tray::{self, Tap};
-use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, update, view};
+use crate::{AppWindow, Home, LedgerItem, MessageItem, Overlay, Panel, Theme, files, memo, update, view};
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -650,6 +650,36 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     std::fs::remove_file(saved).unwrap();
     std::fs::remove_dir_all(folder).unwrap();
 
+    // Mensagem de voz: as ondas chegam prontas, e aqui não há caixa de som nem microfone.
+    let folder = std::env::temp_dir().join(format!("mesinha-voz-{}", std::process::id()));
+    create_dir_all(&folder).unwrap();
+    let spoken = folder.join(memo::NAME);
+    let voice: Vec<i16> = (0..16_000 * 7).map(|at| ((at as f32 * 0.2).sin() * 9000.0 * (at as f32 / 5000.0).sin().abs()) as i16).collect();
+    std::fs::write(&spoken, memo::pack(&voice)).unwrap();
+    mesinha.add_paths(false, &[&spoken]);
+    screen.press(Key::Return);
+    let heard = |home: &Home| last(home).and_then(|message| message.files.row_data(0)).filter(|file| file.spoken && file.picture.size().width == 480);
+    screen.until("mandar a voz", |home| heard(home).is_some());
+    let voice = heard(&screen.home()).unwrap();
+    assert_eq!((voice.length.as_str(), voice.photo), ("0:07", false));
+    screen.home().invoke_play_memo(voice.id.clone(), -1.0);
+    screen.until("avisar que não há saída de som", |home| home.get_told().starts_with("Nenhuma saída de som") && !home.get_memo_on());
+    assert_eq!(screen.home().get_memo(), voice.id);
+    screen.home().set_memo_on(true);
+    screen.home().set_memo_share(0.4);
+    screen.photo("mensagem-de-voz", 1100, 720);
+    screen.home().set_memo_on(false);
+    screen.home().invoke_record(false);
+    screen.until("avisar que não há microfone", |home| home.get_notice().starts_with("Nenhum microfone") && !home.get_recording());
+    let levels = screen.home().get_levels();
+    screen.home().set_levels((0..48).map(|at| (at * 37) % 90).collect::<Vec<i32>>().as_slice().into());
+    screen.home().set_recorded("0:07".into());
+    screen.home().set_recording(true);
+    screen.photo("gravando", 1100, 720);
+    screen.home().set_recording(false);
+    screen.home().set_levels(levels);
+    std::fs::remove_dir_all(folder).unwrap();
+
     // Enquete, escrita só com o teclado.
     screen.home().invoke_open_panel(Panel::Poll, 0);
     screen.turn();
@@ -863,6 +893,73 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("ficar em destaque", |home| channel(home, "geral").unwrap().unread);
     pick("channel", geral, "Marcar como lido");
     assert!(!channel(&screen.home(), "geral").unwrap().unread);
+
+    // Caixa de entrada: favoritar, lembrar, agendar e o que não foi lido.
+    let letters = |home: &Home| home.get_letters().iter().map(|letter| (letter.result.author.to_string(), letter.result.time.to_string(), letter.result.body.to_string())).collect::<Vec<_>>();
+    let rows = |tab: i32| {
+        screen.home().invoke_open_panel(Panel::Inbox, 0);
+        screen.home().invoke_pick_tab(tab);
+        screen.turn();
+    };
+    screen.home().invoke_open_channel(geral);
+    screen.until("abrir o geral para favoritar", |home| home.get_channel() == geral && home.get_loaded());
+    pick("message", cats, "Favoritar");
+    rows(2);
+    screen.until("guardar nas favoritas", |home| letters(home).len() == 1 && !home.get_busy());
+    assert!(letters(&screen.home())[0].1.starts_with("geral em Quintal da Rua, "));
+    screen.home().invoke_close_panel();
+    screen.home().invoke_menu("message".into(), cats, 500.0, 300.0);
+    let branch = screen.home().get_menu_items().iter().position(|item| item.label == "Lembrar").unwrap() as i32;
+    assert!(screen.home().get_menu_items().iter().any(|item| item.label == "Tirar das favoritas"));
+    screen.home().invoke_open_more(branch);
+    screen.photo("menu-lembrar", 1100, 720);
+    screen.home().invoke_pick_more(1);
+    screen.until("marcar o lembrete", |home| home.get_told().starts_with("Lembrete marcado para"));
+    rows(2);
+    screen.until("mostrar a hora do lembrete", |home| letters(home).first().is_some_and(|letter| letter.1.contains("lembrete em")));
+    screen.photo("caixa-favoritas", 1100, 720);
+    screen.home().invoke_strike_letter(0);
+    screen.until("tirar das favoritas", |home| letters(home).is_empty() && !home.get_busy());
+    screen.photo("caixa-vazia", 1100, 720);
+    screen.home().invoke_close_panel();
+    screen.turn();
+    screen.write("Feliz ano novo, gente!");
+    screen.photo("escrever-agendar", 1100, 720);
+    screen.home().invoke_open_panel(Panel::Later, 0);
+    screen.turn();
+    screen.home().invoke_set_later("ontem".into(), "9h".into());
+    assert!(screen.home().get_error().starts_with("Escreva um dia"));
+    screen.home().invoke_pick_preset(3);
+    assert_eq!(screen.home().get_later_hour(), "09:00");
+    screen.photo("agendar", 1100, 720);
+    screen.home().invoke_set_later(screen.home().get_later_day(), screen.home().get_later_hour());
+    screen.until("agendar", |home| home.get_panel() == Panel::None && home.get_draft() == "" && home.get_told().starts_with("A mensagem sai em"));
+    rows(3);
+    screen.until("listar a agendada", |home| letters(home).first().is_some_and(|letter| letter.0.starts_with("Sai em") && letter.2 == "Feliz ano novo, gente!"));
+    screen.photo("caixa-agendadas", 1100, 720);
+    screen.home().invoke_strike_letter(0);
+    screen.until("apagar a agendada", |home| letters(home).is_empty() && !home.get_busy());
+    screen.home().invoke_close_panel();
+    screen.home().invoke_open_channel(cartas);
+    screen.until("sair do geral", |home| home.get_channel() == cartas && home.get_loaded());
+    ana.say(geral, "@dona trouxe o bolo?");
+    screen.until("ter algo na caixa", |home| home.get_inbox_news());
+    rows(0);
+    screen.until("mostrar o não lido", |home| letters(home).first().is_some_and(|letter| letter.0 == "Ana Clara" && letter.2.contains("trouxe o bolo?")));
+    screen.photo("caixa-nao-lidas", 1100, 720);
+    screen.photo("caixa-nao-lidas-estreita", 800, 660);
+    screen.home().invoke_open_letter(0);
+    let marked = |home: &Home, body: &str| home.get_messages().iter().any(|message| message.id != 0 && message.id == home.get_marked() && message.body.contains(body));
+    screen.until("ir até o não lido", |home| home.get_panel() == Panel::None && home.get_channel() == geral && marked(home, "trouxe o bolo?"));
+    // Um lembrete que chega com a Mesinha atrás de outra janela leva até a mensagem.
+    screen.home().invoke_open_channel(cartas);
+    mesinha.set_awake(false);
+    mesinha.heard_reminder(&json!({ "spaceId": 1, "channelId": geral, "messageId": cats, "threadId": null, "direct": false, "author": "Ana Clara", "body": "**olha** isso" }));
+    assert!(alerted("Lembrete da mensagem de Ana Clara", "olha isso"));
+    mesinha.open_alerted();
+    mesinha.set_awake(true);
+    screen.until("ir do lembrete à mensagem", |home| home.get_channel() == geral && marked(home, ":gato:"));
+
     screen.home().invoke_menu("person".into(), 2, 900.0, 200.0);
     screen.photo("menu-pessoa", 1440, 900);
     let labels: Vec<String> = screen.home().get_menu_items().iter().map(|item| item.label.into()).collect();
@@ -1226,6 +1323,28 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("avisar que falta microfone", |home| home.get_told().starts_with("Nenhum microfone") && home.get_muted());
     ana.talk(&guest);
     ana.film(&guest, TrackSource::Camera, 640, 360);
+    // O status da chamada, a conversa ao lado dela e a medida da ligação.
+    screen.home().invoke_open_panel(Panel::Status, sala);
+    screen.turn();
+    screen.write("Truco valendo o jantar");
+    screen.photo("status-da-chamada", 1100, 720);
+    screen.press(Key::Return);
+    screen.until("mudar o status", |home| home.get_panel() == Panel::None && home.get_channel_status() == "Truco valendo o jantar");
+    assert!(screen.home().get_channels().iter().any(|item| item.kind == "status" && item.name == "Truco valendo o jantar"));
+    ana.say(sala, "Minha vez de dar as cartas");
+    screen.until("avisar da conversa escondida", |home| home.get_chat_news());
+    screen.home().invoke_show_beside(true);
+    screen.until("abrir a conversa da sala", |home| last_message(home) == "Minha vez de dar as cartas" && !home.get_chat_news());
+    screen.write("Não vale olhar");
+    screen.press(Key::Return);
+    screen.until("escrever na sala", |home| last(home).is_some_and(|message| message.body == "Não vale olhar"));
+    screen.photo("chamada-com-conversa", 1440, 900);
+    screen.photo("chamada-com-conversa-estreita", 800, 660);
+    screen.home().invoke_show_beside(false);
+    screen.until("medir pelo LiveKit", |home| home.get_call_level() != 0);
+    screen.home().invoke_open_panel(Panel::Wires, 0);
+    assert_eq!(screen.home().get_wires().row_data(0).unwrap().name, "Servidor de chamadas");
+    screen.home().invoke_close_panel();
     let hears = |home: &Home| home.get_seats().iter().any(|seat| seat.person == 2 && seat.video && seat.speaking);
     screen.until("ver e ouvir a amiga", hears);
     screen.photo("chamada", 1440, 900);
@@ -1352,6 +1471,11 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.until("atender", |home| home.get_call() == private && home.get_stage() && home.get_call_status() == 1 && seats(home).len() == 2);
     // Direto de um computador ao outro: voz, câmera e tela, para os dois lados.
     screen.until("ver e ouvir direto", |home| hears(home) && seats(home).first() == Some(&("Ana Clara".into(), true, true)));
+    screen.until("medir direto", |home| home.get_call_level() != 0);
+    screen.home().invoke_open_panel(Panel::Wires, 0);
+    assert_eq!(screen.home().get_wires().row_data(0).unwrap().name, "Ana Clara");
+    screen.photo("ligacao", 1100, 720);
+    screen.home().invoke_close_panel();
     screen.photo("chamada-direta", 1100, 720);
     screen.home().invoke_toggle_screen();
     screen.until("listar as telas de novo", |home| home.get_sources().row_count() > 0);

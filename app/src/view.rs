@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::files::size_label;
+use crate::memo;
 use crate::markup::{self, Named};
 use crate::mentions::EVERYONE;
 use crate::art;
@@ -48,7 +49,7 @@ const GROUP_MS: i64 = 5 * 60 * 1000;
 
 pub fn channel_perms(kind: &str) -> &'static [i64] {
     match kind {
-        "voice" => &[VIEW, CONNECT, SPEAK],
+        "voice" => &[VIEW, CONNECT, SPEAK, SEND, MANAGE_MESSAGES],
         "news" => &[VIEW, MANAGE_MESSAGES],
         _ => &[VIEW, SEND, MANAGE_MESSAGES],
     }
@@ -117,7 +118,7 @@ fn name_color(detail: &Value, person: i64) -> Option<Color> {
 /// Em que canal cada pessoa está em chamada, e como.
 pub type Calls = HashMap<i64, (i64, Value)>;
 
-/// Canais soltos primeiro, depois cada categoria com os seus. Embaixo do canal de voz vem quem está nele.
+/// Canais soltos primeiro, depois cada categoria com os seus. Embaixo do canal de voz vêm o status da chamada e quem está nela.
 pub fn channels(detail: &Value, calls: &Calls, speaking: &HashSet<i64>) -> Vec<ChannelItem> {
     let item = |row: &Value, kind: &str| ChannelItem {
         id: id(row) as i32,
@@ -142,7 +143,8 @@ pub fn channels(detail: &Value, calls: &Calls, speaking: &HashSet<i64>) -> Vec<C
     };
     let inside = |category: Option<i64>| {
         let rows = list(detail, "channels").iter().filter(move |row| row["category_id"].as_i64() == category);
-        rows.flat_map(|row| std::iter::once(item(row, text(row, "kind"))).chain(talking(id(row)))).collect::<Vec<_>>()
+        let status = |row: &Value| (!text(row, "status").is_empty()).then(|| ChannelItem { name: text(row, "status").into(), ..item(row, "status") });
+        rows.flat_map(|row| std::iter::once(item(row, text(row, "kind"))).chain(status(row)).chain(talking(id(row)))).collect::<Vec<_>>()
     };
     let mut items = inside(None);
     for category in list(detail, "categories") {
@@ -437,11 +439,16 @@ pub fn summary(message: &Value, named: &[Named]) -> String {
 
 fn file(row: &Value, sent: bool, pictures: &HashMap<String, Option<Image>>) -> FileItem {
     let id = if sent { text(row, "id") } else { "" };
+    let size = int(row, "size").unsigned_abs();
+    let spoken = sent && text(row, "type") == "audio/wav";
     FileItem {
+        spoken,
+        // Só a gravada aqui diz a duração pelo tamanho.
+        length: if text(row, "name") == memo::NAME { memo::length(size as usize) } else { String::new() }.into(),
         id: id.into(),
         name: text(row, "name").into(),
-        size: size_label(int(row, "size").unsigned_abs()).into(),
-        photo: sent && row["preview"] == true,
+        size: size_label(size).into(),
+        photo: sent && !spoken && row["preview"] == true,
         moves: sent && text(row, "type") == "image/gif" && int(row, "size") <= MOVES,
         picture: pictures.get(id).cloned().flatten().unwrap_or_default(),
     }

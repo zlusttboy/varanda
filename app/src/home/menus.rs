@@ -13,7 +13,7 @@ const BRANCH: i32 = 3;
 type Deed = Rc<dyn Fn(&Mesinha)>;
 
 /// Mais que qualquer número de mensagem: o servidor para na última do canal.
-const ALL_READ: i64 = i64::MAX / 2;
+pub(super) const ALL_READ: i64 = i64::MAX / 2;
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -97,6 +97,15 @@ impl Mesinha {
             menu.add("Encaminhar", move |this| this.open_panel(Panel::Forward, message));
         }
         menu.split();
+        let saved = self.state.borrow().is_saved(message);
+        menu.add(if saved { "Tirar das favoritas" } else { "Favoritar" }, move |this| this.keep_message(message, !saved));
+        let mut times = Menu::default();
+        for (label, at) in later::presets(Local::now()) {
+            times.add(label, move |this| this.remind(message, at));
+        }
+        times.split();
+        times.add("Outro horário", move |this| this.open_panel(Panel::Later, message));
+        menu.branch("Lembrar", times);
         if let Some(gif) = self.state.borrow().message(message).and_then(|row| list(row, "files").iter().find(|file| picker::is_gif(file))) {
             let gif = text(gif, "id").to_owned();
             let kept = self.state.borrow().gifs.iter().any(|file| text(file, "id") == gif);
@@ -262,9 +271,14 @@ impl Mesinha {
         let state = self.state.borrow();
         let Some(row) = state.channel_row(channel) else { return menu };
         if text(row, "kind") == "voice" {
-            menu.add("Entrar na chamada", move |this| this.join_call(channel));
-        } else {
-            menu.add("Marcar como lido", move |this| this.see(channel));
+            if state.call.as_ref().is_some_and(|call| call.channel == channel) {
+                menu.add("Mudar o status", move |this| this.open_panel(Panel::Status, channel));
+            } else {
+                menu.add("Entrar na chamada", move |this| this.join_call(channel));
+            }
+        }
+        menu.add("Marcar como lido", move |this| this.see(channel));
+        if text(row, "kind") != "voice" {
             menu.add("Avisos", move |this| {
                 this.open_channel(channel);
                 this.open_panel(Panel::Alerts, 0);

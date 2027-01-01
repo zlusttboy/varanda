@@ -648,9 +648,23 @@ component Column inherits Rectangle {
                         }
                     }
 
-                    if item.kind != "category" && item.kind != "person": ChannelRow {
+                    if item.kind == "status": HorizontalLayout {
+                        height: 24px;
+                        padding-left: 36px;
+                        padding-right: 8px;
+
+                        Text {
+                            text: item.name;
+                            color: Theme.soft;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    if item.kind != "category" && item.kind != "person" && item.kind != "status": ChannelRow {
                         channel: item;
-                        alive: item.kind == "voice" && index + 1 < Home.channels.length && Home.channels[index + 1].kind == "person";
+                        alive: item.kind == "voice" && index + 1 < Home.channels.length && (Home.channels[index + 1].kind == "person" || Home.channels[index + 1].kind == "status");
                         here(place) => { root.glow = place; }
                     }
                 }

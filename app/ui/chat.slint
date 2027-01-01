@@ -66,7 +66,86 @@ component Quote inherits RowButton {
     }
 }
 
-/// Foto abre na janela; qualquer outro arquivo só é baixado.
+/// Áudio que toca aqui mesmo. Clicar nas ondas pula para aquele ponto.
+component Spoken inherits Rectangle {
+    in property <FileItem> file;
+    in property <string> menu;
+    in property <int> menu-id;
+    property <bool> mine: Home.memo == root.file.id;
+    property <float> share: root.mine ? Home.memo-share : 0;
+
+    IconButton {
+        x: 8px;
+        icon: root.mine && Home.memo-on ? @image-url("icones/pausar.svg") : @image-url("icones/tocar.svg");
+        ink: Theme.text;
+        // A linha inteira já recebe o teclado.
+        focus-on-tab-navigation: false;
+        label: (root.mine && Home.memo-on ? "Parar " : "Ouvir ") + root.file.name;
+        clicked => { Home.play-memo(root.file.id, -1); }
+    }
+
+    waves := TouchArea {
+        x: 52px;
+        width: root.width - 52px - time.width - 24px;
+        enabled: !Home.covered;
+        mouse-cursor: pointer;
+        clicked => { Home.play-memo(root.file.id, clamp(self.mouse-x / self.width, 0, 1)); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                Home.menu(root.menu, root.menu-id, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px);
+            }
+        }
+
+        // Sem o desenho das ondas, fica uma linha.
+        if root.file.picture.width == 0: Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.chosen;
+
+            Rectangle {
+                x: 0px;
+                width: parent.width * root.share;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+        }
+
+        if root.file.picture.width > 0: Image {
+            width: 100%;
+            height: 32px;
+            source: root.file.picture;
+            image-fit: fill;
+            colorize: Theme.soft;
+            accessible-role: none;
+        }
+
+        if root.file.picture.width > 0 && root.share > 0: Rectangle {
+            x: 0px;
+            width: parent.width * root.share;
+            height: 32px;
+            clip: true;
+
+            Image {
+                x: 0px;
+                width: waves.width;
+                height: 32px;
+                source: root.file.picture;
+                image-fit: fill;
+                colorize: Theme.accent;
+                accessible-role: none;
+            }
+        }
+    }
+
+    time := Text {
+        x: root.width - self.width - 14px;
+        text: root.file.length != "" ? root.file.length : root.file.size;
+        color: Theme.soft;
+        font-size: 13px;
+    }
+}
+
+/// Foto abre na janela, áudio toca aqui mesmo, e qualquer outro arquivo só é baixado.
 component Attached inherits RowButton {
     in property <FileItem> file;
     in property <length> room;
@@ -79,12 +158,14 @@ component Attached inherits RowButton {
 
     // A altura da foto não muda quando ela chega: a conversa não pula.
     height: root.photo ? 220px : 52px;
-    width: min(root.room, !root.photo || !root.ready ? 293px : max(120px, 220px * (root.file.picture.width / root.file.picture.height)));
+    width: min(root.room, root.file.spoken ? 340px : !root.photo || !root.ready ? 293px : max(120px, 220px * (root.file.picture.width / root.file.picture.height)));
     enabled: !Home.covered && root.file.id != "";
-    label: (root.file.photo ? "Abrir " : "Baixar ") + root.file.name;
+    label: (root.file.spoken ? "Ouvir " : root.file.photo ? "Abrir " : "Baixar ") + root.file.name;
     selected: true;
     clicked => {
-        if (root.file.photo) {
+        if (root.file.spoken) {
+            Home.play-memo(root.file.id, -1);
+        } else if (root.file.photo) {
             Home.open-picture(root.file.id, root.file.name);
         } else {
             Home.save-file(root.file.id, root.file.name);
@@ -99,7 +180,13 @@ component Attached inherits RowButton {
         near: root.near;
     }
 
-    if !(root.photo && root.ready): HorizontalLayout {
+    if root.file.spoken: Spoken {
+        file: root.file;
+        menu: root.menu;
+        menu-id: root.menu-id;
+    }
+
+    if !(root.photo && root.ready) && !root.file.spoken: HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         spacing: 10px;
@@ -921,6 +1008,75 @@ component Hints inherits Rectangle {
     }
 }
 
+/// A gravação, no lugar do campo de escrever.
+component Take inherits Rectangle {
+    border-radius: 11px;
+    background: Theme.card;
+
+    // Segura o mouse: o campo está atrás.
+    TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: @image-url("icones/apagar.svg");
+                label: "Jogar fora a gravação";
+                clicked => { Home.stop-recording(false); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.danger;
+            }
+        }
+
+        Text {
+            text: Home.recorded;
+            color: Theme.text;
+            font-size: 16px;
+            vertical-alignment: center;
+            accessible-label: "Gravando, " + self.text;
+        }
+
+        strip := Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            // A voz de agora entra pela direita.
+            for level[index] in Home.levels: Rectangle {
+                x: strip.width - (Home.levels.length - index) * 6px;
+                width: 3px;
+                height: max(3px, 32px * level / 100);
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            SendButton {
+                ready: true;
+                icon: @image-url("icones/subir.svg");
+                label: "Mandar a gravação";
+                clicked => { Home.stop-recording(true); }
+            }
+        }
+    }
+}
+
 component Composer inherits VerticalLayout {
     in property <bool> side;
     in-out property <string> text <=> input.text;
@@ -932,6 +1088,11 @@ component Composer inherits VerticalLayout {
     property <int> channel: Home.channel;
     property <int> thread: Home.thread;
     property <bool> covered: Home.covered;
+    property <bool> recording: Home.recording && Home.recording-side == root.side;
+    /// Campo vazio: o lugar de enviar vira o de gravar.
+    property <bool> blank: input.text == "" && root.files.length == 0 && !root.editing;
+    /// Dá para mandar mais tarde: só texto, e fora dos tópicos.
+    property <bool> datable: input.text != "" && root.files.length == 0 && !root.editing && !root.side;
     property <bool> hinting: Home.hints.length > 0 && Home.hint-side == root.side;
     property <int> hint;
 
@@ -968,7 +1129,9 @@ component Composer inherits VerticalLayout {
     }
 
     function submit() {
-        if (Home.send(root.side, input.text)) {
+        if (root.recording) {
+            Home.stop-recording(true);
+        } else if (Home.send(root.side, input.text)) {
             input.text = "";
             Home.close-hints();
         }
@@ -1054,7 +1217,7 @@ component Composer inherits VerticalLayout {
         view := Flickable {
             x: box.start;
             y: 17px;
-            width: parent.width - box.start - 100px;
+            width: parent.width - box.start - (root.datable ? 138px : 100px);
             height: parent.height - 34px;
             mouse-drag-pan-enabled: false;
             content-width: self.width;
@@ -1082,6 +1245,14 @@ component Composer inherits VerticalLayout {
                     }
                 }
                 key-pressed(event) => {
+                    if (root.recording) {
+                        if (event.text == Key.Return) {
+                            Home.stop-recording(true);
+                        } else if (event.text == Key.Escape) {
+                            Home.stop-recording(false);
+                        }
+                        return accept;
+                    }
                     if (root.hinting) {
                         if (event.text == Key.DownArrow) {
                             root.hint = mod(root.hint + 1, Home.hints.length);
@@ -1146,6 +1317,14 @@ component Composer inherits VerticalLayout {
             accessible-role: none;
         }
 
+        if root.datable: IconButton {
+            x: parent.width - self.width - 88px;
+            y: parent.height - self.height - 10px;
+            icon: @image-url("icones/relogio.svg");
+            label: "Mandar mais tarde";
+            clicked => { Home.open-panel(Panel.later, 0); }
+        }
+
         faces := IconButton {
             x: parent.width - self.width - 50px;
             y: parent.height - self.height - 10px;
@@ -1190,6 +1369,21 @@ component Composer inherits VerticalLayout {
             clicked => { root.submit(); }
         }
 
+        if root.blank && !root.recording: IconButton {
+            x: parent.width - self.width - 10px;
+            y: parent.height - self.height - 10px;
+            icon: @image-url("icones/microfone.svg");
+            label: "Gravar mensagem de voz";
+            clicked => { Home.record(root.side); }
+        }
+
+        if root.recording: Take {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+        }
+
         if root.hinting: Hints {
             x: 0px;
             y: -self.height - 6px;
@@ -1215,6 +1409,8 @@ component History inherits ScrollView {
 
     vertical-stretch: 1;
     content-width: self.visible-width;
+    // Ao voltar da chamada para a conversa, ela nasce no fim.
+    init => { root.set-at-end(true); }
 
     function to-end() {
         root.content-y = min(0px, root.visible-height - root.content-height);
@@ -1402,6 +1598,9 @@ export component Chat inherits VerticalLayout {
     callback toggle-members();
     /// Sala da chamada no lugar das mensagens.
     property <bool> voice: Home.channel-kind == "voice" || Home.stage;
+    /// Conversa do canal de voz. Com espaço, fica ao lado da chamada; sem ele, toma o lugar dela.
+    property <bool> talk: Home.channel-kind == "voice" && Home.beside;
+    property <bool> split: root.talk && root.width >= 760px;
 
     HorizontalLayout {
         height: 48px;
@@ -1460,7 +1659,27 @@ export component Chat inherits VerticalLayout {
             }
         }
 
-        if Home.space-ready && Home.channel != 0 && Home.channel-kind != "voice": VerticalLayout {
+        if Home.channel != 0 && Home.channel-kind == "voice": VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                icon: @image-url("icones/conversas.svg");
+                ink: Home.beside ? Theme.text : Theme.soft;
+                label: Home.beside ? "Esconder a conversa" : Home.chat-news ? "Mostrar a conversa, mensagens novas" : "Mostrar a conversa";
+                clicked => { Home.show-beside(!Home.beside); }
+
+                if Home.chat-news: Rectangle {
+                    x: 24px;
+                    y: 4px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.unread;
+                }
+            }
+        }
+
+        if Home.space-ready && Home.channel != 0 && (Home.channel-kind != "voice" || Home.beside): VerticalLayout {
             alignment: center;
 
             IconButton {
@@ -1470,7 +1689,7 @@ export component Chat inherits VerticalLayout {
             }
         }
 
-        if Home.space-ready && Home.channel != 0 && Home.channel-kind != "voice": VerticalLayout {
+        if Home.space-ready && Home.channel != 0 && (Home.channel-kind != "voice" || Home.beside): VerticalLayout {
             alignment: center;
 
             IconButton {
@@ -1584,20 +1803,35 @@ export component Chat inherits VerticalLayout {
             text: Home.may-channels ? "Crie um canal na coluna da esquerda." : "Peça acesso a quem cuida do servidor.";
         }
 
-        if Home.channel != 0 && root.voice: Stage { }
+        if Home.channel != 0: HorizontalLayout {
+            vertical-stretch: 1;
 
-        if Home.channel != 0 && !root.voice: History {
-            place: Home.channel;
-            messages: Home.messages;
-            loaded: Home.loaded;
-            more: Home.more;
-            newer: Home.newer;
+            if root.voice && (!root.talk || root.split): Stage {
+                horizontal-stretch: 1;
+            }
+
+            if root.split: Rectangle {
+                width: 1px;
+                background: Theme.line;
+            }
+
+            if !root.voice || root.talk: VerticalLayout {
+                width: root.split ? 360px : root.width - root.aside;
+
+                History {
+                    place: Home.channel;
+                    messages: Home.messages;
+                    loaded: Home.loaded;
+                    more: Home.more;
+                    newer: Home.newer;
+                }
+
+                if Home.may-send: Composer {
+                    text <=> Home.draft;
+                }
+
+                if !Home.may-send: ReadOnly { }
+            }
         }
-
-        if Home.channel != 0 && !root.voice && Home.may-send: Composer {
-            text <=> Home.draft;
-        }
-
-        if Home.channel != 0 && !root.voice && !Home.may-send: ReadOnly { }
     }
 }

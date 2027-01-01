@@ -12,6 +12,7 @@ mod glass;
 mod home;
 mod keys;
 mod markup;
+mod memo;
 // O mesmo arquivo do servidor, para os dois concordarem sobre quem foi chamado.
 #[path = "../../servidor/src/mentions.rs"]
 mod mentions;

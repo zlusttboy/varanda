@@ -1,8 +1,8 @@
-export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system, note }
+export enum Panel { none, new-space, join, invite, new-channel, channel, category, space, roles, confirm, search, poll, picture, friends, person, new-group, group, voice, screens, sounds, volume, watch, alerts, bans, invites, audit, bots, programs, about, looks, pins, emojis, find, cues, me, forward, account, privacy, reading, access, keys, streamer, system, note, inbox, later, status, wires }
 
 export struct SpaceItem { id: int, name: string, unread: bool, mentions: int }
 
-/// Linha da coluna de canais. `kind`: category, text, news, voice ou person, que é quem está no canal de voz acima.
+/// Linha da coluna de canais. `kind`: category, text, news, voice ou, do canal de voz acima, status e person.
 export struct ChannelItem { id: int, name: string, kind: string, unread: bool, mentions: int, speaking: bool, muted: bool, deafened: bool }
 
 /// Pessoa ou tela na sala da chamada.
@@ -18,8 +18,8 @@ export struct SeatItem {
     deafened: bool,
 }
 
-/// `moves`: é um GIF que anda sozinho. `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
-export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image, moves: bool }
+/// `moves`: é um GIF que anda sozinho. `spoken`: um áudio, com as ondas em `picture`; `length` só vem na mensagem de voz. `photo` diz que há foto reduzida para mostrar na conversa; `picture` fica vazia enquanto ela não chega.
+export struct FileItem { id: string, name: string, size: string, photo: bool, picture: image, moves: bool, spoken: bool, length: string }
 
 export struct ReactionItem { emoji: string, own: int, count: int, mine: bool, who: string }
 
@@ -42,6 +42,12 @@ export struct OptionItem { id: int, label: string, votes: int, share: float, min
 export struct AttachItem { name: string, note: string }
 
 export struct ResultItem { author: string, place: string, time: string, body: string, files: string }
+
+/// Linha da caixa de entrada. `action` é o botão dela, se há um.
+export struct InboxItem { result: ResultItem, action: string }
+
+/// Ligação com alguém da chamada. `level`: 1 boa, 2 razoável e 3 ruim.
+export struct WireItem { name: string, note: string, level: int }
 
 /// `state`: 0 enviada, 1 a caminho, 2 falhou. `day` só vem na primeira mensagem do dia.
 export struct MessageItem {
@@ -296,6 +302,40 @@ export global Home {
     /// GIFs guardados.
     in property <[FileItem]> gifs;
     callback send-gif(side: bool, id: string);
+    // Mensagem de voz
+    in property <bool> recording;
+    in property <bool> recording-side;
+    /// Há quanto tempo grava.
+    in property <string> recorded;
+    /// Altura da voz nas últimas batidas, de 0 a 100.
+    in property <[int]> levels;
+    callback record(side: bool);
+    callback stop-recording(send: bool);
+    /// O último áudio tocado, quanto dele já foi, de 0 a 1, e se está tocando.
+    in property <string> memo;
+    in property <float> memo-share;
+    in property <bool> memo-on;
+    /// `share` é de onde começar; negativo, toca ou para.
+    callback play-memo(id: string, share: float);
+
+    // Para depois
+    in property <[InboxItem]> letters;
+    in property <[string]> inbox-tabs;
+    in property <int> inbox-tab;
+    in property <bool> inbox-ready;
+    /// Há algo não lido em algum lugar.
+    in property <bool> inbox-news;
+    callback pick-tab(index: int);
+    callback open-letter(index: int);
+    callback strike-letter(index: int);
+    callback read-everything();
+    in property <[string]> presets;
+    in-out property <string> later-day;
+    in-out property <string> later-hour;
+    callback pick-preset(index: int);
+    /// Agenda o que está escrito ou, com `target`, marca o lembrete da mensagem.
+    callback set-later(day: string, hour: string);
+
     /// Recado que some sozinho.
     in-out property <string> told;
     /// Há um arquivo sendo arrastado sobre a janela.
@@ -310,6 +350,13 @@ export global Home {
     /// Há quanto tempo ela está ligada.
     in property <string> call-time;
     in property <bool> call-speak;
+    /// A pior ligação da chamada: 0 sem medida, 1 boa, 2 razoável e 3 ruim; e ida e volta, em ms.
+    in property <int> call-level;
+    in property <int> call-ping;
+    in property <[WireItem]> wires;
+    /// Do que trata a chamada do canal aberto.
+    in property <string> channel-status;
+    callback save-status(text: string);
     in property <bool> muted;
     in property <bool> deafened;
     in property <bool> camera-on;
@@ -321,6 +368,12 @@ export global Home {
     in property <bool> busy-line;
     /// Na conversa direta, a chamada está no lugar das mensagens.
     in property <bool> stage;
+    /// A conversa do canal de voz está aberta ao lado da chamada.
+    in property <bool> beside;
+    callback show-beside(on: bool);
+    /// A chamada está no lugar da conversa, e se há mensagem nova nela.
+    out property <bool> chat-hidden: self.channel-kind == "voice" ? !self.beside : self.stage;
+    in property <bool> chat-news;
     /// Primeiro as telas, depois as pessoas.
     in property <[SeatItem]> seats;
     in property <int> screens;

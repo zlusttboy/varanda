@@ -19,6 +19,7 @@ use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::media_stream_track::MediaStreamTrack;
+use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::native::yuv_helper::{argb_to_i420, i420_to_abgr, nv12_to_i420};
 use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
@@ -29,7 +30,7 @@ use serde_json::Value;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{MissedTickBehavior, interval, sleep};
+use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 
 use crate::camera::{self, Shot, Switch};
 use crate::keys;
@@ -44,6 +45,41 @@ pub const LARGEST: (u32, u32) = (1920, 1080);
 /// Volume a partir do qual a pessoa conta como falando, e por quanto tempo depois dele.
 const LOUD: i64 = 500;
 const LINGER: Duration = Duration::from_millis(350);
+
+/// Batidas entre uma medida da ligação e outra: 3 segundos.
+const MEASURE: u32 = 30;
+
+/// Como está a ligação com alguém.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Line {
+    /// Ida e volta, em milésimos de segundo.
+    pub ping: i32,
+    /// Pacotes perdidos desde a última medida, em por cento.
+    pub lost: i32,
+}
+
+impl Line {
+    /// 1 boa, 2 razoável e 3 ruim.
+    pub fn level(self) -> i32 {
+        match self {
+            Line { ping: ..=120, lost: ..=2 } => 1,
+            Line { ping: ..=250, lost: ..=8 } => 2,
+            _ => 3,
+        }
+    }
+
+    /// `before`: pacotes que já tinham chegado e que já tinham se perdido.
+    pub fn read(stats: &[RtcStats], before: &mut (u64, i64)) -> Option<Line> {
+        // Depois de trocar de caminho, o antigo continua na lista: vale o que recebeu por último.
+        let paths = stats.iter().filter_map(|stat| if let RtcStats::CandidatePair(pair) = stat { Some(&pair.candidate_pair) } else { None });
+        let path = paths.filter(|pair| pair.nominated).max_by(|a, b| a.last_packet_received_timestamp.total_cmp(&b.last_packet_received_timestamp))?;
+        let media = stats.iter().filter_map(|stat| if let RtcStats::InboundRtp(media) = stat { Some(&media.received) } else { None });
+        let now = media.fold((0, 0), |(arrived, lost), media| (arrived + media.packets_received, lost + media.packets_lost));
+        let (arrived, lost) = (now.0.saturating_sub(before.0) as i64, (now.1 - before.1).max(0));
+        *before = now;
+        Some(Line { ping: (path.current_round_trip_time * 1000.0).round() as i32, lost: (lost * 100 / (arrived + lost).max(1)) as i32 })
+    }
+}
 
 /// Como outra pessoa está na chamada, pelo que o servidor conta.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -111,6 +147,8 @@ pub enum News {
     Letter(i64, Value),
     /// A ligação direta com a pessoa não funcionou.
     Stuck(i64),
+    /// A ligação com cada pessoa. Pelo LiveKit é uma só, com o número 0.
+    Lines(HashMap<i64, Line>),
 }
 
 /// Aparelhos escolhidos; vazio é o padrão do Windows.
@@ -285,6 +323,8 @@ struct Call {
     loud: Loud,
     speaking: HashSet<i64>,
     shaky: bool,
+    /// Pacotes de cada ligação na última medida.
+    counted: Arc<Mutex<HashMap<i64, (u64, i64)>>>,
     me: i64,
     speak: bool,
     gadgets: Gadgets,
@@ -654,6 +694,32 @@ impl Call {
         }
     }
 
+    async fn measure(&self) {
+        let (news, counted) = (self.news.clone(), self.counted.clone());
+        match &self.link {
+            Link::Direct(mesh) => {
+                let lines = mesh.lines();
+                // À parte: perguntar a várias ligações não pode atrasar a chamada.
+                tokio::spawn(async move {
+                    let mut found = HashMap::new();
+                    for (person, connection) in lines {
+                        let Ok(Ok(stats)) = timeout(Duration::from_secs(1), connection.get_stats()).await else { continue };
+                        found.extend(Line::read(&stats, locked(&counted).entry(person).or_default()).map(|line| (person, line)));
+                    }
+                    let _ = news.send(News::Lines(found));
+                });
+            }
+            Link::Relay(room) => {
+                let Ok(Ok(stats)) = timeout(Duration::from_millis(200), room.get_stats()).await else { return };
+                // O que chega dos outros vem por uma ligação; sem ninguém, só há a de ida.
+                let mut before = locked(&counted);
+                let before = before.entry(0).or_default();
+                let line = Line::read(&stats.subscriber_stats, before).or_else(|| Line::read(&stats.publisher_stats, before));
+                let _ = news.send(News::Lines(line.map(|line| (0, line)).into_iter().collect()));
+            }
+        }
+    }
+
     fn receive(&mut self, track: RemoteTrack, publication: &RemoteTrackPublication, from: i64) {
         let sid = publication.sid().to_string();
         let task = match track {
@@ -886,6 +952,7 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
         loud: Arc::default(),
         speaking: HashSet::new(),
         shaky: false,
+        counted: Arc::default(),
         me: setup.me,
         speak: setup.speak,
         gadgets: setup.gadgets,
@@ -938,9 +1005,12 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
                     call.step(step);
                 }
             }
-            _ = pulse.tick(), if direct => {
-                pulses += 1;
+            _ = pulse.tick() => {
+                pulses = pulses.wrapping_add(1);
                 call.pulse(pulses % 10 == 0);
+                if pulses % MEASURE == 0 {
+                    call.measure().await;
+                }
             }
             event = async { events.as_mut().expect("só pelo LiveKit").recv().await }, if !direct => match event {
                 Some(event) => {
@@ -963,5 +1033,31 @@ pub async fn run(setup: Setup, mut orders: UnboundedReceiver<Order>, news: Unbou
     }
     if let Some(reason) = ending {
         call.tell(News::Over(reason));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use livekit::webrtc::stats::{CandidatePairStats, InboundRtpStats, dictionaries};
+
+    use super::*;
+
+    #[test]
+    fn the_line_counts_only_what_was_lost_since_the_last_time() {
+        let path = |nominated: bool, seen: f64, trip: f64| {
+            let candidate_pair = dictionaries::CandidatePairStats { nominated, last_packet_received_timestamp: seen, current_round_trip_time: trip, ..Default::default() };
+            RtcStats::CandidatePair(CandidatePairStats { candidate_pair, ..Default::default() })
+        };
+        let media = |packets_received: u64, packets_lost: i64| {
+            let received = dictionaries::ReceivedRtpStreamStats { packets_received, packets_lost, ..Default::default() };
+            RtcStats::InboundRtp(InboundRtpStats { received, ..Default::default() })
+        };
+        let mut before = (0, 0);
+        let first = [path(true, 1.0, 0.9), path(true, 2.0, 0.032), path(false, 3.0, 0.5), media(90, 5), media(0, 5)];
+        assert_eq!(Line::read(&first, &mut before), Some(Line { ping: 32, lost: 10 }));
+        assert_eq!(Line::read(&[path(true, 2.0, 0.04), media(190, 10)], &mut before), Some(Line { ping: 40, lost: 0 }));
+        // Sem caminho escolhido não há o que medir, e a conta não anda.
+        assert_eq!((Line::read(&[media(500, 99)], &mut before), before), (None, (190, 10)));
+        assert_eq!([(32, 0), (130, 1), (40, 5), (300, 0), (20, 30)].map(|(ping, lost)| Line { ping, lost }.level()), [1, 2, 2, 3, 3]);
     }
 }

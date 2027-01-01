@@ -11,6 +11,8 @@ use image::metadata::Orientation;
 use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
+use crate::memo;
+
 pub const MAX_FILES: usize = 10;
 const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_PREVIEW: usize = 256 * 1024;
@@ -56,6 +58,11 @@ impl Attachment {
 
     pub fn pasted(data: Vec<u8>) -> Result<Self, String> {
         Self::new("imagem.png".into(), data.len() as u64, Source::Pasted(data))
+    }
+
+    /// O que a pessoa acabou de gravar.
+    pub fn spoken(data: Vec<u8>) -> Result<Self, String> {
+        Self::new(memo::NAME.into(), data.len() as u64, Source::Pasted(data))
     }
 
     fn new(name: String, size: u64, source: Source) -> Result<Self, String> {
@@ -122,8 +129,11 @@ pub fn moves(data: &[u8]) -> bool {
     data.starts_with(b"GIF8")
 }
 
-/// Foto reduzida que vai junto com a original. Nada se o arquivo não é foto.
+/// Foto reduzida que vai junto com a original, ou o desenho das ondas de um áudio. Nada se não é um nem outro.
 pub fn preview(data: &[u8]) -> Option<Vec<u8>> {
+    if let Some(waves) = memo::waves(data) {
+        return Some(waves);
+    }
     pack(&shrink(decode(data)?, SMALL), MAX_PREVIEW)
 }
 

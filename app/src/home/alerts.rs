@@ -13,6 +13,9 @@ pub(super) struct Alerted {
     pub direct: bool,
     pub space: i64,
     pub channel: i64,
+    /// Mensagem de um lembrete, e o tópico dela; quase sempre, 0.
+    pub thread: i64,
+    pub message: i64,
 }
 
 impl State {
@@ -107,7 +110,7 @@ impl Mesinha {
         }
     }
 
-    fn alert(&self, title: &str, body: &str) {
+    pub(super) fn alert(&self, title: &str, body: &str) {
         if self.notice_over_game(title, body) {
             return;
         }
@@ -122,7 +125,7 @@ impl Mesinha {
             return;
         }
         self.state.borrow_mut().alerted =
-            Alerted { direct: event["direct"] == true, space: int(event, "spaceId"), channel: int(event, "channelId") };
+            Alerted { direct: event["direct"] == true, space: int(event, "spaceId"), channel: int(event, "channelId"), ..Alerted::default() };
         // Os nomes de quem foi chamado só são conhecidos no servidor aberto.
         let body = {
             let state = self.state.borrow();
@@ -145,19 +148,43 @@ impl Mesinha {
             let mut state = self.state.borrow_mut();
             let channel = state.ringing;
             let space = state.directs.iter().find(|direct| int(direct, "channel_id") == channel).map_or(0, id);
-            state.alerted = Alerted { direct: true, space, channel };
+            state.alerted = Alerted { direct: true, space, channel, ..Alerted::default() };
             state.person(state.ringer).map(|person| text(person, "display_name").to_owned()).unwrap_or_default()
         };
         self.alert(&format!("{name} está ligando"), "Abra a Mesinha para atender.");
     }
 
     pub fn open_alerted(&self) {
-        let Alerted { direct, space, channel } = take(&mut self.state.borrow_mut().alerted);
+        let Alerted { direct, space, channel, thread, message } = take(&mut self.state.borrow_mut().alerted);
         if space == 0 {
             return;
         }
         self.close_panel();
+        self.go_to_message((direct, space, channel), thread, message);
+    }
+
+    /// Vai até uma mensagem de qualquer lugar. Com `message` 0, só abre o canal.
+    pub(super) fn go_to_message(&self, (direct, space, channel): (bool, i64, i64), thread: i64, message: i64) {
+        self.state.borrow_mut().aim = (channel, thread, message);
         self.go_to(direct, space, channel);
+        self.reach();
+    }
+
+    /// Mostra a mensagem procurada, se o canal dela já abriu.
+    pub(super) fn reach(&self) {
+        let (_, thread, message) = {
+            let mut state = self.state.borrow_mut();
+            if state.aim.2 == 0 || state.aim.0 != state.channel {
+                return;
+            }
+            take(&mut state.aim)
+        };
+        // Num canal de voz, a conversa fica ao lado da chamada.
+        self.home(|home| home.set_beside(home.get_beside() || home.get_channel_kind() == "voice"));
+        if thread != 0 {
+            self.open_thread(thread);
+        }
+        self.show(thread != 0, message);
     }
 
     /// Abre um canal, também de outro servidor.

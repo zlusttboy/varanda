@@ -125,7 +125,8 @@ component TitleBar inherits Rectangle {
 
     if root.inside: HorizontalLayout {
         x: (root.width - self.width) / 2;
-        width: min(self.preferred-width, root.width - 620px);
+        // O aviso de versão nova fica à direita e precisa do lugar dele.
+        width: min(self.preferred-width, root.width - (Home.update != 0 ? 740px : 440px));
         spacing: 8px;
 
         if Home.space-ready && !Home.direct: VerticalLayout {
@@ -149,8 +150,26 @@ component TitleBar inherits Rectangle {
     }
 
     if root.inside && Home.update != 0: Renew {
-        x: root.width - self.width - 132px;
+        x: root.width - self.width - 176px;
         y: 4px;
+    }
+
+    if root.inside: TitleButton {
+        x: root.width - self.width - 128px;
+        y: 2px;
+        icon: @image-url("icones/caixa.svg");
+        label: Home.inbox-news ? "Caixa de entrada, mensagens novas" : "Caixa de entrada";
+        enabled: !Home.covered;
+        clicked => { Home.open-panel(Panel.inbox, 0); }
+
+        if Home.inbox-news: Rectangle {
+            x: 26px;
+            y: 3px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.unread;
+        }
     }
 
     HorizontalLayout {

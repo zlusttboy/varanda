@@ -5,7 +5,9 @@ mod call;
 mod dressing;
 mod faces;
 mod forward;
+mod later;
 mod looks;
+mod memo;
 mod menus;
 mod moderation;
 mod motion;
@@ -44,7 +46,7 @@ use crate::tray::Tray;
 use crate::update::{BUILD, News};
 use crate::view::{self, ADMIN, BAN, INVITE, MANAGE_CHANNELS, MANAGE_MESSAGES, MANAGE_ROLES, SEND, Scene, find, holds, id, int, list, text};
 use crate::{
-    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, LedgerItem, LookItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
+    AppWindow, AttachItem, ChannelItem, CheckItem, DirectItem, EmojiItem, FileItem, FindItem, HintItem, Home, InboxItem, LedgerItem, LookItem, MemberItem, DeedItem, MessageItem, Panel, PersonItem, PickItem, ResultItem, RuleItem, SeatItem, SessionItem, SpaceItem,
 };
 use alerts::Alerted;
 use call::{Calling, Shelf};
@@ -52,6 +54,7 @@ use dressing::Wall;
 use faces::Faces;
 use forward::Forwarding;
 use looks::Trail;
+use memo::Memo;
 use menus::Menu;
 use motion::Motion;
 pub use options::SHORTCUTS;
@@ -227,6 +230,10 @@ struct State {
     ringer: i64,
     shelf: Shelf,
     alerted: Alerted,
+    /// Não lidas, menções, favoritas e agendadas, como o servidor mandou.
+    inbox: Value,
+    /// Canal, tópico e mensagem para mostrar assim que o canal abrir.
+    aim: (i64, i64, i64),
     trail: Trail,
     /// Banidos, convites, registro ou robôs, conforme o painel aberto.
     ledger: Vec<Value>,
@@ -291,7 +298,7 @@ impl State {
         self.aside.swap(message);
     }
 
-    /// Canais em que dá para buscar.
+    /// Canais em que um webhook pode escrever.
     fn written(&self) -> impl Iterator<Item = &Value> {
         list(&self.detail, "channels").iter().filter(|channel| text(channel, "kind") != "voice")
     }
@@ -311,7 +318,7 @@ impl State {
     fn may_send(&self) -> bool {
         let Some(channel) = self.channel_row(self.channel) else { return false };
         let perm = if text(channel, "kind") == "news" { MANAGE_MESSAGES } else { SEND };
-        text(channel, "kind") != "voice" && int(channel, "perms") & perm != 0
+        int(channel, "perms") & perm != 0
     }
 
     fn silence(&self) -> String {
@@ -374,6 +381,10 @@ impl State {
         let direct = self.directs.iter_mut().find(|direct| int(direct, "channel_id") == channel);
         let rows = self.detail.get_mut("channels").and_then(Value::as_array_mut);
         direct.or_else(|| rows.and_then(|rows| rows.iter_mut().find(|row| id(row) == channel)))
+    }
+
+    fn row(&self, channel: i64) -> Option<&Value> {
+        self.directs.iter().find(|direct| int(direct, "channel_id") == channel).or_else(|| self.channel_row(channel))
     }
 
     /// Mensagem nova em outro canal. Devolve se ele está à vista; se não, é a lista de servidores que muda.
@@ -477,6 +488,9 @@ struct Lists {
     shortcuts: Rc<VecModel<FindItem>>,
     cues: Rc<VecModel<CheckItem>>,
     finds: Rc<VecModel<FindItem>>,
+    letters: Rc<VecModel<InboxItem>>,
+    /// Altura da voz na gravação, da mais antiga para a de agora.
+    levels: Rc<VecModel<i32>>,
 }
 
 type Bell = Box<dyn Fn(&str, &str)>;
@@ -507,6 +521,7 @@ pub struct Mesinha {
     tray: Rc<Cell<Option<Tray>>>,
     /// O que cada linha do menu aberto faz.
     menu: Rc<RefCell<Menu>>,
+    memo: Rc<RefCell<Memo>>,
     /// O teste do microfone, enquanto está aberto.
     tester: Rc<RefCell<Option<Tester>>>,
     /// Ctrl, Shift e Alt apertados.
@@ -569,6 +584,7 @@ impl Mesinha {
             counted: Rc::default(),
             tray: Rc::default(),
             menu: Rc::default(),
+            memo: Rc::default(),
             tester: Rc::default(),
             held: Rc::default(),
             news: Rc::default(),
@@ -601,6 +617,8 @@ impl Mesinha {
         home.set_hints(self.lists.hints.clone().into());
         home.set_cues(self.lists.cues.clone().into());
         home.set_finds(self.lists.finds.clone().into());
+        home.set_letters(self.lists.letters.clone().into());
+        home.set_levels(self.lists.levels.clone().into());
         home.set_own_emojis(self.lists.emojis.clone().into());
         home.set_menu_items(self.lists.menu.clone().into());
         home.set_menu_more_items(self.lists.more.clone().into());
@@ -805,7 +823,26 @@ impl Mesinha {
         on!(home.on_show_stage, |this, on| {
             this.state.borrow_mut().stage = on;
             this.paint();
+            this.read_if_at_end();
         });
+        on!(home.on_show_beside, |this, on| {
+            this.home(|home| home.set_beside(on));
+            this.paint();
+            this.read_if_at_end();
+        });
+        on!(home.on_record, |this, side| this.record(side));
+        on!(home.on_stop_recording, |this, send| this.stop_recording(send));
+        on!(home.on_play_memo, |this, file, share| this.play_memo(&file, share));
+        on!(home.on_save_status, |this, status| this.save_status(&status));
+        on!(home.on_pick_tab, |this, tab| {
+            this.home(|home| home.set_inbox_tab(tab));
+            this.paint();
+        });
+        on!(home.on_open_letter, |this, index| this.open_letter(index as usize));
+        on!(home.on_strike_letter, |this, index| this.strike_letter(index as usize));
+        on!(home.on_read_everything, |this| this.read_everything());
+        on!(home.on_pick_preset, |this, index| this.pick_preset(index as usize));
+        on!(home.on_set_later, |this, day, hour| this.set_later(&day, &hour));
         on!(home.on_renew, |this| this.update());
         on!(home.on_play_sound, |this, index| this.play_sound(index as usize));
         on!(home.on_answer, |this, yes| this.answer(yes));
@@ -955,6 +992,7 @@ impl Mesinha {
 
     fn signed_out(&self, message: &str) {
         self.end_call("");
+        self.hush_memos();
         if let Some(live) = self.live.borrow_mut().take() {
             live.abort();
         }
@@ -1005,6 +1043,7 @@ impl Mesinha {
                 self.look_for_update();
                 self.retry_faces();
                 self.load_gifs();
+                self.load_inbox();
                 self.reload();
                 return;
             }
@@ -1033,6 +1072,15 @@ impl Mesinha {
                     self.show_me();
                     return self.paint();
                 }
+            }
+            "voice.status" => {
+                if let Some(row) = state.row_mut(int(&event, "channelId")) {
+                    row["status"] = event["text"].clone();
+                }
+            }
+            "reminder" => {
+                drop(state);
+                return self.heard_reminder(&event);
             }
             "call.move" => {
                 drop(state);
@@ -1071,9 +1119,19 @@ impl Mesinha {
                 let message = event["message"].clone();
                 let (channel, author) = (int(&message, "channel_id"), int(&message, "author_id"));
                 state.raise(channel);
+                let mut hidden = false;
+                self.home(|home| hidden = home.get_chat_hidden());
+                // A agendada saiu: a lista dela mudou.
+                if author == state.me && text(&message, "nonce").starts_with("agendada-") {
+                    self.load_inbox();
+                }
                 if here(&state, channel) {
                     state.typing.remove(&author);
                     state.upsert(&message);
+                    // Com a chamada no lugar da conversa, ela conta como novidade.
+                    if hidden && author != state.me {
+                        state.note(&message);
+                    }
                 } else if author != state.me && !state.note(&message) && (int(&message, "thread_id") == 0 || holds(&message["mentions"], state.me)) {
                     drop(state);
                     self.refresh_spaces();
@@ -1295,6 +1353,9 @@ impl Mesinha {
             let space = state.space;
             state.visited.insert(space, channel);
             state.channel = channel;
+            if state.aim.0 != channel {
+                state.aim = Default::default();
+            }
             state.main = Talk::default();
             state.marked = 0;
             state.gone.clear();
@@ -1309,10 +1370,8 @@ impl Mesinha {
         self.show_text(false, &draft);
         self.warn(false, "");
         self.paint();
-        let voice = self.state.borrow().channel_row(channel).is_none_or(|row| text(row, "kind") == "voice");
-        if !voice {
-            self.load(false);
-        }
+        self.load(false);
+        self.reach();
     }
 
     /// Guarda o que estava escrito na conversa que vai fechar.
@@ -1324,6 +1383,7 @@ impl Mesinha {
         if editing {
             self.stop_editing();
         }
+        self.drop_recording(side);
         self.home(|home| {
             let text = if side { home.get_thread_draft() } else { home.get_draft() };
             self.state.borrow_mut().draft(side).text = text.into();
@@ -1499,7 +1559,9 @@ impl Mesinha {
     }
 
     fn read(&self) {
-        if !self.awake.get() {
+        let mut hidden = false;
+        self.home(|home| hidden = home.get_chat_hidden());
+        if !self.awake.get() || hidden {
             return;
         }
         let (channel, last) = {
@@ -1791,7 +1853,7 @@ impl Mesinha {
         self.home(|home| {
             home.set_dropping(false);
             side = home.get_side();
-            covered = home.get_covered();
+            covered = home.get_covered() || home.get_chat_hidden();
         });
         let (may_send, thread) = {
             let state = self.state.borrow();
@@ -1936,7 +1998,7 @@ impl Mesinha {
             if let Some(person) = place(person).and_then(|index| list(&state.detail, "members").get(index)) {
                 pairs.push(("from", id(person).to_string()));
             }
-            if let Some(channel) = place(channel).and_then(|index| state.written().nth(index)) {
+            if let Some(channel) = place(channel).and_then(|index| list(&state.detail, "channels").get(index)) {
                 pairs.push(("channel", id(channel).to_string()));
             }
             if only_files {
@@ -1979,12 +2041,8 @@ impl Mesinha {
     fn open_result(&self, index: usize) {
         let Some(found) = self.state.borrow().results.get(index).cloned() else { return };
         self.close_panel();
-        self.open_channel(int(&found, "channel_id"));
-        let thread = int(&found, "thread_id");
-        if thread != 0 {
-            self.open_thread(thread);
-        }
-        self.show(thread != 0, id(&found));
+        let (direct, space) = (self.state.borrow().direct, self.state.borrow().space);
+        self.go_to_message((direct, space, int(&found, "channel_id")), int(&found, "thread_id"), id(&found));
     }
 
     // Painéis
@@ -2064,6 +2122,9 @@ impl Mesinha {
             home.set_search_note(Default::default());
             home.set_choosing_shortcut(-1);
             home.set_join_code(Default::default());
+            home.set_later_day("hoje".into());
+            home.set_presets(ModelRc::new(later::presets(Local::now()).iter().map(|(label, _)| SharedString::from(*label)).collect::<VecModel<_>>()));
+            home.set_later_hour(Default::default());
             home.set_results_more(false);
             // As listas do painel precisam estar prontas antes de ele aparecer.
             self.paint_panel(home, panel);
@@ -2084,6 +2145,9 @@ impl Mesinha {
         }
         if panel == Panel::Account {
             self.load_sessions();
+        }
+        if panel == Panel::Inbox {
+            self.load_inbox();
         }
         self.open_ledger(panel);
     }
@@ -2380,6 +2444,7 @@ impl Mesinha {
             home.set_direct(state.direct);
             home.set_direct_unread(news(&state.directs));
             home.set_requests(requests as i32);
+            home.set_inbox_news(news(&state.spaces) || news(&state.directs) || list(&state.detail, "channels").iter().any(|row| row["unread"] == true));
             home.set_elsewhere(news(&state.spaces) || !state.direct && (requests > 0 || news(&state.directs)));
             let members = view::members(&state.detail, &state.online);
             let alone = state.direct && find(&state.directs, state.space).is_some_and(|direct| direct["group"] != true);
@@ -2433,6 +2498,7 @@ impl Mesinha {
             home.set_channel(id(channel) as i32);
             home.set_channel_name(text(channel, "name").into());
             home.set_channel_kind(text(channel, "kind").into());
+            home.set_chat_news(home.get_chat_hidden() && state.row(state.channel).is_some_and(|row| row["unread"] == true));
             home.set_may_send(state.may_send());
             home.set_silence(state.silence().into());
             home.set_loaded(match (state.space, state.direct) {
@@ -2486,7 +2552,7 @@ impl Mesinha {
             }
             Panel::Search => {
                 home.set_search_people(names_after("Qualquer pessoa", list(&detail, "members").iter().map(|member| text(member, "display_name"))));
-                home.set_search_channels(names_after("Todos os canais", state.written().map(|channel| text(channel, "name"))));
+                home.set_search_channels(names_after("Todos os canais", list(&detail, "channels").iter().map(|channel| text(channel, "name"))));
             }
             Panel::Friends => view::sync(&self.lists.persons, view::friends(&state.people, &state.online)),
             Panel::Person => {
@@ -2523,6 +2589,12 @@ impl Mesinha {
                 home.set_note(self.settings.borrow().notes.get(&state.target).map_or("", String::as_str).into());
             }
             Panel::Forward => self.paint_forward(home, &mut state),
+            Panel::Inbox => self.paint_inbox(home, &state),
+            Panel::Later => {
+                let named = view::named(&state.detail);
+                let body = state.message(state.target).map_or_else(|| markup::plain(&home.get_draft(), &named), |message| view::summary(message, &named));
+                home.set_target_detail(body.chars().take(300).collect::<String>().into());
+            }
             Panel::Bans | Panel::Invites | Panel::Audit | Panel::Bots => self.paint_moderation(home, panel, &state),
             _ => self.paint_call_panel(home, panel, &state),
         }
