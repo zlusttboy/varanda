@@ -224,7 +224,7 @@ fn frame(brush: &mut Brush, theme: &Theme, tones: &Tones, wide: f32, tall: f32, 
     let edge = Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.62);
     ring(brush, theme.ring, &edge, tones, time);
     if theme.ring == bordas::Ring::Nothing {
-        ring(brush, bordas::Ring::Gold, &Edge { unit: edge.unit * 0.4, ..Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, 1.0) }, tones, time);
+        ring(brush, bordas::Ring::Gold, &Edge::card(room, room, wide - room * 2.0, tall - room * 2.0, room * 0.4, room * 0.25), tones, time);
     }
     deck(brush, theme, tones, &edge, time);
     top(brush, theme.top, tones, &edge, wide / 2.0 - room, (wide / 2.0, room), time);

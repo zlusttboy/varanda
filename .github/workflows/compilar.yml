@@ -63,8 +63,12 @@ jobs:
       - run: |
           mkdir -p saida
           set -o pipefail
-          cargo run --locked --release -p enfeites --example folha saida 2>&1 | tee saida/enfeites.txt
-          cargo test --locked --release -p enfeites 2>&1 | tee -a saida/enfeites.txt
+          cargo build --locked --release -p enfeites --examples --tests 2>&1 | tee saida/enfeites.txt
+          cargo test --locked --release -p enfeites > saida/teste.txt 2>&1 & teste=$!
+          cargo run --locked --release -p enfeites --example folha saida 2>&1 | tee -a saida/enfeites.txt
+          wait $teste || falhou=1
+          cat saida/teste.txt | tee -a saida/enfeites.txt
+          exit ${falhou:-0}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
