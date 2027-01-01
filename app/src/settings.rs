@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::call::{Gadgets, Quality};
 use crate::home::SHORTCUTS;
-use crate::sound::Tuning;
+use crate::sound::{ISOLATED, Tuning};
 
 /// Quadro por cima do jogo: ligado, fixo durante o jogo, da direita, de baixo e a distância das bordas.
 pub type Place = (bool, bool, bool, bool, i32, i32);
@@ -105,7 +105,8 @@ impl Settings {
                 board: percent("painel", 200, 100),
                 gate: percent("corte", 100, 0),
                 echo: saved["som"]["eco"] != false,
-                noise: saved["som"]["ruido"] != false,
+                // Até a versão 99 era só ligada ou desligada: quem tinha ligada passa para a voz isolada.
+                noise: saved["som"]["ruido"].as_i64().map_or(if saved["som"]["ruido"] == false { 0 } else { ISOLATED }, |kind| kind.clamp(0, 2) as i32),
                 silent: serde_json::from_value(saved["som"]["calados"].clone()).unwrap_or_default(),
             },
             letter: saved["letra"].as_i64().unwrap_or(0).clamp(-1, 2) as i32,

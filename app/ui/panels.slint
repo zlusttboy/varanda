@@ -2899,6 +2899,29 @@ component VoiceSettings inherits Page {
         moved(value) => { Home.tune("board", value); }
     }
 
+    Heading {
+        text: "Redução de ruído";
+    }
+
+    Segment {
+        options: ["Desligada", "Leve", "Voz isolada"];
+        index: Home.noise;
+        picked(index) => { Home.tune("noise", index); }
+    }
+
+    if Home.noise == 2: Text {
+        text: "Tira teclado, ventilador e outros barulhos. Música e instrumentos também somem: para tocar na chamada, use Leve.";
+        color: Theme.soft;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+
+    Check {
+        text: "Cortar o eco";
+        checked: Home.echo;
+        toggled => { Home.tune("echo", 0); }
+    }
+
     Level {
         label: "Só passar som acima de";
         value: Home.gate;
@@ -2940,18 +2963,6 @@ component VoiceSettings inherits Page {
                 }
             }
         }
-    }
-
-    Check {
-        text: "Cortar o eco";
-        checked: Home.echo;
-        toggled => { Home.tune("echo", 0); }
-    }
-
-    Check {
-        text: "Reduzir o ruído de fundo";
-        checked: Home.noise;
-        toggled => { Home.tune("noise", 0); }
     }
 
     Line { }
@@ -3150,6 +3161,13 @@ component About inherits Page {
         text: "A organização das telas e do painel por cima do jogo segue o RustCord.\nRequired Notice: Copyright (c) 2026 VRonGitHub (https://github.com/VRonGitHub/RustCord)\n\nOs fundos e os movimentos foram refeitos a partir do que se vê no React Bits (reactbits.dev).";
         color: Theme.soft;
         font-size: 14px;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: "A opção Voz isolada usa a RNNoise, pela biblioteca nnnoiseless.\n\nCopyright (c) 2020, Joe Neeman\nCopyright (c) 2017, Mozilla\nCopyright (c) 2007-2017, Jean-Marc Valin\nCopyright (c) 2005-2017, Xiph.Org Foundation\nCopyright (c) 2003-2004, Mark Borgerding\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n- Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\n- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\n- Neither the name of the Xiph.Org Foundation nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE FOUNDATION OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.";
+        color: Theme.soft;
+        font-size: 12px;
         wrap: word-wrap;
     }
 

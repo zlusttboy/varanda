@@ -403,7 +403,8 @@ export global Home {
     in property <int> board-volume: 100;
     in property <int> gate;
     in property <bool> echo;
-    in property <bool> noise;
+    /// Redução de ruído: 0 desligada, 1 leve e 2 voz isolada.
+    in property <int> noise;
     in property <[CheckItem]> cues;
     /// O teste do microfone está aberto, e a altura do que ele ouve.
     in property <bool> testing;

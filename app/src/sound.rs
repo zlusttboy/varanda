@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, Device, DeviceId, ErrorKind, Stream, StreamConfig};
+use nnnoiseless::DenoiseState;
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use livekit::webrtc::native::audio_resampler::AudioResampler;
 
@@ -28,6 +29,9 @@ pub fn locked<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// A redução de ruído que só deixa passar voz.
+pub const ISOLATED: i32 = 2;
+
 /// Ajustes de som da pessoa. Volumes em por cento.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tuning {
@@ -36,7 +40,8 @@ pub struct Tuning {
     /// Painel de sons.
     pub board: i32,
     pub echo: bool,
-    pub noise: bool,
+    /// Redução de ruído: 0 desligada, 1 leve e 2 voz isolada.
+    pub noise: i32,
     /// Altura, de 0 a 100, a partir da qual a voz passa. 0 deixa passar tudo.
     pub gate: i32,
     /// Sons de aviso desligados.
@@ -45,22 +50,67 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { microphone: 100, speaker: 100, board: 100, echo: true, noise: true, gate: 0, silent: Vec::new() }
+        Tuning { microphone: 100, speaker: 100, board: 100, echo: true, noise: ISOLATED, gate: 0, silent: Vec::new() }
     }
 }
 
-/// Corte de eco e redução de ruído, se a pessoa quiser, volume automático e filtro de graves.
+/// Corte de eco e redução de ruído leve, se a pessoa quiser, volume automático e filtro de graves.
+/// Com a voz isolada, o volume automático fica para depois da limpeza, em `Booth`.
 pub fn echo(tuning: &Tuning) -> Echo {
     Arc::new(Mutex::new(processor(tuning)))
 }
 
 pub fn processor(tuning: &Tuning) -> AudioProcessingModule {
-    AudioProcessingModule::new(tuning.echo, true, true, tuning.noise)
+    AudioProcessingModule::new(tuning.echo, tuning.noise != ISOLATED, true, tuning.noise == 1)
 }
 
-/// O volume do microfone e o silêncio entre as falas.
+/// A voz isolada: uma rede neural tira o barulho e diz se há alguém falando.
+struct Booth {
+    network: Box<DenoiseState<'static>>,
+    /// O volume automático vem depois: antes, levantaria o barulho junto.
+    leveler: AudioProcessingModule,
+    /// Blocos desde a última fala.
+    silent: u32,
+    gain: f32,
+}
+
+impl Booth {
+    /// Chance de ser voz a partir da qual o som passa inteiro.
+    const VOICE: f32 = 0.5;
+    /// Blocos de 10 ms que ainda passam depois da fala.
+    const LINGER: u32 = 30;
+    /// O que sobra entre as falas. Não é zero, para o começo de uma palavra não sumir.
+    const REST: f32 = 0.05;
+
+    fn new() -> Self {
+        Booth { network: DenoiseState::new(), leveler: AudioProcessingModule::new(false, true, false, false), silent: Self::LINGER, gain: Self::REST }
+    }
+
+    fn clean(&mut self, block: &mut [i16]) {
+        if block.len() != BLOCK {
+            return;
+        }
+        let heard: Vec<f32> = block.iter().map(|sample| f32::from(*sample)).collect();
+        let mut clean = [0f32; BLOCK];
+        let voice = self.network.process_frame(&mut clean, &heard);
+        self.silent = if voice >= Self::VOICE { 0 } else { self.silent.saturating_add(1) };
+        // Abre em 5 ms e fecha em 150, para não estalar.
+        let (wanted, pace) = if self.silent <= Self::LINGER { (1.0, 1.0 / 240.0) } else { (Self::REST, 1.0 / 7200.0) };
+        for (sample, clean) in block.iter_mut().zip(clean) {
+            self.gain += (wanted - self.gain).clamp(-pace, pace);
+            *sample = (clean * self.gain) as i16;
+        }
+        // Sem o volume automático, a voz ainda sai, só mais baixa.
+        let _ = self.leveler.process_stream(block, RATE as i32, 1);
+    }
+}
+
+/// O que a voz atravessa antes de sair: a voz isolada, o volume do microfone e o silêncio entre as falas.
 #[derive(Default)]
-pub struct Gate(u32);
+pub struct Gate {
+    left: u32,
+    booth: Option<Booth>,
+}
 
 impl Gate {
     /// Blocos de 10 ms em que a voz ainda passa depois de baixar, para não comer o fim das palavras.
@@ -68,11 +118,16 @@ impl Gate {
 
     /// Devolve a altura do que entrou, de 0 a 100, na mesma medida de `Tuning::gate`.
     pub fn pass(&mut self, block: &mut [i16], tuning: &Tuning) -> i32 {
+        if tuning.noise == ISOLATED {
+            self.booth.get_or_insert_with(Booth::new).clean(block);
+        } else {
+            self.booth = None;
+        }
         block.iter_mut().for_each(|sample| *sample = (f32::from(*sample) * tuning.microphone as f32 / 100.0) as i16);
         let power = block.iter().map(|sample| f32::from(*sample).powi(2)).sum::<f32>() / block.len().max(1) as f32;
         let loud = ((power.sqrt() / 4000.0).sqrt() * 100.0).min(100.0) as i32;
-        self.0 = if loud >= tuning.gate { Self::LINGER } else { self.0.saturating_sub(1) };
-        if self.0 == 0 {
+        self.left = if loud >= tuning.gate { Self::LINGER } else { self.left.saturating_sub(1) };
+        if self.left == 0 {
             block.fill(0);
         }
         loud

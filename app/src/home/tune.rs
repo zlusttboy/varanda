@@ -7,7 +7,7 @@ use slint::Model;
 
 use super::*;
 use crate::call::Order;
-use crate::sound::{self, CUES, Gate, Mixer, Tuning, locked};
+use crate::sound::{self, CUES, Echo, Gate, Mixer, Tuning, locked};
 use crate::{FindItem, autostart, keys};
 
 const METER: Duration = Duration::from_millis(60);
@@ -20,6 +20,24 @@ pub(super) struct Tester {
     _streams: (cpal::Stream, cpal::Stream),
     level: Arc<AtomicI32>,
     tuning: Arc<Mutex<Tuning>>,
+    echo: Echo,
+    mixer: Arc<Mutex<Mixer>>,
+}
+
+impl Tester {
+    /// O que muda nos ajustes vale na hora, com o teste aberto.
+    fn retune(&self, tuning: &Tuning) {
+        let old = std::mem::replace(&mut *locked(&self.tuning), tuning.clone());
+        locked(&self.mixer).master = Some(tuning.speaker as f32 / 100.0);
+        if old.noise != tuning.noise {
+            *locked(&self.echo) = sound::processor(&plain(tuning));
+        }
+    }
+}
+
+/// Sem corte de eco: no teste a pessoa quer mesmo se ouvir.
+fn plain(tuning: &Tuning) -> Tuning {
+    Tuning { echo: false, ..tuning.clone() }
 }
 
 /// Para onde um resultado de "achar" leva.
@@ -32,18 +50,18 @@ pub(super) enum Goal {
 
 fn open_test(wanted: (String, String), tuning: Arc<Mutex<Tuning>>) -> Result<Tester, String> {
     let level = Arc::new(AtomicI32::new(0));
-    let mixer = Arc::new(Mutex::new(Mixer::default()));
-    // Sem corte de eco: aqui a pessoa quer mesmo se ouvir.
-    let plain = Tuning { echo: false, ..locked(&tuning).clone() };
+    let tuned = locked(&tuning).clone();
+    let mixer = Arc::new(Mutex::new(Mixer { master: Some(tuned.speaker as f32 / 100.0), ..Mixer::default() }));
+    let echo = sound::echo(&plain(&tuned));
     let (heard, gate, shown, tuned) = (mixer.clone(), Mutex::new(Gate::default()), level.clone(), tuning.clone());
     let hear = move |mut block: Vec<i16>| {
         let loud = locked(&gate).pass(&mut block, &locked(&tuned));
         shown.store(loud, Ordering::Relaxed);
         locked(&heard).voice("teste", 0, &block);
     };
-    let microphone = sound::open_microphone(&wanted.0, sound::echo(&plain), Arc::new(true.into()), hear, || {})?;
-    let speaker = sound::open_speaker(&wanted.1, mixer, None, || {})?;
-    Ok(Tester { _streams: (microphone, speaker), level, tuning })
+    let microphone = sound::open_microphone(&wanted.0, echo.clone(), Arc::new(true.into()), hear, || {})?;
+    let speaker = sound::open_speaker(&wanted.1, mixer.clone(), None, || {})?;
+    Ok(Tester { _streams: (microphone, speaker), level, tuning, echo, mixer })
 }
 
 impl Mesinha {
@@ -63,7 +81,7 @@ impl Mesinha {
             settings.tuning.clone()
         };
         if let Some(tester) = &*self.tester.borrow() {
-            *locked(&tester.tuning) = tuning.clone();
+            tester.retune(&tuning);
         }
         if let Some(call) = &self.state.borrow().call {
             call.order(Order::Tune(tuning));
@@ -71,15 +89,15 @@ impl Mesinha {
         self.show_tuning();
     }
 
-    /// `what`: microphone, speaker, board, gate, echo ou noise. Nos dois últimos, o valor só inverte.
+    /// `what`: microphone, speaker, board, gate, noise ou echo. No último, o valor só inverte.
     pub(super) fn tune(&self, what: &str, value: i32) {
         self.retune(|tuning| match what {
             "microphone" => tuning.microphone = value.clamp(0, 200),
             "speaker" => tuning.speaker = value.clamp(0, 200),
             "board" => tuning.board = value.clamp(0, 200),
             "gate" => tuning.gate = value.clamp(0, 100),
-            "echo" => tuning.echo = !tuning.echo,
-            _ => tuning.noise = !tuning.noise,
+            "noise" => tuning.noise = value.clamp(0, 2),
+            _ => tuning.echo = !tuning.echo,
         });
     }
 

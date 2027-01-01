@@ -1153,6 +1153,9 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_tune("gate".into(), 40);
     screen.home().invoke_tune("microphone".into(), 130);
     assert_eq!((screen.home().get_gate(), screen.home().get_microphone_volume()), (40, 130));
+    screen.home().invoke_tune("noise".into(), 1);
+    assert_eq!(screen.home().get_noise(), 1);
+    screen.home().invoke_tune("noise".into(), 2);
     screen.photo("ajustes-voz", 1100, 1300);
     // A marca no meio do caminho entre duas opções.
     screen.home().set_still(false);
@@ -1775,7 +1778,7 @@ fn a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror() {
 #[test]
 fn voice_settings_survive_a_restart_and_a_broken_file() {
     let gadgets = Gadgets { microphone: "a".into(), speaker: String::new(), camera: "c".into() };
-    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: false, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, wall: 9, dim: 55, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
+    let settings = Settings { gadgets, talk_key: 5, mute_key: 7, letter: 2, options: vec!["calm".into()], quality: Quality { camera: 0, screen: 0, pace: 2 }, shortcuts: ["F9", "", "a", "b", "c", "d"].map(String::from).into(), tuning: Tuning { microphone: 150, speaker: 40, board: 0, gate: 35, echo: false, noise: 1, silent: vec!["mudo".into()] }, volumes: [(7, 150), (9, 0)].into(), emojis: [("🔥".into(), 3)].into(), marks: [("hushed".into(), [7].into())].into(), notes: [(9, "mora longe".into())].into(), closes: true, explained: true, look: 3, scene: 5, wall: 9, dim: 55, no_overlay: true, places: Places([(false, true, true, false, 7, 0); 4]) };
     assert_eq!(Settings::read(&settings.text()), settings);
     assert_eq!(Settings::read("{quebrado"), Settings::default());
     // Quem escolheu a tela fluida na versão 80 continua com ela.
@@ -1785,7 +1788,7 @@ fn voice_settings_survive_a_restart_and_a_broken_file() {
 
 #[test]
 fn the_gate_silences_what_is_low_only_after_the_end_of_the_word() {
-    let tuning = Tuning { microphone: 50, gate: 50, ..Tuning::default() };
+    let tuning = Tuning { microphone: 50, gate: 50, noise: 0, ..Tuning::default() };
     let mut gate = Gate::default();
     let (loud, low) = ([8000i16; BLOCK], [200i16; BLOCK]);
     let mut pass = |from: [i16; BLOCK]| {
@@ -1798,7 +1801,7 @@ fn the_gate_silences_what_is_low_only_after_the_end_of_the_word() {
     assert_eq!((0..40).map(|_| pass(low).1).last(), Some(0));
     // Sem corte, tudo passa.
     let mut block = low;
-    Gate::default().pass(&mut block, &Tuning::default());
+    Gate::default().pass(&mut block, &Tuning { noise: 0, ..Tuning::default() });
     assert_eq!(block, low);
 }
 
@@ -1998,4 +2001,91 @@ fn the_screen_arrives_at_the_chosen_pace() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/telas");
     create_dir_all(folder).unwrap();
     std::fs::write(format!("{folder}/quadros.txt"), lines).unwrap();
+}
+
+/// Energia média, em decibéis.
+fn loudness(samples: &[i16]) -> f64 {
+    10.0 * (samples.iter().map(|sample| f64::from(*sample).powi(2)).sum::<f64>() / samples.len() as f64 + 1e-3).log10()
+}
+
+/// Quanto do que saiu é a fala original, em decibéis, no atraso em que as duas mais combinam.
+fn fidelity(speech: &[i16], out: &[i16]) -> f64 {
+    let dot = |a: &[i16], b: &[i16]| a.iter().zip(b).map(|(a, b)| f64::from(*a) * f64::from(*b)).sum::<f64>();
+    let of = |lag: usize| {
+        let (speech, out) = (&speech[..speech.len() - lag], &out[lag..]);
+        let same = dot(speech, out).powi(2) / (dot(speech, speech) * dot(out, out)).max(1.0);
+        10.0 * (same / (1.0 - same).max(1e-9)).log10()
+    };
+    (0..BLOCK * 4).step_by(8).map(of).fold(f64::MIN, f64::max)
+}
+
+/// Passa uma fala com barulho por cada redução de ruído e mede o que sobrou. Os áudios ficam guardados para ouvir.
+#[test]
+fn the_isolated_voice_keeps_the_speech_and_drops_keyboard_and_fan() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
+    create_dir_all(folder).unwrap();
+    let spoken = std::env::temp_dir().join(format!("mesinha-fala-{}.wav", std::process::id()));
+    // Uma das vozes do próprio Windows.
+    let script = format!(
+        "Add-Type -AssemblyName System.Speech; $v = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+         $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'); $v.SetOutputToWaveFile('{}', $f); \
+         $v.Speak('Good evening everyone, who is bringing the cards to the table tonight? I can bring some bread and cheese, and my brother has the music.'); $v.Dispose()",
+        spoken.display()
+    );
+    let made = Command::new("powershell").args(["-NoProfile", "-Command", &script]).status().unwrap();
+    assert!(made.success(), "o Windows não falou");
+    let voice = memo::sounds(&std::fs::read(&spoken).unwrap()).unwrap();
+    std::fs::remove_file(spoken).unwrap();
+    // Dois segundos só de barulho antes, para os dois jeitos se ajustarem, e dois depois.
+    let quiet = sound::RATE as usize * 2;
+    let mut speech = vec![0i16; quiet];
+    speech.extend(&voice);
+    speech.resize((speech.len() + quiet).next_multiple_of(BLOCK), 0);
+    let mut seed = 7u32;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0
+    };
+    // O ventilador é um chiado grave que não para; o teclado, estalos curtos a cada 90 a 210 ms.
+    let (mut low, mut key, mut next) = (0.0f64, 0.0f64, 0usize);
+    let noisy: Vec<i16> = speech.iter().enumerate().map(|(at, sample)| {
+        low = low * 0.97 + random() * 0.03;
+        if at >= next {
+            key = 1.0;
+            next = at + 4320 + ((random() + 1.0) * 2880.0) as usize;
+        }
+        key *= 0.994;
+        (f64::from(*sample) * 0.6 + low * 9000.0 + random() * key * 5000.0) as i16
+    }).collect();
+    let (from, to) = (quiet, quiet + voice.len());
+    let rest = quiet / 2..quiet;
+    let mut report = format!("com barulho: fala {:.1} dB, sobra entre falas {:.1} dB\n", fidelity(&speech[from..to], &noisy[from..to]), loudness(&noisy[rest.clone()]));
+    let mut kept = vec![("ruido-antes", noisy.clone())];
+    let mut found = Vec::new();
+    for (name, noise) in [("ruido-leve", 1), ("ruido-voz-isolada", sound::ISOLATED)] {
+        let tuning = Tuning { noise, ..Tuning::default() };
+        let (echo, mut gate, mut out) = (sound::echo(&tuning), Gate::default(), Vec::new());
+        let start = Instant::now();
+        for block in noisy.chunks_exact(BLOCK) {
+            let mut block = block.to_vec();
+            sound::locked(&echo).process_stream(&mut block, sound::RATE as i32, 1).unwrap();
+            gate.pass(&mut block, &tuning);
+            out.extend(block);
+        }
+        let cost = start.elapsed().as_secs_f64() * 100.0 / (noisy.len() as f64 / f64::from(sound::RATE));
+        // Comparada com a fala, a sobra não depende do volume automático.
+        let gap = loudness(&out[from..to]) - loudness(&out[rest.clone()]);
+        found.push((fidelity(&speech[from..to], &out[from..to]), gap, cost));
+        report += &format!("{name}: fala {:.1} dB, entre falas {gap:.1} dB abaixo dela, {cost:.2}% de um núcleo\n", found.last().unwrap().0);
+        kept.push((name, out));
+    }
+    for (name, samples) in kept {
+        let small: Vec<i16> = samples.chunks_exact(3).map(|three| (three.iter().map(|sample| i32::from(*sample)).sum::<i32>() / 3) as i16).collect();
+        std::fs::write(format!("{folder}/{name}.wav"), memo::pack(&small)).unwrap();
+    }
+    std::fs::write(format!("{folder}/voz.txt"), &report).unwrap();
+    let ((light, _, _), (isolated, gap, cost)) = (found[0], found[1]);
+    assert!(isolated > light && gap > 30.0 && cost < 10.0, "{report}");
 }
