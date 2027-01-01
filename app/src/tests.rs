@@ -1190,10 +1190,10 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
         sleep(Duration::from_millis(1));
     }
     let beats = (screen.home().get_beat() - first).max(1) as f32;
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
-    create_dir_all(folder).unwrap();
+    let reports = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
+    create_dir_all(reports).unwrap();
     let report = format!("vitrine {}x{}: {:.0} quadros por segundo, {:.1} ms para mostrar cada um\n", size.width, size.height, beats / 2.0, spent.as_secs_f32() * 1000.0 / beats);
-    std::fs::write(format!("{folder}/enfeites.txt"), report).unwrap();
+    std::fs::write(format!("{reports}/enfeites.txt"), report).unwrap();
     let ring = screen.home().invoke_ring(1, 0);
     assert_eq!(ring.code, set);
     screen.home().invoke_wear_set(0);

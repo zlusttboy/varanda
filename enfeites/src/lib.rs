@@ -54,10 +54,10 @@ pub fn find(kind: Kind, code: i32) -> Option<(usize, i32)> {
     let named = |name: &str| THEMES.iter().position(|theme| theme.name == name);
     match kind {
         Kind::Plate => {
-            let (name, color) = [("Fitas de luz", 1), ("Chamas", 0), ("Aurora boreal", 0), ("Nanquim", 0), ("Pixel", 2), ("Música", 0), ("Nebulosa", 0), ("Ouro puro", 1)].get(usize::try_from(code - 1).ok()?)?;
+            let (name, color) = [("Fitas de luz", 1), ("Chamas", 0), ("Aurora boreal", 0), ("Nanquim", 0), ("Pixel", 2), ("Música", 0), ("Nebulosa", 0), ("Ouro puro", 1)].get(usize::try_from(code).ok()?.checked_sub(1)?)?;
             Some((named(name)?, *color))
         }
-        _ => (1..=6).contains(&code).then_some((code as usize - 1, OWN)),
+        _ => (1..=6).contains(&code).then(|| (code as usize - 1, OWN)),
     }
 }
 
