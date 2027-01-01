@@ -1,0 +1,61 @@
+   Compiling varanda v0.2.0 (D:\a\varanda\varanda\app)
+   Compiling enfeites v0.2.0 (D:\a\varanda\varanda\enfeites)
+    Finished `release` profile [optimized] target(s) in 8m 27s
+     Running unittests src\main.rs (target\release\build\varanda/b2163d8904737a26\out\mesinha-b2163d8904737a26.exe)
+
+running 49 tests
+test art::tests::the_badge_shows_the_number_inside_a_ball ... ok
+test art::tests::a_chosen_photo_is_cut_in_the_middle ... ok
+test art::tests::the_fast_sine_stays_close_to_the_real_one ... ok
+test art::tests::portraits_repeat_and_have_clear_corners ... ok
+test art::tests::the_spark_stays_near_the_frame_and_the_dots_light_in_order ... ok
+test call::tests::the_line_counts_only_what_was_lost_since_the_last_time ... ok
+test game::tests::browsers_and_the_desktop_are_not_games ... ok
+test glass::tests::glass_shows_what_is_behind_and_keeps_text_readable ... ok
+test art::tests::the_painter_delivers_what_was_asked_and_only_once ... ok
+test glass::tests::the_mark_flows_from_one_place_to_the_other ... ok
+test home::faces::tests::a_new_photo_replaces_the_old_one_everywhere ... ok
+test home::later::tests::a_day_and_an_hour_become_a_moment_that_has_not_passed ... ok
+test home::looks::tests::the_arrows_walk_back_and_a_new_place_forgets_the_way_forward ... ok
+test home::options::tests::a_shortcut_needs_a_companion_and_never_steals_from_writing ... ok
+test home::outfit::tests::charms_are_found_by_name_collection_and_without_accents ... ok
+test home::picker::tests::each_part_of_the_board_starts_on_a_new_line ... ok
+test home::picker::tests::every_emoji_has_a_name_and_is_found_without_accents ... ok
+test home::stage::tests::seats_follow_the_chosen_view_the_order_and_the_pin ... ok
+test home::words::tests::suggestions_start_at_the_last_loose_at_sign ... ok
+test markup::tests::a_quote_has_no_marks_and_keeps_the_secret ... ok
+test markup::tests::every_message_can_be_drawn ... ok
+test markup::tests::what_is_typed_becomes_only_what_was_meant ... ok
+test memo::tests::a_broken_or_strange_audio_is_refused_without_falling ... ok
+test memo::tests::a_voice_message_comes_back_whole_with_its_length_and_waves ... ok
+test mentions::tests::a_mention_is_a_whole_known_name_outside_code ... ok
+test moving::tests::a_frame_without_time_waits_like_in_a_browser ... ok
+test art::tests::every_backdrop_moves_and_fills_the_window_quickly ... ok
+test tests::a_video_fits_where_it_appears_and_the_own_camera_is_a_mirror ... ok
+test tests::an_alert_is_cut_to_fit_without_breaking_an_emoji ... ok
+test tests::every_sound_asks_for_the_same_quality_and_videos_do_not_change ... ok
+test tests::every_sound_of_the_panel_is_heard_and_ends ... ok
+test art::tests::the_white_logo_shows_over_the_liquid_backdrops ... ok
+test tests::lists_change_only_where_needed ... ok
+test tests::files_get_safe_names_and_never_replace_another ... ok
+test tests::only_allowed_programs_are_heard_and_a_forbidden_one_never_leaks ... ok
+test tests::the_gate_silences_what_is_low_only_after_the_end_of_the_word ... ok
+test glass::tests::the_liquid_follows_the_mouse_and_comes_back ... ok
+test tests::photos_shrink_to_fit_and_other_files_have_no_preview ... ok
+test tests::the_icon_by_the_clock_hears_clicks_and_a_second_copy_wakes_the_first ... ok
+test moving::tests::a_gif_goes_around_shrinks_and_stops_when_nobody_looks ... ok
+Só para experimentar: contas e mensagens somem quando ele fecha.
+Mesinha aberta em http://127.0.0.1:55290
+test tests::the_screen_sound_arrives_directly_and_only_while_it_is_on ... ok
+test tests::voice_settings_survive_a_restart_and_a_broken_file ... ok
+test tests::voices_mix_with_their_own_volume_and_late_ones_catch_up ... ok
+test update::tests::a_session_is_unreadable_on_disk_and_serves_once ... ok
+test update::tests::only_a_newer_and_whole_version_is_taken ... ok
+test update::tests::the_swap_keeps_a_working_program_at_every_step ... ok
+test tests::the_isolated_voice_keeps_the_speech_and_drops_keyboard_and_fan ... ok
+test tests::the_screen_arrives_at_the_chosen_pace ... ok
+test tests::two_friends_use_the_app_from_sign_up_to_roles has been running for over 60 seconds
+test tests::two_friends_use_the_app_from_sign_up_to_roles ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 133.04s
+

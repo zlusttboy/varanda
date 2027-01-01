@@ -1,0 +1,7 @@
+fundo 0, 1200x700: 205 fps, 1.6 ms para calcular e 2.0 ms para mostrar
+fundo 6, 1200x700: 201 fps, 2.3 ms para calcular e 2.0 ms para mostrar
+fundo 7, 1200x700: 149 fps, 3.5 ms para calcular e 2.0 ms para mostrar
+fundo 5, 1200x700: 167 fps, 4.2 ms para calcular e 2.0 ms para mostrar
+fundo 0, 1920x1080: 152 fps, 2.1 ms para calcular e 3.4 ms para mostrar
+fundo 6, 1920x1080: 133 fps, 2.7 ms para calcular e 3.2 ms para mostrar
+núcleos: 4

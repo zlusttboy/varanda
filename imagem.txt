@@ -1,0 +1,57 @@
+imagem: 13386467 bytes
+Unable to find image 'ghcr.io/tursodatabase/libsql-server:v0.24.32' locally
+v0.24.32: Pulling from tursodatabase/libsql-server
+63fde603d327: Pulling fs layer
+471d4b87b87e: Pulling fs layer
+d0db15421e9d: Pulling fs layer
+4902248bab9b: Pulling fs layer
+8edb404f3522: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+7a421ad8f3f3: Pulling fs layer
+bc07ce2100b8: Pulling fs layer
+b84eea402f84: Pulling fs layer
+8a5602f404ea: Pulling fs layer
+cf799a8da63a: Pulling fs layer
+4f4fb700ef54: Already exists
+5e885c79f56b: Download complete
+bc07ce2100b8: Download complete
+8a5602f404ea: Download complete
+63fde603d327: Download complete
+7a421ad8f3f3: Download complete
+b84eea402f84: Download complete
+d0db15421e9d: Download complete
+8edb404f3522: Download complete
+471d4b87b87e: Download complete
+4902248bab9b: Download complete
+cf799a8da63a: Download complete
+cf799a8da63a: Pull complete
+8a5602f404ea: Pull complete
+63fde603d327: Pull complete
+8edb404f3522: Pull complete
+4f4fb700ef54: Pull complete
+bc07ce2100b8: Pull complete
+7a421ad8f3f3: Pull complete
+b84eea402f84: Pull complete
+d0db15421e9d: Pull complete
+471d4b87b87e: Pull complete
+4902248bab9b: Pull complete
+Digest: sha256:dedf5273da945d90f3b85fe367ed8f821349117ac2c488bf43c4a6bf9f2123e0
+Status: Downloaded newer image for ghcr.io/tursodatabase/libsql-server:v0.24.32
+certo: recusa subir sem FIRST_INVITE
+certo: no ar com o banco remoto
+certo: só o código certo cria a primeira conta
+certo: só quem tem conta baixa a versão nova
+certo: conta, foto, mensagem, busca e arquivo continuam depois de reiniciar
+Unable to find image 'busybox:latest' locally
+latest: Pulling from library/busybox
+0fbb91084aa0: Pulling fs layer
+0fbb91084aa0: Download complete
+4b6f5f3bbe4c: Download complete
+0fbb91084aa0: Pull complete
+Digest: sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+Status: Downloaded newer image for busybox:latest
+parado por 45 s: 0 bytes
+abrir a conversa: 12372 bytes por vez, contando a resposta
+certo: parado, não gasta tráfego
+certo: apagar o servidor leva junto o que era dele
+memória: 3.211MiB / 512MiB

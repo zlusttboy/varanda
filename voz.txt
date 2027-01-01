@@ -1,0 +1,3 @@
+com barulho: fala 8.3 dB, sobra entre falas 57.1 dB
+ruido-leve: fala -4.4 dB, entre falas 8.5 dB abaixo dela, 1.06% de um núcleo
+ruido-voz-isolada: fala -4.0 dB, entre falas 66.8 dB abaixo dela, 3.38% de um núcleo

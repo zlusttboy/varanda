@@ -1,0 +1,4 @@
+painel | Mesinha, por cima do jogo | janela 262530 | lugar 0 0 1024 768 | estilo 80801b8 | na frente powershell
+painel | Mesinha, fundo | janela 393416 | lugar -32000 -32000 -31999 -31999 | estilo 80198 | na frente powershell
+painel-destravado | Mesinha, por cima do jogo | janela 262530 | lugar 0 0 1024 768 | estilo 80198 | na frente mesinha
+painel-destravado | Mesinha, fundo | janela 393416 | lugar 0 0 1024 768 | estilo 80198 | na frente mesinha

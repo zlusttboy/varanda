@@ -1,0 +1,8 @@
+conjunto: 9.9 ms a tela parada, 10.0 ms com os enfeites mudando
+foto: 9.4 ms a tela parada, 9.4 ms com os enfeites mudando
+placa: 9.4 ms a tela parada, 9.4 ms com os enfeites mudando
+efeito: 9.6 ms a tela parada, 9.6 ms com os enfeites mudando
+moldura: 9.4 ms a tela parada, 9.3 ms com os enfeites mudando
+perfil: 8.8 ms a tela parada, 8.8 ms com os enfeites mudando
+conversa: 6.5 ms a tela parada, 6.5 ms com os enfeites mudando
+vitrine andando: 23 quadros dos enfeites por segundo, 20.3 ms para mostrar cada desenho

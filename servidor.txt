@@ -1,0 +1,100 @@
+   Compiling enfeites v0.2.0 (/home/runner/work/varanda/varanda/enfeites)
+   Compiling varanda-servidor v0.2.0 (/home/runner/work/varanda/varanda/servidor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.58s
+     Running unittests src/lib.rs (target/debug/build/enfeites/da126ce88298193a/out/enfeites-da126ce88298193a)
+
+running 3 tests
+test tests::every_piece_named_by_a_theme_exists ... ok
+test tests::old_choices_become_the_moving_ones_and_unknown_ones_are_empty ... ok
+test tests::every_cosmetic_shows_moves_and_leaves_the_photo_and_the_name_free ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.24s
+
+     Running unittests src/main.rs (target/debug/build/varanda-servidor/501db7c995ee9266/out/varanda_servidor-501db7c995ee9266)
+
+running 76 tests
+test mentions::tests::a_mention_is_a_whole_known_name_outside_code ... ok
+test db::tests::a_dropped_transaction_leaves_nothing ... ok
+test db::tests::migrations_run_once_and_refuse_a_newer_database ... ok
+test tests::a_ban_holds_against_new_invites_until_it_is_lifted ... ok
+test tests::a_block_closes_the_chat_for_both_and_keeps_the_history ... ok
+test tests::a_bot_moderates_only_with_a_role_and_loses_its_key_when_kicked ... ok
+test tests::a_bot_reads_and_writes_in_its_space_and_nothing_else ... ok
+test tests::a_call_pass_is_short_fits_one_channel_and_follows_the_permissions ... ok
+test tests::a_flood_of_logins_is_turned_away_instead_of_piling_up ... ok
+test tests::a_file_opens_only_for_who_sees_the_channel_and_only_after_it_is_sent ... ok
+test tests::a_direct_chat_is_unique_private_and_has_no_owner_powers ... ok
+test tests::a_direct_message_alerts_with_the_name_until_the_chat_is_muted ... ok
+test tests::a_forwarded_message_takes_its_files_and_calls_no_one ... ok
+test tests::a_poll_checks_its_options_swaps_votes_and_cannot_be_edited ... ok
+test tests::a_group_takes_only_friends_and_outlives_its_owner ... ok
+test tests::a_mention_reaches_the_person_the_role_or_everyone_even_when_only_mentions_alert ... ok
+test tests::a_new_avatar_reaches_who_knows_the_person_and_the_old_one_is_gone ... ok
+test tests::a_reminder_waits_for_the_person_and_favorites_follow_who_sees_the_channel ... ok
+test tests::a_scheduled_message_goes_out_once_at_its_time_or_stays_refused ... ok
+test tests::a_sound_plays_only_inside_the_call_and_once_a_second ... ok
+test tests::a_stranger_cannot_become_the_admin_of_a_new_server ... ok
+test tests::a_sticker_shares_the_names_but_does_not_react ... ok
+test tests::a_thread_stays_out_of_the_channel_and_goes_away_with_its_first_message ... ok
+test tests::a_webhook_writes_only_text_only_in_its_channel_and_30_times_a_minute ... ok
+test tests::alerts_follow_the_channel_then_the_space_and_only_reach_who_sees_it ... ok
+test tests::an_invisible_person_looks_away_and_do_not_disturb_silences_alerts ... ok
+test tests::channels_can_be_created_moved_and_deleted_and_the_owner_transfers_before_leaving ... ok
+test tests::closing_one_of_two_connections_keeps_the_person_online ... ok
+test tests::changing_the_password_ends_the_other_sessions ... ok
+test tests::computers_find_each_other_only_inside_the_same_call_and_without_livekit ... ok
+test tests::direct_chats_take_calls_until_someone_blocks ... ok
+test tests::each_person_dresses_their_own_card_and_the_others_see_it ... ok
+test tests::an_open_session_cannot_be_used_to_guess_the_password ... ok
+test tests::each_person_chooses_who_talks_and_who_asks_for_friendship ... ok
+test tests::first_account_is_admin_and_the_rest_need_a_valid_invite ... ok
+test tests::each_computer_shows_up_once_and_can_be_disconnected ... ok
+test tests::each_person_sees_their_invites_the_admin_sees_all_and_a_deleted_one_is_worthless ... ok
+test tests::history_pages_both_ways_without_gaps_or_repeats ... ok
+test tests::kept_gifs_are_private_and_can_be_sent_again ... ok
+test tests::friend_requests_are_sent_accepted_crossed_and_undone ... ok
+test tests::live_messages_reach_only_who_sees_the_channel_even_after_losing_access ... ok
+test tests::live_refuses_strangers_and_ends_with_the_session ... ok
+test tests::kicking_needs_the_permission_and_a_higher_role_and_cuts_access_at_once ... ok
+test tests::members_do_not_spend_invites_and_banned_people_stay_out ... ok
+test tests::losing_access_or_the_session_ends_the_call_in_the_media_server_too ... ok
+test tests::messages_have_1_to_4000_characters_and_voice_channels_take_them_too ... ok
+test tests::news_and_private_channels_respect_permissions ... ok
+test tests::only_members_download_the_program_and_a_half_written_one_is_ignored ... ok
+test tests::only_the_author_edits_moderation_deletes_and_retries_do_not_repeat ... ok
+test tests::only_who_runs_the_space_changes_its_icon_cover_and_emojis ... ok
+test tests::only_the_admin_creates_a_reset_code_and_it_works_once ... ok
+test tests::outsiders_get_404_and_visitors_401 ... ok
+test tests::overrides_need_own_permissions_and_a_target_from_the_same_space ... ok
+test tests::permissions_follow_owner_roles_everyone_role_override_and_person ... ok
+test tests::login_hides_unknown_users_and_blocks_the_eleventh_try ... ok
+test tests::refuses_unknown_routes_and_bad_bodies ... ok
+test tests::refused_and_abandoned_files_leave_nothing_behind ... ok
+test tests::refuses_writes_from_another_site ... ok
+test tests::pinning_follows_who_moderates_and_is_free_in_a_direct_chat ... ok
+test tests::presence_starts_with_the_friendship_and_direct_messages_stay_between_the_two ... ok
+test tests::replies_and_reactions_follow_the_message ... ok
+test tests::role_managers_cannot_grant_what_they_lack_or_touch_higher_roles ... ok
+test tests::search_ignores_accents_takes_filters_and_hides_private_channels ... ok
+test tests::signing_out_ends_only_that_session ... ok
+test tests::the_entrance_sound_plays_once_for_who_is_in_the_call ... ok
+test tests::the_inbox_shows_the_last_unread_of_each_channel_and_every_mention ... ok
+test tests::the_record_comes_in_pages ... ok
+test tests::silence_allows_reading_only_takes_powers_away_and_ends_alone ... ok
+test tests::validates_username_and_password ... ok
+test tests::two_signups_at_once_do_not_share_the_last_use ... ok
+test tests::unread_counts_only_messages_from_others_until_read ... ok
+test tests::who_insists_from_outside_is_stopped_and_the_others_are_not ... ok
+test tests::who_is_in_a_call_shows_up_for_who_sees_the_channel_and_leaves_with_the_connection ... ok
+test tests::who_moderates_moves_and_disconnects_people_in_calls ... ok
+test tests::who_talks_in_the_call_says_what_it_is_about_until_it_empties ... ok
+test tests::wrong_passwords_from_one_place_do_not_lock_the_person_out_elsewhere ... ok
+
+test result: ok. 76 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.46s
+
+   Doc-tests enfeites
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
