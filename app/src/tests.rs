@@ -1166,15 +1166,34 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     assert_eq!((look.frame, look.ring, look.plate, look.effect), (set, set, set, set));
     screen.until("guardar o conjunto", |_| view::list(&ana.ask(Method::GET, "/api/spaces/1", Value::Null), "members").iter().any(|member| view::text(member, "look").contains(&format!("\"effect\":{set}"))));
     for (shelf, name) in ["conjunto", "foto", "placa", "efeito", "moldura"].into_iter().enumerate() {
-        screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 112.0);
+        screen.click(684.0 + 134.4 * (shelf as f32 + 0.5), 144.0);
         screen.photo(&format!("enfeites-{name}"), 1440, 900);
     }
     screen.photo("enfeites-estreita", 800, 660);
+    screen.window.set_size(PhysicalSize::new(1440, 900));
+    screen.turn();
     let (beat, tint) = (screen.home().get_beat(), slint::Color::from_rgb_u8(255, 0, 0));
     let drawn = |home: &Home| home.invoke_worn(3, set, 372.0, 420.0, 36.0, tint, 0).to_rgba8_premultiplied().unwrap();
     let before = drawn(&screen.home());
     screen.until("os enfeites andarem", |home| home.get_beat() > beat + 2);
     assert_eq!((before.width(), before.height()), (372, 420));
+    // Quantos quadros por segundo a vitrine inteira anda, só para conferência.
+    let size = screen.window.size();
+    let mut pixels = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
+    let (start, first, mut spent) = (Instant::now(), screen.home().get_beat(), Duration::ZERO);
+    while start.elapsed() < Duration::from_secs(2) {
+        screen.turn();
+        let draw = Instant::now();
+        if screen.window.draw_if_needed(|renderer| drop(renderer.render(&mut pixels, size.width as usize))) {
+            spent += draw.elapsed();
+        }
+        sleep(Duration::from_millis(1));
+    }
+    let beats = (screen.home().get_beat() - first).max(1) as f32;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/saida");
+    create_dir_all(folder).unwrap();
+    let report = format!("vitrine {}x{}: {:.0} quadros por segundo, {:.1} ms para mostrar cada um\n", size.width, size.height, beats / 2.0, spent.as_secs_f32() * 1000.0 / beats);
+    std::fs::write(format!("{folder}/enfeites.txt"), report).unwrap();
     let ring = screen.home().invoke_ring(1, 0);
     assert_eq!(ring.code, set);
     screen.home().invoke_wear_set(0);
@@ -1253,7 +1272,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_change_password();
     screen.until("recusar a senha errada", |home| home.get_error() != "" && !home.get_busy());
     // Pelo menu ao lado.
-    screen.click(100.0, 138.0);
+    screen.click(100.0, 174.0);
     assert_eq!((screen.home().get_panel(), screen.home().get_error(), screen.home().get_old_password()), (Panel::Privacy, "".into(), "".into()));
     screen.home().invoke_pick_talk_from(1);
     screen.until("só amigos conversam", |home| home.get_talk_from() == 1 && !home.get_busy());

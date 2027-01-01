@@ -52,6 +52,8 @@ export component ProfileCard inherits Rectangle {
     property <color> ink: root.card.dress.paper;
     property <color> soft: root.card.dress.paper.transparentize(22%);
     property <length> wide: root.width - root.room * 2;
+    /// Espaço embaixo das letras para o efeito.
+    property <length> scene: root.card.dress.effect != 0 ? 84px : 0px;
 
     width: 372px;
     height: inside.preferred-height + root.room * 2;
@@ -93,6 +95,16 @@ export component ProfileCard inherits Rectangle {
             code: root.card.dress.effect;
             ink: root.card.dress.tint;
             room: 14px;
+        }
+
+        // As letras ganham um fundo liso; a cena aparece em volta e embaixo dele.
+        if root.card.dress.effect != 0: Rectangle {
+            x: 8px;
+            y: 162px;
+            width: parent.width - 16px;
+            height: parent.height - self.y - root.scene;
+            border-radius: 10px;
+            background: root.card.dress.bottom.with-alpha(0.72);
         }
 
         Rectangle {
@@ -153,6 +165,7 @@ export component ProfileCard inherits Rectangle {
             width: 100%;
             padding: 16px;
             padding-top: 168px;
+            padding-bottom: 16px + root.scene;
             spacing: 4px;
             alignment: start;
 

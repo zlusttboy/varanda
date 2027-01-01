@@ -41,7 +41,8 @@ Ficaram de fora Nitro, loja, insígnias, descoberta de servidores, figurinhas pa
 - [x] Qualidade da câmera e da tela.
 - [ ] Prévia de links: o servidor teria que abrir o site de cada link que alguém manda.
 - [x] Menu da pessoa completo: ligação privada, nota, volume, silenciar, ignorar, convidar, cargos, mover e desconectar.
-- [x] Cartão de perfil: capa e foto em GIF, duas cores, letra, brilho, moldura e enfeite.
+- [x] Cartão de perfil: capa e foto em GIF, duas cores, letra e brilho.
+- [x] Enfeites animados: 78 temas, cada um com enfeite da foto, placa, efeito do perfil e moldura, em 3 a 7 cores e na cor da pessoa, com prévia ao vivo.
 - [x] Placa atrás do nome na lista de membros.
 - [x] Fundo do app, que só a própria pessoa vê.
 - [x] Chat dentro do canal de voz.
