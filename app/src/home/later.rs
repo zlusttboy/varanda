@@ -194,6 +194,7 @@ impl Mesinha {
     pub(super) fn pick_preset(&self, index: usize) {
         let Some((_, at)) = presets(Local::now()).get(index).copied() else { return };
         self.home(|home| {
+            home.set_error(Default::default());
             home.set_later_day(at.format("%d/%m").to_string().into());
             home.set_later_hour(at.format("%H:%M").to_string().into());
         });

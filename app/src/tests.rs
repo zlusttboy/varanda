@@ -930,7 +930,7 @@ fn two_friends_use_the_app_from_sign_up_to_roles() {
     screen.home().invoke_set_later("ontem".into(), "9h".into());
     assert!(screen.home().get_error().starts_with("Escreva um dia"));
     screen.home().invoke_pick_preset(3);
-    assert_eq!(screen.home().get_later_hour(), "09:00");
+    assert_eq!((screen.home().get_later_hour(), screen.home().get_error()), ("09:00".into(), "".into()));
     screen.photo("agendar", 1100, 720);
     screen.home().invoke_set_later(screen.home().get_later_day(), screen.home().get_later_hour());
     screen.until("agendar", |home| home.get_panel() == Panel::None && home.get_draft() == "" && home.get_told().starts_with("Mensagem agendada para"));
