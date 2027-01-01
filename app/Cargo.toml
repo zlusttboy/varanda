@@ -17,6 +17,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Abrir e conferir uma versão nova. As mesmas que outras peças já usam.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 sha2 = "0.11"
+# Os enfeites animados do perfil.
+enfeites = { path = "../enfeites" }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Chamadas: conexão, corte de eco, vídeo e captura da tela.

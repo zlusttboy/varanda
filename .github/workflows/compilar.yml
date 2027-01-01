@@ -52,8 +52,29 @@ jobs:
             target
           key: checar-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
 
+  # Com [enfeites], só os desenhos do perfil: testa e monta folhas com todos eles, em um ou dois minutos.
+  enfeites:
+    if: ${{ contains(github.event.head_commit.message, '[enfeites]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - run: |
+          mkdir -p saida
+          set -o pipefail
+          cargo run --locked --release -p enfeites --example folha saida 2>&1 | tee saida/enfeites.txt
+          cargo test --locked --release -p enfeites 2>&1 | tee -a saida/enfeites.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: saida
+          path: saida
+      - run: cargo metadata --format-version 1 > /dev/null; git diff Cargo.lock
+        if: failure()
+
   servidor:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,7 +91,7 @@ jobs:
       - run: |
           mkdir -p target/saida
           set -o pipefail
-          cargo test --locked -p varanda-servidor 2>&1 | tee target/saida/servidor.txt
+          cargo test --locked -p varanda-servidor -p enfeites 2>&1 | tee target/saida/servidor.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -82,7 +103,7 @@ jobs:
 
   # A mesma imagem que vai ao ar, com um banco igual ao do Turso.
   imagem:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -99,7 +120,7 @@ jobs:
 
   # Falhas de segurança já conhecidas nas bibliotecas.
   falhas:
-    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -120,7 +141,7 @@ jobs:
 
   app:
     # Minuto de Windows conta em dobro: mudança só no servidor leva [servidor] na mensagem.
-    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[montar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') && !contains(github.event.head_commit.message, '[montar]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -177,7 +198,7 @@ jobs:
   # Com [montar] na mensagem, só isto roda, e o programa não é guardado.
   # O programa pronto, ao mesmo tempo que os testes. Só é guardado se eles passarem.
   montar:
-    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[servidor]') && !contains(github.event.head_commit.message, '[checar]') && !contains(github.event.head_commit.message, '[enfeites]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -323,7 +344,7 @@ jobs:
   # para conferir sem baixar pelo navegador. Trabalho separado: só ele pode escrever no repositório,
   # e ele não executa o código do projeto.
   guardar:
-    needs: [app, montar, checar, servidor, imagem, falhas]
+    needs: [app, montar, checar, enfeites, servidor, imagem, falhas]
     # Também quando um teste falha: a foto ajuda a achar o motivo.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -365,7 +386,7 @@ jobs:
           [ -f programa/versao.json ] || git clone -q --depth 1 -b programa "$endereco" programa
           mkdir -p no-ar/app/src no-ar/programa
           cd fonte
-          cp -r Cargo.toml Cargo.lock emojis.txt Dockerfile .dockerignore servidor ../no-ar/
+          cp -r Cargo.toml Cargo.lock emojis.txt Dockerfile .dockerignore servidor enfeites ../no-ar/
           cp app/Cargo.toml app/build.rs ../no-ar/app/
           cp app/src/main.rs ../no-ar/app/src/
           cd ../no-ar
